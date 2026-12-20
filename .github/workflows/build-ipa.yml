@@ -1,0 +1,74 @@
+name: Build unsigned IPA
+
+# Builds an UNSIGNED .ipa for sideloading (AltStore / SideStore re-sign it
+# with your own Apple ID). No Apple signing credentials are used or needed.
+#
+# IMPORTANT version pinning: each .NET for iOS workload release requires one
+# exact Xcode version. The trio below is a matched set:
+#   .NET SDK 10.0.401 + workload set 10.0.401 (.NET for iOS 26.5) + Xcode 26.6
+# Xcode 26.6 is the default on the macos-26 runner image.
+# Do not bump one without bumping the others (newer SDKs require Xcode 27+,
+# which is only on the xcode-27 runner and adds UIScene lifecycle changes).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+
+      - name: Setup .NET 10.0.401
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.401'
+
+      - name: Install MAUI iOS workload (pinned set)
+        run: dotnet workload install maui-ios --version 10.0.401
+
+      - name: Restore
+        run: dotnet restore src/PKHeXiOS/PKHeXiOS.csproj
+
+      - name: Publish unsigned IPA
+        run: >
+          dotnet publish src/PKHeXiOS/PKHeXiOS.csproj
+          -f net10.0-ios
+          -c Release
+          -r ios-arm64
+          -p:EnableCodeSigning=false
+          -p:BuildIpa=true
+
+      - name: Locate IPA
+        run: find src/PKHeXiOS/bin -name '*.ipa' -exec ls -lh {} \;
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PKHeXiOS-unsigned-ipa
+          path: '**/*.ipa'
+          if-no-files-found: error
+
+      - name: Publish IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IPA=$(find src/PKHeXiOS/bin -name '*.ipa' | head -1)
+          cp "$IPA" PKHeXiOS-unsigned.ipa
+          gh release create "build-${{ github.run_number }}" PKHeXiOS-unsigned.ipa \
+            --title "PKHeX iOS build ${{ github.run_number }}" \
+            --notes "Unsigned IPA for sideloading (AltStore / SideStore)."
