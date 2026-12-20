@@ -35,6 +35,11 @@ jobs:
 
       - name: Setup .NET 10.0.401
         uses: actions/setup-dotnet@v4
+        env:
+          # Fresh install dir: the runner image preinstalls .NET 11 workload
+          # manifests in ~/.dotnet, which conflict with the pinned 10.0.401
+          # workload set install.
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: '10.0.401'
 
