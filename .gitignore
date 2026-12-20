@@ -1,0 +1,14 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+
+# macOS
+.DS_Store
+
+# Local test saves / backups — never commit save files
+*.sav
+*.bak
+main
+backup
