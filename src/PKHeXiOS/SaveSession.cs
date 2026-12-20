@@ -1,3 +1,4 @@
+using Microsoft.Maui.Storage;
 using PKHeX.Core;
 
 namespace PKHeXiOS;
@@ -8,19 +9,104 @@ public sealed record SlotRef(bool IsParty, int Box, int Slot)
 	public string Describe() => IsParty ? $"队伍 {Slot + 1}" : $"盒子 {Box + 1} · 位置 {Slot + 1}";
 }
 
-/// <summary>Currently loaded save file plus import/export bookkeeping.</summary>
+/// <summary>
+/// Currently loaded save (imported file or blank template) plus user settings
+/// persisted in Preferences (template version, default OT/TID/SID, appearance).
+/// </summary>
 public static class SaveSession
 {
 	public static SaveFile? Save { get; private set; }
 	public static string FileName { get; private set; } = "main";
 	public static string? BackupPath { get; private set; }
 	public static bool Edited { get; set; }
+	/// <summary>True when the current save is a blank template (not imported).</summary>
+	public static bool IsTemplate { get; private set; } = true;
 
 	/// <summary>Path of a file handed to us via the iOS share sheet / "Open in".</summary>
 	public static string? IncomingFilePath { get; set; }
 
+	// ---- Persisted settings ----
+
+	public static GameVersion TemplateVersion
+	{
+		get => (GameVersion)Preferences.Default.Get("template_version", (int)GameVersion.US);
+		set => Preferences.Default.Set("template_version", (int)value);
+	}
+
+	public static string DefaultOT
+	{
+		get => Preferences.Default.Get("default_ot", "PKHeX");
+		set => Preferences.Default.Set("default_ot", value);
+	}
+
+	public static uint DefaultTID
+	{
+		get => (uint)Preferences.Default.Get("default_tid", 12345);
+		set => Preferences.Default.Set("default_tid", (int)value);
+	}
+
+	public static uint DefaultSID
+	{
+		get => (uint)Preferences.Default.Get("default_sid", 54321);
+		set => Preferences.Default.Set("default_sid", (int)value);
+	}
+
+	/// <summary>0 = follow system, 1 = light, 2 = dark.</summary>
+	public static int Appearance
+	{
+		get => Preferences.Default.Get("appearance", 0);
+		set => Preferences.Default.Set("appearance", value);
+	}
+
+	// ---- Loading ----
+
+	/// <summary>Ensure a save exists: blank template of the chosen version if none.</summary>
+	public static SaveFile EnsureLoaded()
+	{
+		Save ??= CreateBlank(TemplateVersion);
+		return Save;
+	}
+
+	/// <summary>Switch to a fresh blank template of the given version.</summary>
+	public static SaveFile LoadTemplate(GameVersion version)
+	{
+		TemplateVersion = version;
+		Save = CreateBlank(version);
+		FileName = "main";
+		BackupPath = null;
+		Edited = false;
+		IsTemplate = true;
+		return Save;
+	}
+
+	public static SaveFile CreateBlank(GameVersion version)
+	{
+		SaveFile sav;
+		try
+		{
+			sav = BlankSaveFile.Get(version, DefaultOT, LanguageID.ChineseS);
+		}
+		catch
+		{
+			// Some versions (e.g. PLA in PKHeX.Core 26.12.2) don't map from
+			// GameVersion; route through EntityContext instead.
+			var context = version switch
+			{
+				GameVersion.PLA => EntityContext.Gen8a,
+				GameVersion.BD or GameVersion.SP => EntityContext.Gen8b,
+				GameVersion.ZA => EntityContext.Gen9a,
+				GameVersion.GP or GameVersion.GE => EntityContext.Gen7b,
+				_ => EntityContext.Gen7,
+			};
+			sav = BlankSaveFile.Get(context, DefaultOT, LanguageID.ChineseS);
+			try { sav.Version = version; } catch { /* keep context version */ }
+		}
+		try { sav.SetDisplayID(DefaultTID, DefaultSID); } catch { /* older gens clamp */ }
+		return sav;
+	}
+
 	/// <summary>
-	/// Parse save bytes. Returns an error message (Chinese) or null on success.
+	/// Parse imported save bytes. Returns an error message (Chinese) or null.
 	/// Keeps a backup copy of the original bytes in app storage.
 	/// </summary>
 	public static string? Load(byte[] data, string fileName)
@@ -28,8 +114,6 @@ public static class SaveSession
 		SaveFile? sav;
 		try
 		{
-			// Clone: SaveFile aliases the buffer and edits mutate it in place;
-			// the caller's array must stay pristine for the backup copy.
 			sav = SaveUtil.GetSaveFile((byte[])data.Clone(), fileName);
 		}
 		catch (Exception ex)
@@ -51,6 +135,7 @@ public static class SaveSession
 		Save = sav;
 		FileName = string.IsNullOrWhiteSpace(fileName) ? "main" : fileName;
 		Edited = false;
+		IsTemplate = false;
 
 		try
 		{
@@ -62,23 +147,35 @@ public static class SaveSession
 		}
 		catch
 		{
-			BackupPath = null; // backup is best-effort, never block loading
+			BackupPath = null;
 		}
 
 		return null;
 	}
 
+	// ---- Slots ----
+
 	public static PKM GetSlot(SlotRef slot)
 	{
-		var sav = Save ?? throw new InvalidOperationException("尚未加载存档");
+		var sav = EnsureLoaded();
 		return slot.IsParty
 			? sav.GetPartySlotAtIndex(slot.Slot)
 			: sav.GetBoxSlotAtIndex(slot.Box, slot.Slot);
 	}
 
+	public static PKM? SafeGetSlot(SlotRef slot)
+	{
+		try
+		{
+			var pk = GetSlot(slot);
+			return pk.Species == 0 ? null : pk;
+		}
+		catch { return null; }
+	}
+
 	public static void SetSlot(SlotRef slot, PKM pk)
 	{
-		var sav = Save ?? throw new InvalidOperationException("尚未加载存档");
+		var sav = EnsureLoaded();
 		if (slot.IsParty)
 			sav.SetPartySlotAtIndex(pk, slot.Slot, EntityImportSettings.SlotTransition);
 		else
@@ -86,10 +183,104 @@ public static class SaveSession
 		Edited = true;
 	}
 
-	/// <summary>Serialize the (possibly edited) save back to bytes.</summary>
-	public static byte[] ExportBytes()
+	public static void DeleteSlot(SlotRef slot)
 	{
-		var sav = Save ?? throw new InvalidOperationException("尚未加载存档");
-		return sav.Write().ToArray();
+		var sav = EnsureLoaded();
+		SetSlot(slot, sav.BlankPKM);
+	}
+
+	/// <summary>Swap two slots (either may be empty). Party gaps are compacted by PKHeX.</summary>
+	public static void SwapSlots(SlotRef a, SlotRef b)
+	{
+		if (a == b)
+			return;
+		var sav = EnsureLoaded();
+		var pa = GetSlot(a).Clone();
+		var pb = GetSlot(b).Clone();
+		// Write the non-party side first so party compaction can't shift indices.
+		if (a.IsParty && !b.IsParty)
+		{
+			SetSlot(b, pa);
+			SetSlot(a, pb.Species == 0 ? sav.BlankPKM : pb);
+		}
+		else
+		{
+			SetSlot(a, pb.Species == 0 && a.IsParty ? sav.BlankPKM : pb);
+			SetSlot(b, pa);
+		}
+	}
+
+	/// <summary>First empty box slot, scanning from the given box. Null if all full.</summary>
+	public static SlotRef? FirstEmptyBoxSlot(int startBox = 0)
+	{
+		var sav = EnsureLoaded();
+		for (int i = 0; i < sav.BoxCount; i++)
+		{
+			int box = (startBox + i) % sav.BoxCount;
+			for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+			{
+				if (SafeGetSlot(new SlotRef(false, box, slot)) is null)
+					return new SlotRef(false, box, slot);
+			}
+		}
+		return null;
+	}
+
+	// ---- Creating Pokémon ----
+
+	/// <summary>Blank PKM for the current save with default trainer info applied.</summary>
+	public static PKM CreateBlank(ushort species)
+	{
+		var sav = EnsureLoaded();
+		var pk = sav.BlankPKM;
+		pk.Species = species;
+		pk.Form = 0;
+		pk.Language = (int)LanguageID.ChineseS;
+		ApplyDefaults(pk);
+		try { pk.SetGender(pk.GetSaneGender()); } catch { }
+		try { pk.RefreshAbility(0); } catch { }
+		pk.CurrentLevel = 50;
+		try
+		{
+			pk.SetNickname(SpeciesName.GetSpeciesNameGeneration(species, pk.Language, pk.Format));
+		}
+		catch { pk.Nickname = Names.Species(species); }
+		pk.Version = sav.Version;
+		pk.Ball = 4; // Poké Ball
+		pk.ResetPartyStats();
+		pk.RefreshChecksum();
+		return pk;
+	}
+
+	/// <summary>Apply default OT/TID/SID from settings onto a PKM.</summary>
+	public static void ApplyDefaults(PKM pk)
+	{
+		try
+		{
+			pk.OriginalTrainerName = DefaultOT;
+			pk.OriginalTrainerGender = 0;
+			pk.SetDisplayID(DefaultTID, DefaultSID);
+		}
+		catch { /* format may clamp; non-fatal */ }
+	}
+
+	// ---- Export / single-PKM IO ----
+
+	public static byte[] ExportBytes() => EnsureLoaded().Write().ToArray();
+
+	public static byte[] ExportPkBytes(PKM pk)
+	{
+		var clone = pk.Clone();
+		clone.ResetPartyStats();
+		var bytes = new byte[clone.SIZE_PARTY];
+		clone.WriteDecryptedDataParty(bytes);
+		return bytes;
+	}
+
+	/// <summary>Parse a single .pk* file. Null if unrecognized.</summary>
+	public static PKM? ImportPk(byte[] data)
+	{
+		try { return EntityFormat.GetFromBytes(data); }
+		catch { return null; }
 	}
 }
