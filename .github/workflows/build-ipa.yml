@@ -46,6 +46,28 @@ jobs:
       - name: Install MAUI iOS workload (pinned set)
         run: dotnet workload install maui-ios --version 10.0.401
 
+      - name: Download sprites (PokeAPI, failure-tolerant)
+        run: |
+          set +e
+          RAW=src/PKHeXiOS/Resources/Raw
+          mkdir -p "$RAW/sprites" "$RAW/items"
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/PokeAPI/sprites.git /tmp/pokeapi-sprites
+          if [ -d /tmp/pokeapi-sprites ]; then
+            cd /tmp/pokeapi-sprites
+            git sparse-checkout set --no-cone \
+              'sprites/pokemon/*.png' 'sprites/pokemon/shiny/*.png' 'sprites/items/*.png'
+            cd "$GITHUB_WORKSPACE"
+            for id in $(seq 1 1025); do
+              cp "/tmp/pokeapi-sprites/sprites/pokemon/$id.png" "$RAW/sprites/$id.png" 2>/dev/null
+              cp "/tmp/pokeapi-sprites/sprites/pokemon/shiny/$id.png" "$RAW/sprites/${id}s.png" 2>/dev/null
+            done
+            cp /tmp/pokeapi-sprites/sprites/items/*.png "$RAW/items/" 2>/dev/null
+          fi
+          echo "pokemon sprites: $(ls "$RAW/sprites" | wc -l)"
+          echo "item sprites: $(ls "$RAW/items" | wc -l)"
+          exit 0
+
       - name: Restore
         run: dotnet restore src/PKHeXiOS/PKHeXiOS.csproj
 
