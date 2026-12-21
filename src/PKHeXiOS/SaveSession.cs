@@ -29,7 +29,18 @@ public static class SaveSession
 
 	public static GameVersion TemplateVersion
 	{
-		get => (GameVersion)Preferences.Default.Get("template_version", (int)GameVersion.US);
+		get
+		{
+			var stored = (GameVersion)Preferences.Default.Get("template_version", (int)GameVersion.US);
+			// Validate persisted value: a bad/unsupported version must not
+			// crash-loop the app on every relaunch.
+			if (Names.TemplateVersions.All(v => v.Version != stored))
+			{
+				Preferences.Default.Set("template_version", (int)GameVersion.US);
+				return GameVersion.US;
+			}
+			return stored;
+		}
 		set => Preferences.Default.Set("template_version", (int)value);
 	}
 
@@ -63,15 +74,40 @@ public static class SaveSession
 	/// <summary>Ensure a save exists: blank template of the chosen version if none.</summary>
 	public static SaveFile EnsureLoaded()
 	{
-		Save ??= CreateBlank(TemplateVersion);
+		if (Save is not null)
+			return Save;
+		try
+		{
+			Save = CreateBlank(TemplateVersion);
+		}
+		catch
+		{
+			TemplateVersion = GameVersion.US;
+			Save = CreateBlank(GameVersion.US);
+			IsTemplate = true;
+		}
 		return Save;
 	}
 
 	/// <summary>Switch to a fresh blank template of the given version.</summary>
 	public static SaveFile LoadTemplate(GameVersion version)
 	{
+		// Create first, persist only on success so a failing version
+		// can't poison the next launch.
+		SaveFile blank;
+		try
+		{
+			blank = CreateBlank(version);
+			if (blank.BoxCount <= 0 || blank.BoxSlotCount <= 0)
+				throw new InvalidOperationException("空白模板盒子数据异常");
+		}
+		catch
+		{
+			version = GameVersion.US;
+			blank = CreateBlank(version);
+		}
 		TemplateVersion = version;
-		Save = CreateBlank(version);
+		Save = blank;
 		FileName = "main";
 		BackupPath = null;
 		Edited = false;
