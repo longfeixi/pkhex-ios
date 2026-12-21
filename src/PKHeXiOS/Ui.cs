@@ -174,6 +174,7 @@ public static class Ui
 	// ---- Sprites (downloaded at CI time into Resources/Raw, see workflow) ----
 
 	private static readonly Dictionary<string, ImageSource?> SpriteCache = new();
+	private static readonly Dictionary<string, Task<ImageSource?>> SpriteInFlight = new();
 
 	public static Image SpriteImage(string? packagePath, double size)
 	{
@@ -207,33 +208,74 @@ public static class Ui
 	{
 		try
 		{
-			if (!SpriteCache.TryGetValue(path, out var source))
-			{
-				using var stream = await FileSystem.OpenAppPackageFileAsync(path);
-				using var ms = new MemoryStream();
-				await stream.CopyToAsync(ms);
-				var bytes = ms.ToArray();
-				source = ImageSource.FromStream(() => new MemoryStream(bytes));
-				SpriteCache[path] = source;
-			}
+			var source = await GetSpriteSourceAsync(path);
 			if (source is not null)
 				MainThread.BeginInvokeOnMainThread(() => image.Source = source);
 		}
 		catch
 		{
-			SpriteCache[path] = null; // missing sprite -> placeholder (empty)
+			// missing sprite -> placeholder (empty)
 		}
+	}
+
+	/// <summary>
+	/// Cached sprite source; concurrent requests for the same path share
+	/// one package-file read instead of racing duplicate loads (bag/box
+	/// grids request many sprites at once).
+	/// </summary>
+	private static Task<ImageSource?> GetSpriteSourceAsync(string path)
+	{
+		lock (SpriteCache)
+		{
+			if (SpriteCache.TryGetValue(path, out var cached))
+				return Task.FromResult(cached);
+			if (SpriteInFlight.TryGetValue(path, out var inFlight))
+				return inFlight;
+			var task = LoadSpriteSourceAsync(path);
+			SpriteInFlight[path] = task;
+			return task;
+		}
+	}
+
+	private static async Task<ImageSource?> LoadSpriteSourceAsync(string path)
+	{
+		ImageSource? source = null;
+		try
+		{
+			using var stream = await FileSystem.OpenAppPackageFileAsync(path);
+			using var ms = new MemoryStream();
+			await stream.CopyToAsync(ms);
+			var bytes = ms.ToArray();
+			source = ImageSource.FromStream(() => new MemoryStream(bytes));
+		}
+		catch
+		{
+			source = null; // missing sprite -> placeholder (empty)
+		}
+		lock (SpriteCache)
+		{
+			SpriteCache[path] = source;
+			SpriteInFlight.Remove(path);
+		}
+		return source;
 	}
 }
 
 /// <summary>
 /// Thick draggable value bar with NO thumb circle (approved preview):
 /// drag anywhere on the bar to change the value, haptic tick per step.
+///
+/// Fill rendering: the fill lives in a proportional (star) grid column,
+/// ratio : 1-ratio, so it is sized by layout itself. The previous
+/// WidthRequest = track.Width * ratio approach depended on SizeChanged
+/// timing: a bar created already at max (IV 31, or right after 一键6V
+/// rebuild) could keep WidthRequest 0 and render empty, while EV bars
+/// only looked right after a drag re-ran UpdateFill post-layout.
 /// </summary>
 public sealed class ValueBar : ContentView
 {
 	private readonly Border _track;
-	private readonly BoxView _fill;
+	private readonly Grid _grid;
 	private readonly int _min;
 	private readonly int _max;
 	private int _value;
@@ -241,12 +283,22 @@ public sealed class ValueBar : ContentView
 
 	public event Action<int>? ValueChanged;
 
+	/// <summary>
+	/// Optional dynamic ceiling consulted on every set (EV total cap):
+	/// the value stops at min(Max, DynamicMax()) while dragging.
+	/// </summary>
+	public Func<int>? DynamicMax { get; set; }
+
+	private int EffectiveMax => DynamicMax is null
+		? _max
+		: Math.Clamp(DynamicMax(), _min, _max);
+
 	public int Value
 	{
 		get => _value;
 		set
 		{
-			var clamped = Math.Clamp(value, _min, _max);
+			var clamped = Math.Clamp(value, _min, EffectiveMax);
 			if (clamped == _value)
 			{
 				UpdateFill();
@@ -263,20 +315,20 @@ public sealed class ValueBar : ContentView
 		_min = min;
 		_max = max;
 		_value = Math.Clamp(value, min, max);
+		HeightRequest = height;
 
-		_fill = new BoxView
+		var fill = new BoxView
 		{
 			Color = fillColor,
-			HorizontalOptions = LayoutOptions.Start,
+			HorizontalOptions = LayoutOptions.Fill,
 			VerticalOptions = LayoutOptions.Fill,
 			CornerRadius = height / 2,
-			WidthRequest = 0,
 		};
-		var grid = new Grid();
-		grid.Add(_fill);
+		_grid = new Grid { ColumnSpacing = 0 };
+		_grid.Add(fill, 0, 0);
 		_track = new Border
 		{
-			Content = grid,
+			Content = _grid,
 			StrokeThickness = 0,
 			StrokeShape = new RoundRectangle { CornerRadius = height / 2 },
 			HeightRequest = height,
@@ -284,8 +336,7 @@ public sealed class ValueBar : ContentView
 		};
 		_track.Themed(VisualElement.BackgroundColorProperty, Ui.Card2);
 		Content = _track;
-
-		_track.SizeChanged += (_, _) => UpdateFill();
+		UpdateFill();
 
 		var pan = new PanGestureRecognizer();
 		pan.PanUpdated += (_, e) =>
@@ -327,10 +378,12 @@ public sealed class ValueBar : ContentView
 
 	private void UpdateFill()
 	{
-		if (_track.Width <= 0)
-			return;
-		double ratio = _max == _min ? 0 : (double)(_value - _min) / (_max - _min);
-		_fill.WidthRequest = Math.Max(ratio > 0 ? 14 : 0, _track.Width * ratio);
+		double ratio = Names.BarFillRatio(_value, _min, _max);
+		// Proportional columns: layout sizes the fill, no WidthRequest
+		// and no dependence on the track's measured width.
+		_grid.ColumnDefinitions.Clear();
+		_grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(ratio, GridUnitType.Star)));
+		_grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1 - ratio, GridUnitType.Star)));
 	}
 }
 
@@ -519,21 +572,10 @@ public sealed class SlotPickerPage : ContentPage
 		}
 		else
 		{
-			var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, 52);
+			var sprite = BadgeIcons.BadgedSprite(pk, 52);
 			sprite.HorizontalOptions = LayoutOptions.Center;
 			stack.Add(sprite);
-			var bottom = new Grid
-			{
-				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
-			};
-			bottom.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub), 0, 0);
-			if (pk.IsShiny)
-			{
-				var star = Ui.Label("★", 12);
-				star.TextColor = Ui.Gold;
-				bottom.Add(star, 1, 0);
-			}
-			stack.Add(bottom);
+			stack.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub));
 		}
 
 		var cell = new Border
