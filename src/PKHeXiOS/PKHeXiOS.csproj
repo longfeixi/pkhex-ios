@@ -32,6 +32,7 @@
 		     sideloading) and root PKHeX.Core in case trimming is ever
 		     re-enabled. -->
 		<PublishTrimmed>true</PublishTrimmed>
+		<TrimMode>partial</TrimMode>
 
 		<!-- Custom LaunchScreen.storyboard replaces the MAUI splash;
 		     make sure no generated MauiSplash storyboard/plist can
