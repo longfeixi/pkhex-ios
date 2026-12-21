@@ -16,18 +16,18 @@
 		<ApplicationId>com.xkl.pkhexios</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>0.2.0</ApplicationDisplayVersion>
-		<ApplicationVersion>2</ApplicationVersion>
+		<ApplicationDisplayVersion>0.2.1</ApplicationDisplayVersion>
+		<ApplicationVersion>3</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<!-- App Icon -->
-		<MauiIcon Include="Resources\AppIcon\appicon.svg" />
+		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#16233F" />
 		<!-- Splash screen: also generates the iOS launch storyboard, which is
 		     what makes the app fullscreen instead of letterboxed. -->
-		<MauiSplashScreen Include="Resources\AppIcon\appicon.svg" Color="#F4F6FA" BaseSize="128,128" />
+		<MauiSplashScreen Include="Resources\AppIcon\appiconfg.svg" Color="#16233F" BaseSize="128,128" />
 		<!-- Sprites downloaded at CI time (see workflow): pokemon + items.
 		     LogicalName keeps sprites/{id}.png and items/{slug}.png paths. -->
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
