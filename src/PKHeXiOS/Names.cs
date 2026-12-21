@@ -66,6 +66,132 @@ public static class Names
 		return Math.Max(Math.Min(current, perStatMax), remaining);
 	}
 
+	// Internal nature-modification order (GetNatureModification): ATK/DEF/SPE/SPA/SPD.
+	private static readonly string[] NatureStatNames = ["攻击", "防御", "速度", "特攻", "特防"];
+
+	/// <summary>性格增减标签，如「+攻击 −特攻」；中性性格为「无增减」。</summary>
+	public static string NatureEffectLabel(int nature)
+	{
+		if (nature < 0 || nature >= 25)
+			return "无增减";
+		var n = (Nature)nature;
+		var (up, dn) = n.GetNatureModification();
+		if (n.IsNeutralOrInvalid(up, dn))
+			return "无增减";
+		return $"+{NatureStatNames[up]} −{NatureStatNames[dn]}";
+	}
+
+	/// <summary>
+	/// Database 闪光 filter. 闪光 = the encounter CAN be shiny
+	/// (Random / Always / AlwaysStar / AlwaysSquare); only Never is
+	/// excluded. 非闪光 = not forced shiny (Random allowed, Always*
+	/// excluded). Counting only Shiny.Always made can-be-shiny
+	/// encounters (e.g. Dialga in Brilliant Diamond) unfindable.
+	/// </summary>
+	public static bool ShinyFilterPasses(Shiny encounterShiny, bool shinyOnly)
+		=> shinyOnly
+			? encounterShiny != Shiny.Never
+			: encounterShiny is Shiny.Random or Shiny.Never;
+
+	/// <summary>Short shiny label for a database card: 必闪光 / 可闪光 / "".</summary>
+	public static string ShinyLabel(Shiny encounterShiny) => encounterShiny switch
+	{
+		Shiny.Always or Shiny.AlwaysStar or Shiny.AlwaysSquare => "★ 必闪光",
+		Shiny.Random => "☆ 可闪光",
+		_ => "",
+	};
+
+	/// <summary>
+	/// Which marks （证章） this Pokémon can legally carry, per
+	/// PKHeX.Core MarkRules against its matched encounter. Encounter
+	/// marks (Mark8 set) are individually legal or not, but only ONE
+	/// of them may be present at a time (MarkVerifier).
+	/// </summary>
+	public static HashSet<RibbonIndex> LegalMarks(PKM pk)
+	{
+		var legal = new HashSet<RibbonIndex>();
+		try
+		{
+			var la = new LegalityAnalysis(pk);
+			var enc = la.EncounterMatch;
+			var evos = la.Info.EvoChainsAllGens;
+			if (MarkRules.IsEncounterMarkAllowed(enc, pk))
+			{
+				for (var mark = RibbonIndex.MarkLunchtime; mark <= RibbonIndex.MarkSlump; mark++)
+				{
+					if (MarkRules.IsEncounterMarkValid(mark, pk, enc))
+						legal.Add(mark);
+				}
+			}
+			if (MarkRules.IsMarkAllowedJumbo(evos, pk))
+				legal.Add(RibbonIndex.MarkJumbo);
+			if (MarkRules.IsMarkAllowedMini(evos, pk))
+				legal.Add(RibbonIndex.MarkMini);
+			if (MarkRules.IsMarkValidItemFinder(evos))
+				legal.Add(RibbonIndex.MarkItemfinder);
+			if (MarkRules.IsMarkValidPartner(evos))
+				legal.Add(RibbonIndex.MarkPartner);
+			if (MarkRules.IsMarkValidGourmand(evos))
+				legal.Add(RibbonIndex.MarkGourmand);
+			if (enc is IAlphaReadOnly { IsAlpha: true })
+				legal.Add(RibbonIndex.MarkAlpha);
+			if (MarkRules.IsMarkPresentMightiest(enc)
+				|| (enc.Species == (int)global::PKHeX.Core.Species.Mew && evos.HasVisitedGen9))
+				legal.Add(RibbonIndex.MarkMightiest);
+			if (MarkRules.IsMarkPresentTitan(enc))
+				legal.Add(RibbonIndex.MarkTitan);
+		}
+		catch { /* unknown encounter: no mark can be vouched legal */ }
+		return legal;
+	}
+
+	/// <summary>
+	/// 一键合法证章： set every legal Gen9 mark, clear illegal marks,
+	/// and keep exactly one legal encounter mark (the current one if
+	/// legal, otherwise the first legal one) since more than one
+	/// encounter mark is itself illegal. Returns marks now set.
+	/// </summary>
+	public static int ApplyLegalMarks(PKM pk)
+	{
+		if (pk is not IRibbonIndex ribbons)
+			return 0;
+		var legal = LegalMarks(pk);
+		int set = 0;
+		// Gen9 marks: legal on, illegal off.
+		foreach (var mark in new[]
+		{
+			RibbonIndex.MarkJumbo, RibbonIndex.MarkMini, RibbonIndex.MarkItemfinder,
+			RibbonIndex.MarkPartner, RibbonIndex.MarkGourmand, RibbonIndex.MarkAlpha,
+			RibbonIndex.MarkMightiest, RibbonIndex.MarkTitan,
+		})
+		{
+			bool on = legal.Contains(mark);
+			ribbons.SetRibbon((int)mark, on);
+			if (on)
+				set++;
+		}
+		// Encounter marks: keep one legal, clear the rest.
+		RibbonIndex? keep = null;
+		for (var mark = RibbonIndex.MarkLunchtime; mark <= RibbonIndex.MarkSlump; mark++)
+		{
+			if (keep is null && legal.Contains(mark) && ribbons.GetRibbon((int)mark))
+				keep = mark;
+		}
+		keep ??= legal
+			.Where(m => m is >= RibbonIndex.MarkLunchtime and <= RibbonIndex.MarkSlump)
+			.OrderBy(m => (int)m)
+			.Select(m => (RibbonIndex?)m)
+			.FirstOrDefault();
+		for (var mark = RibbonIndex.MarkLunchtime; mark <= RibbonIndex.MarkSlump; mark++)
+		{
+			bool on = mark == keep;
+			ribbons.SetRibbon((int)mark, on);
+			if (on)
+				set++;
+		}
+		return set;
+	}
+
 	/// <summary>
 	/// 一键添加所有道具： fill every pouch with all of its legal items at
 	/// the pouch/item max count (PlayerBag.GetMaxCount rules, e.g. key
@@ -472,7 +598,7 @@ public static class Names
 
 	private static bool PassesFilters(IEncounterTemplate enc, DbFilters f)
 	{
-		if (f.ShinyOnly is { } shiny && (enc.Shiny == Shiny.Always) != shiny)
+		if (f.ShinyOnly is { } shiny && !ShinyFilterPasses(enc.Shiny, shiny))
 			return false;
 		if (f.EggOnly is { } egg && enc.IsEgg != egg)
 			return false;
@@ -649,8 +775,8 @@ public static class Names
 		catch { }
 		if (gift.IsEgg)
 			lines.Add("蛋配信");
-		if (gift.Shiny == Shiny.Always)
-			lines.Add("★ 必定闪光");
+		if (ShinyLabel(gift.Shiny) is { Length: > 0 } shinyLabel)
+			lines.Add(shinyLabel);
 		return lines;
 	}
 
@@ -700,6 +826,9 @@ public static class Names
 			if (enc.IsEgg)
 				lines.Add("蛋");
 		}
+		if (ShinyLabel(enc.Shiny) is { Length: > 0 } shinyLabel
+			&& !lines.Any(l => l.Contains("闪光")))
+			lines.Add(shinyLabel);
 		return lines;
 	}
 
