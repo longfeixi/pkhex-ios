@@ -1,6 +1,7 @@
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
+using PKHeX.Core;
 
 namespace PKHeXiOS;
 
@@ -334,7 +335,7 @@ public sealed class ValueBar : ContentView
 }
 
 /// <summary>One selectable row in a picker.</summary>
-public sealed record PickerItem(int Id, string Title, string? Subtitle = null, string? SpritePath = null, ushort Species = 0, bool Shiny = false, int ItemId = 0);
+public sealed record PickerItem(int Id, string Title, string? Subtitle = null, string? SpritePath = null, ushort Species = 0, bool Shiny = false, int ItemId = 0, bool Highlight = false);
 
 /// <summary>Searchable list picker page (species / moves / items / locations...).</summary>
 public sealed class PickerPage : ContentPage
@@ -343,6 +344,7 @@ public sealed class PickerPage : ContentPage
 	private readonly Func<PickerItem, Task> _onPick;
 	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
 	private readonly Entry _search;
+	private bool _onlyHighlight;
 	private const int MaxRows = 150;
 
 	public PickerPage(string title, IReadOnlyList<PickerItem> items, Func<PickerItem, Task> onPick, string searchHint = "搜索名称 / 编号")
@@ -357,6 +359,27 @@ public sealed class PickerPage : ContentPage
 
 		var layout = Ui.PageLayout();
 		layout.Add(_search);
+		if (items.Any(i => i.Highlight))
+		{
+			var filterRow = new HorizontalStackLayout { Spacing = 8 };
+			var all = Ui.Chip("全部招式", true);
+			var only = Ui.Chip("仅可学", false);
+			void SetFilter(bool onlyHighlight)
+			{
+				_onlyHighlight = onlyHighlight;
+				all.BackgroundColor = onlyHighlight ? Colors.Transparent : Ui.Accent;
+				only.BackgroundColor = onlyHighlight ? Ui.Green : Colors.Transparent;
+				Refresh();
+			}
+			all.Clicked += (_, _) => SetFilter(false);
+			only.Clicked += (_, _) => SetFilter(true);
+			filterRow.Add(all);
+			filterRow.Add(only);
+			var hint = Ui.Label("绿色 = 这只宝可梦能合法学会", 12, color: Ui.Sub);
+			hint.VerticalTextAlignment = TextAlignment.Center;
+			filterRow.Add(hint);
+			layout.Add(filterRow);
+		}
 		layout.Add(_list);
 		Content = new ScrollView { Content = layout };
 		Refresh();
@@ -367,10 +390,12 @@ public sealed class PickerPage : ContentPage
 		_list.Children.Clear();
 		var query = (_search.Text ?? "").Trim();
 		var matches = _items
+			.Where(i => !_onlyHighlight || i.Highlight || i.Id == 0)
 			.Where(i => query.Length == 0
 				|| i.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
 				|| i.Id.ToString() == query
 				|| (i.Subtitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+			.OrderByDescending(i => i.Highlight)
 			.Take(MaxRows + 1)
 			.ToList();
 
@@ -385,7 +410,10 @@ public sealed class PickerPage : ContentPage
 				row.Add(Ui.SpriteImage(item.SpritePath, 40));
 
 			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
-			texts.Add(Ui.Label(item.Title, 16));
+			var titleLabel = Ui.Label(item.Highlight ? item.Title + "  · 可学" : item.Title, 16, bold: item.Highlight);
+			if (item.Highlight)
+				titleLabel.TextColor = Ui.Green;
+			texts.Add(titleLabel);
 			if (item.Subtitle is not null)
 				texts.Add(Ui.Label(item.Subtitle, 13, color: Ui.Sub));
 			row.Add(texts);
@@ -406,5 +434,136 @@ public sealed class PickerPage : ContentPage
 			_list.Add(Ui.Label($"只显示前 {MaxRows} 条，请输入关键词缩小范围。", 13, color: Ui.Sub));
 		else if (matches.Count == 0)
 			_list.Add(Ui.Label("没有匹配的结果。", 14, color: Ui.Sub));
+	}
+}
+
+
+/// <summary>
+/// 写入目标选择： box selector + 6x5 slot grid showing occupants.
+/// Tap a slot to write there; occupied slots ask overwrite confirmation.
+/// </summary>
+public sealed class SlotPickerPage : ContentPage
+{
+	private readonly Func<SlotRef, Task> _onPick;
+	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private int _box;
+
+	public SlotPickerPage(string title, int startBox, Func<SlotRef, Task> onPick)
+	{
+		Title = title;
+		_onPick = onPick;
+		_box = startBox;
+		Ui.ApplyPageTheme(this);
+		Content = new ScrollView { Content = _layout };
+		Refresh();
+	}
+
+	private void Refresh()
+	{
+		var sav = SaveSession.EnsureLoaded();
+		_box = Math.Clamp(_box, 0, Math.Max(0, sav.BoxCount - 1));
+		_layout.Children.Clear();
+		_layout.Add(Ui.Label("选择写入位置", 20, bold: true));
+		_layout.Add(Ui.Label("点一个位置写入；已有宝可梦的位置会先确认覆盖。", 13, color: Ui.Sub));
+
+		var selector = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.Center };
+		var prev = Ui.Button("‹ 上一盒", small: true);
+		prev.Clicked += (_, _) => { _box = (_box - 1 + sav.BoxCount) % sav.BoxCount; Refresh(); };
+		var label = Ui.Button($"盒子 {_box + 1} / {sav.BoxCount}", small: true);
+		label.Clicked += async (_, _) =>
+		{
+			var items = Enumerable.Range(0, sav.BoxCount)
+				.Select(i => new PickerItem(i, $"盒子 {i + 1}"))
+				.ToList();
+			await Navigation.PushAsync(new PickerPage("选择盒子", items, item =>
+			{
+				_box = item.Id;
+				Refresh();
+				return Task.CompletedTask;
+			}));
+		};
+		var next = Ui.Button("下一盒 ›", small: true);
+		next.Clicked += (_, _) => { _box = (_box + 1) % sav.BoxCount; Refresh(); };
+		selector.Add(prev);
+		selector.Add(label);
+		selector.Add(next);
+		_layout.Add(selector);
+
+		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
+		int rows = (int)Math.Ceiling(sav.BoxSlotCount / (double)columns);
+		var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+		for (int c = 0; c < columns; c++)
+			grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		for (int r = 0; r < rows; r++)
+			grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			var slotRef = new SlotRef(false, _box, slot);
+			var pk = SaveSession.SafeGetSlot(slotRef);
+			grid.Add(Cell(slotRef, pk), slot % columns, slot / columns);
+		}
+		_layout.Add(grid);
+	}
+
+	private Border Cell(SlotRef slotRef, PKM? pk)
+	{
+		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2) };
+		if (pk is null)
+		{
+			var plus = Ui.Label("+", 24, color: Ui.Sub);
+			plus.HorizontalTextAlignment = TextAlignment.Center;
+			plus.HeightRequest = 62;
+			plus.VerticalTextAlignment = TextAlignment.Center;
+			stack.Add(plus);
+		}
+		else
+		{
+			var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, 52);
+			sprite.HorizontalOptions = LayoutOptions.Center;
+			stack.Add(sprite);
+			var bottom = new Grid
+			{
+				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+			};
+			bottom.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub), 0, 0);
+			if (pk.IsShiny)
+			{
+				var star = Ui.Label("★", 12);
+				star.TextColor = Ui.Gold;
+				bottom.Add(star, 1, 0);
+			}
+			stack.Add(bottom);
+		}
+
+		var cell = new Border
+		{
+			Content = stack,
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = 2,
+			HeightRequest = 84,
+		};
+		cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
+		cell.Themed(Border.StrokeProperty, Ui.Line);
+
+		var tap = new TapGestureRecognizer();
+		tap.Tapped += async (_, _) =>
+		{
+			var occupant = SaveSession.SafeGetSlot(slotRef);
+			if (occupant is not null)
+			{
+				bool overwrite = await DisplayAlert("覆盖确认",
+					$"{slotRef.Describe()}已有{Names.Species(occupant.Species)}（Lv.{occupant.CurrentLevel}），覆盖写入吗？",
+					"覆盖写入", "取消");
+				if (!overwrite)
+					return;
+			}
+			Ui.Haptic();
+			await Navigation.PopAsync();
+			await _onPick(slotRef);
+		};
+		cell.GestureRecognizers.Add(tap);
+		return cell;
 	}
 }
