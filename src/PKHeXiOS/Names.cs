@@ -222,20 +222,38 @@ public static class Names
 				: new LegalityAnalysis(pk, sav.Personal, origin);
 			if (la.Valid)
 				return lines;
-			var ctx = LegalityLocalizationContext.Create(la, "zh-Hans");
+			// zh-Hans localization loads embedded JSON resources; if that
+			// ever fails on device (culture/trimming), fall back to English
+			// reasons instead of losing the detail entirely.
+			LegalityLocalizationContext ctx;
+			try { ctx = LegalityLocalizationContext.Create(la, "zh-Hans"); }
+			catch { ctx = LegalityLocalizationContext.Create(la, "en"); }
 			foreach (var result in la.Results)
 			{
 				if (result.Valid)
 					continue;
-				try { lines.Add(ctx.Humanize(result)); }
-				catch { lines.Add(result.Result.ToString()); }
+				try
+				{
+					var line = ctx.Humanize(result);
+					// Result=Error is PKHeX.Core's swallowed-exception
+					// placeholder ("非法：内部错误。"); tag it with the
+					// verifier identifier so a screenshot pinpoints which
+					// check threw on device.
+					if (result.Result == LegalityCheckResultCode.Error)
+						line += $" [{result.Identifier}]";
+					lines.Add(line);
+				}
+				catch (Exception ex)
+				{
+					lines.Add($"{result.Identifier}/{result.Result}：{ex.GetType().Name} {ex.Message}");
+				}
 			}
 			if (lines.Count == 0)
-				lines.Add("合法性未通过（无详细原因）");
+				lines.Add($"合法性未通过（无详细原因，Parsed={la.Parsed}）");
 		}
 		catch (Exception ex)
 		{
-			lines.Add($"合法性检查失败：{ex.Message}");
+			lines.Add($"合法性检查失败：{ex.GetType().Name}：{ex.Message}");
 		}
 		return lines;
 	}
