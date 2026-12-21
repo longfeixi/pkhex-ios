@@ -31,8 +31,6 @@
 		     Disable trimming entirely (IPA grows, acceptable for
 		     sideloading) and root PKHeX.Core in case trimming is ever
 		     re-enabled. -->
-		<PublishTrimmed>true</PublishTrimmed>
-		<TrimMode>partial</TrimMode>
 
 		<!-- Custom LaunchScreen.storyboard replaces the MAUI splash;
 		     make sure no generated MauiSplash storyboard/plist can
@@ -52,11 +50,6 @@
 		</CompileImageAssetsDependsOn>
 	</PropertyGroup>
 
-	<ItemGroup>
-		<TrimmerRootAssembly Include="PKHeX.Core" />
-		<TrimmerRootAssembly Include="Microsoft.Maui.Controls" />
-		<TrimmerRootAssembly Include="Microsoft.Maui" />
-	</ItemGroup>
 
 	<ItemGroup>
 		<!-- App icon + splash are NOT MauiIcon/MauiSplashScreen anymore:
