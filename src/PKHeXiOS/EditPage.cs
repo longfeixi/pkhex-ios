@@ -478,7 +478,7 @@ public sealed class EditPage : ContentPage
 			stack.Add(note);
 		}
 		var recheck = Ui.Button("重新检查", small: true);
-		recheck.Clicked += (_, _) => { _legalizeNote = null; Rebuild(); };
+		recheck.Clicked += (_, _) => { Ui.Haptic(); _legalizeNote = null; Rebuild(); };
 		if (issues.Count == 0)
 		{
 			stack.Add(recheck);
@@ -491,7 +491,7 @@ public sealed class EditPage : ContentPage
 				ColumnSpacing = 10,
 			};
 			var autofix = Ui.Button("一键自动合法", primary: true, small: true);
-			autofix.Clicked += async (_, _) => await AutoLegalizeAsync(autofix);
+			autofix.Clicked += async (_, _) => { Ui.Haptic(); await AutoLegalizeAsync(autofix); };
 			buttons.Add(recheck, 0, 0);
 			buttons.Add(autofix, 1, 0);
 			stack.Add(buttons);
@@ -1022,6 +1022,11 @@ public sealed class EditPage : ContentPage
 			evValue.WidthRequest = 40;
 			evValue.VerticalTextAlignment = TextAlignment.Center;
 			var evBar = new ValueBar(0, evMax, evs[i], Ui.Green, height: 18);
+			if (_pk.Format > 2)
+			{
+				// Total cap 510 while dragging: stop at the remaining amount.
+				evBar.DynamicMax = () => Names.EvCapForStat(GetEVs(), index, evMax);
+			}
 			evBar.ValueChanged += v => { SetEV(index, v); evValue.Text = v.ToString(); RefreshComputed(); };
 
 			var bars = new Grid
@@ -1110,6 +1115,7 @@ public sealed class EditPage : ContentPage
 		var sixV = Ui.Button("一键 6V");
 		sixV.Clicked += (_, _) =>
 		{
+			Ui.Haptic();
 			for (int i = 0; i < 6; i++)
 				SetIV(i, ivMax);
 			Rebuild();
@@ -1117,6 +1123,7 @@ public sealed class EditPage : ContentPage
 		var clearEv = Ui.Button("努力值清零");
 		clearEv.Clicked += (_, _) =>
 		{
+			Ui.Haptic();
 			for (int i = 0; i < 6; i++)
 				SetEV(i, 0);
 			Rebuild();
@@ -1354,96 +1361,12 @@ public sealed class EditPage : ContentPage
 
 	private void BuildCosmetic()
 	{
+		// 体貌 = body size （体型/scalars) only. 头目/极巨化/太晶化 are
+		// icon-only badges on the box/party grid (no toggle/option rows
+		// anywhere); 证章/HOME追踪码/训练家回忆 live in the 训练家 tab;
+		// 甜甜圈 lives in 背包； 时装/缎带 rows are gone from here.
 		bool any = false;
-
-		// ---- per-game features (auto-shown, no version selector) ----
-		var perGame = new List<Border>();
-
-		// 头目 (PLA / Z-A)
-		if (_pk is IAlpha alpha && (InContext(EntityContext.Gen8a) || InContext(EntityContext.Gen9a)))
-		{
-			perGame.Add(SwitchRow("头目", alpha.IsAlpha, v =>
-			{
-				alpha.IsAlpha = v;
-				// Keep the alpha mark in sync (legality expects them together).
-				if (_pk is IRibbonSetMark9 mark9)
-					mark9.RibbonMarkAlpha = v;
-			}));
-		}
-
-		// 太晶属性 (SV)
-		if (_pk is ITeraType tera && InContext(EntityContext.Gen9))
-		{
-			string teraLabel = (int)tera.TeraType == TeraTypeUtil.Stellar
-				? "星晶"
-				: Names.TypeName((int)tera.TeraType);
-			perGame.Add(Ui.ValueRow("太晶属性", teraLabel, async () =>
-			{
-				var items = Enumerable.Range(0, 18)
-					.Select(t => new PickerItem(t, Names.TypeName(t)))
-					.Append(new PickerItem(TeraTypeUtil.Stellar, "星晶"))
-					.ToList();
-				await PickAsync("选择太晶属性", items, id => tera.SetTeraType((byte)id));
-			}));
-		}
-
-		// 极巨化等级 + 超极巨化 (SwSh only; BDSP/PLA share the interfaces
-		// via G8PKM/PA8 but must not show these)
-		if (InContext(EntityContext.Gen8))
-		{
-			if (_pk is IDynamaxLevel dyna)
-				perGame.Add(NumRow("极巨化等级 (0–10)", dyna.DynamaxLevel, 0, 10, v => dyna.DynamaxLevel = (byte)v));
-			if (_pk is IGigantamax gmax)
-				perGame.Add(SwitchRow("超极巨化", gmax.CanGigantamax, v => gmax.CanGigantamax = v));
-		}
-
-		// 华丽大赛 (BDSP)
-		if (_pk is IContestStats contest && InContext(EntityContext.Gen8b))
-		{
-			perGame.Add(NumRow("华丽大赛 · 帅气", contest.ContestCool, 0, 255, v => contest.ContestCool = (byte)v));
-			perGame.Add(NumRow("华丽大赛 · 美丽", contest.ContestBeauty, 0, 255, v => contest.ContestBeauty = (byte)v));
-			perGame.Add(NumRow("华丽大赛 · 可爱", contest.ContestCute, 0, 255, v => contest.ContestCute = (byte)v));
-			perGame.Add(NumRow("华丽大赛 · 聪明", contest.ContestSmart, 0, 255, v => contest.ContestSmart = (byte)v));
-			perGame.Add(NumRow("华丽大赛 · 强壮", contest.ContestTough, 0, 255, v => contest.ContestTough = (byte)v));
-			perGame.Add(NumRow("华丽大赛 · 光泽", contest.ContestSheen, 0, 255, v => contest.ContestSheen = (byte)v));
-		}
-
-		if (perGame.Count > 0)
-		{
-			any = true;
-			_content.Add(Ui.Label("本作专属", 16, bold: true));
-			foreach (var row in perGame)
-				_content.Add(row);
-		}
-
-		// Z-A 甜甜圈 / 时装 are save-level data (SAV9ZA), not PKM fields.
-		if (SaveSession.Save is SAV9ZA za)
-		{
-			any = true;
-			BuildZAFeatures(za);
-		}
-
-		// ---- 证章 (marks dropdown, multi-select overlay) ----
-		var marks = MarkEntries();
-		if (marks.Count > 0)
-		{
-			any = true;
-			_content.Add(MarksRow(marks));
-		}
-
-		// ---- HOME 追踪码 ----
-		if (_pk is IHomeTrack home)
-		{
-			any = true;
-			_content.Add(HomeTrackerRow(home));
-		}
-
-		// ---- 训练家回忆 ----
-		if (_pk is ITrainerMemories memories)
-		{
-			any = true;
-			BuildMemories(memories);
-		}
+		_content.Add(Ui.Label("体型", 16, bold: true));
 
 		if (_pk is IScaledSize scaled)
 		{
@@ -1451,117 +1374,29 @@ public sealed class EditPage : ContentPage
 			_content.Add(NumRow("身高标量 (0–255)", scaled.HeightScalar, 0, 255, v => scaled.HeightScalar = (byte)v));
 			_content.Add(NumRow("体重标量 (0–255)", scaled.WeightScalar, 0, 255, v => scaled.WeightScalar = (byte)v));
 		}
-
-		var ribbons = RibbonRows();
-		if (ribbons.Count > 0)
+		if (_pk is IScaledSize3 scale3)
 		{
 			any = true;
-			_content.Add(Ui.Label("缎带 / 标记", 16, bold: true));
-			foreach (var row in ribbons)
-				_content.Add(row);
+			_content.Add(NumRow("体型标量 (0–255)", scale3.Scale, 0, 255, v => scale3.Scale = (byte)v));
+		}
+		if (_pk is IScaledSizeValue sized)
+		{
+			try
+			{
+				var note = Ui.Label(
+					$"实际身高约 {sized.CalcHeightAbsolute:0.00} m · 实际体重约 {sized.CalcWeightAbsolute:0.0} kg（按标量计算）",
+					13, color: Ui.Sub);
+				note.LineBreakMode = LineBreakMode.WordWrap;
+				_content.Add(note);
+			}
+			catch { }
 		}
 
 		if (!any)
-			_content.Add(Ui.Label("这个世代没有体貌相关字段。", 14, color: Ui.Sub));
+			_content.Add(Ui.Label("这个世代没有体型标量字段。", 14, color: Ui.Sub));
 	}
 
-	// ---- Z-A save-level: 甜甜圈 / 时装 ----
-
-	private void BuildZAFeatures(SAV9ZA za)
-	{
-		_content.Add(Ui.Label("Z-A 甜甜圈 / 时装（存档级，立即生效）", 16, bold: true));
-
-		int donutCount = 0;
-		try
-		{
-			for (int i = 0; i < DonutPocket9a.MaxCount; i++)
-			{
-				if (za.Donuts.GetDonut(i).MillisecondsSince1970 != 0)
-					donutCount++;
-			}
-		}
-		catch { }
-		_content.Add(Ui.Row("甜甜圈数量", Ui.Label($"{donutCount} / {DonutPocket9a.MaxCount}", 15)));
-
-		var donutButtons = new Grid
-		{
-			ColumnDefinitions =
-			{
-				new ColumnDefinition(GridLength.Star),
-				new ColumnDefinition(GridLength.Star),
-				new ColumnDefinition(GridLength.Star),
-			},
-			ColumnSpacing = 8,
-		};
-		async Task ConfirmDonuts(string title, string message, Action action)
-		{
-			if (!await DisplayAlert(title, message, "确定", "取消"))
-				return;
-			try
-			{
-				action();
-				SaveSession.Edited = true;
-				Rebuild();
-			}
-			catch (Exception ex)
-			{
-				await DisplayAlert("操作失败", ex.Message, "好");
-			}
-		}
-		var shinyDonuts = Ui.Button("填满闪光甜甜圈", small: true);
-		shinyDonuts.Clicked += async (_, _) => await ConfirmDonuts("填满闪光甜甜圈",
-			"将甜甜圈口袋全部填为闪光模板（覆盖现有甜甜圈）。这是存档级修改，点「取消」编辑也不会撤销。",
-			() => za.Donuts.SetAllAsShinyTemplate());
-		var randomDonuts = Ui.Button("随机 Lv3 甜甜圈", small: true);
-		randomDonuts.Clicked += async (_, _) => await ConfirmDonuts("随机 Lv3 甜甜圈",
-			"将甜甜圈口袋全部填为随机 Lv3 口味（覆盖现有甜甜圈）。这是存档级修改，点「取消」编辑也不会撤销。",
-			() => za.Donuts.SetAllRandomLv3());
-		var clearDonuts = Ui.Button("清空甜甜圈", small: true);
-		clearDonuts.Clicked += async (_, _) => await ConfirmDonuts("清空甜甜圈",
-			"清空全部甜甜圈。这是存档级修改，点「取消」编辑也不会撤销。",
-			() =>
-			{
-				for (int i = 0; i < DonutPocket9a.MaxCount; i++)
-					za.Donuts.GetDonut(i).Clear();
-			});
-		donutButtons.Add(shinyDonuts, 0, 0);
-		donutButtons.Add(randomDonuts, 1, 0);
-		donutButtons.Add(clearDonuts, 2, 0);
-		_content.Add(donutButtons);
-
-		string fashionSummary;
-		try
-		{
-			var fashion = za.PlayerFashion;
-			fashionSummary = $"上衣 {fashion.UpperBody:X16}"[..11] + $"… · 下装 {fashion.LowerBody:X16}"[..11] + "…";
-		}
-		catch { fashionSummary = "（无法读取）"; }
-		var fashionRight = new HorizontalStackLayout { Spacing = 8 };
-		var fashionLabel = Ui.Label(fashionSummary, 13, color: Ui.Sub);
-		fashionLabel.VerticalTextAlignment = TextAlignment.Center;
-		fashionRight.Add(fashionLabel);
-		var resetFashion = Ui.Button("重置时装", small: true);
-		resetFashion.Clicked += async (_, _) =>
-		{
-			if (!await DisplayAlert("重置时装",
-				"将主角时装重置为默认搭配。这是存档级修改，点「取消」编辑也不会撤销。", "确定", "取消"))
-				return;
-			try
-			{
-				za.PlayerFashion.Reset();
-				SaveSession.Edited = true;
-				Rebuild();
-			}
-			catch (Exception ex)
-			{
-				await DisplayAlert("操作失败", ex.Message, "好");
-			}
-		};
-		fashionRight.Add(resetFashion);
-		_content.Add(Ui.Row("时装", fashionRight));
-	}
-
-	// ---- 证章 ----
+	// ---- 证章 (训练家 tab) ----
 
 	private sealed record MarkEntry(string Label, Func<bool> Get, Action<bool> Set);
 
@@ -1695,7 +1530,7 @@ public sealed class EditPage : ContentPage
 			double pageWidth = Width > 0 ? Width : 390;
 			double width = pageWidth - 32;
 			var (x, y) = AnchorBelow(row, width, 430);
-			// Rebuild on close so the 缎带/标记 toggles below reflect the picks.
+			// Rebuild on close so the row count reflects the picks.
 			ShowOverlay(panel, x, y, width, onClose: Rebuild);
 		};
 		row.GestureRecognizers.Add(tap);
@@ -1945,102 +1780,12 @@ public sealed class EditPage : ContentPage
 		}
 	}
 
-	/// <summary>Manual ribbon toggles via interfaces (avoids reflection under iOS trimming).</summary>
-	private List<Border> RibbonRows()
-	{
-		var rows = new List<Border>();
-		void Add(string label, Func<bool> get, Action<bool> set)
-			=> rows.Add(SwitchRow(label, get(), set));
-
-		if (_pk is IRibbonSetCommon6 r6)
-		{
-			Add("卡洛斯冠军缎带", () => r6.RibbonChampionKalos, v => r6.RibbonChampionKalos = v);
-			Add("丰缘冠军缎带", () => r6.RibbonChampionG6Hoenn, v => r6.RibbonChampionG6Hoenn = v);
-			Add("最佳好友缎带", () => r6.RibbonBestFriends, v => r6.RibbonBestFriends = v);
-			Add("训练缎带", () => r6.RibbonTraining, v => r6.RibbonTraining = v);
-			Add("对战高手缎带", () => r6.RibbonBattlerSkillful, v => r6.RibbonBattlerSkillful = v);
-			Add("对战专家缎带", () => r6.RibbonBattlerExpert, v => r6.RibbonBattlerExpert = v);
-			Add("华丽大赛明星缎带", () => r6.RibbonContestStar, v => r6.RibbonContestStar = v);
-			Add("帅气大师缎带", () => r6.RibbonMasterCoolness, v => r6.RibbonMasterCoolness = v);
-			Add("美丽大师缎带", () => r6.RibbonMasterBeauty, v => r6.RibbonMasterBeauty = v);
-			Add("可爱大师缎带", () => r6.RibbonMasterCuteness, v => r6.RibbonMasterCuteness = v);
-			Add("聪明大师缎带", () => r6.RibbonMasterCleverness, v => r6.RibbonMasterCleverness = v);
-			Add("强壮大师缎带", () => r6.RibbonMasterToughness, v => r6.RibbonMasterToughness = v);
-		}
-		if (_pk is IRibbonSetCommon7 r7)
-		{
-			Add("阿罗拉冠军缎带", () => r7.RibbonChampionAlola, v => r7.RibbonChampionAlola = v);
-			Add("皇家对战缎带", () => r7.RibbonBattleRoyale, v => r7.RibbonBattleRoyale = v);
-			Add("对战树高手缎带", () => r7.RibbonBattleTreeGreat, v => r7.RibbonBattleTreeGreat = v);
-			Add("对战树大师缎带", () => r7.RibbonBattleTreeMaster, v => r7.RibbonBattleTreeMaster = v);
-		}
-		if (_pk is IRibbonSetCommon8 r8)
-		{
-			Add("伽勒尔冠军缎带", () => r8.RibbonChampionGalar, v => r8.RibbonChampionGalar = v);
-			Add("对战塔高手缎带", () => r8.RibbonTowerMaster, v => r8.RibbonTowerMaster = v);
-			Add("大师级缎带", () => r8.RibbonMasterRank, v => r8.RibbonMasterRank = v);
-		}
-		if (_pk is IRibbonSetMark8 m8)
-		{
-			Add("午餐之证", () => m8.RibbonMarkLunchtime, v => m8.RibbonMarkLunchtime = v);
-			Add("困倦之证", () => m8.RibbonMarkSleepyTime, v => m8.RibbonMarkSleepyTime = v);
-			Add("黄昏之证", () => m8.RibbonMarkDusk, v => m8.RibbonMarkDusk = v);
-			Add("拂晓之证", () => m8.RibbonMarkDawn, v => m8.RibbonMarkDawn = v);
-			Add("阴云之证", () => m8.RibbonMarkCloudy, v => m8.RibbonMarkCloudy = v);
-			Add("雨天之证", () => m8.RibbonMarkRainy, v => m8.RibbonMarkRainy = v);
-			Add("暴风雨之证", () => m8.RibbonMarkStormy, v => m8.RibbonMarkStormy = v);
-			Add("下雪之证", () => m8.RibbonMarkSnowy, v => m8.RibbonMarkSnowy = v);
-			Add("暴雪之证", () => m8.RibbonMarkBlizzard, v => m8.RibbonMarkBlizzard = v);
-			Add("干旱之证", () => m8.RibbonMarkDry, v => m8.RibbonMarkDry = v);
-			Add("沙尘之证", () => m8.RibbonMarkSandstorm, v => m8.RibbonMarkSandstorm = v);
-			Add("浓雾之证", () => m8.RibbonMarkMisty, v => m8.RibbonMarkMisty = v);
-			Add("命运之证", () => m8.RibbonMarkDestiny, v => m8.RibbonMarkDestiny = v);
-			Add("钓起之证", () => m8.RibbonMarkFishing, v => m8.RibbonMarkFishing = v);
-			Add("咖喱之证", () => m8.RibbonMarkCurry, v => m8.RibbonMarkCurry = v);
-			Add("不振之证", () => m8.RibbonMarkUncommon, v => m8.RibbonMarkUncommon = v);
-			Add("稀有之证", () => m8.RibbonMarkRare, v => m8.RibbonMarkRare = v);
-			Add("粗暴之证", () => m8.RibbonMarkRowdy, v => m8.RibbonMarkRowdy = v);
-			Add("恍惚之证", () => m8.RibbonMarkAbsentMinded, v => m8.RibbonMarkAbsentMinded = v);
-			Add("紧张之证", () => m8.RibbonMarkJittery, v => m8.RibbonMarkJittery = v);
-			Add("兴奋之证", () => m8.RibbonMarkExcited, v => m8.RibbonMarkExcited = v);
-			Add("领袖之证", () => m8.RibbonMarkCharismatic, v => m8.RibbonMarkCharismatic = v);
-			Add("冷静之证", () => m8.RibbonMarkCalmness, v => m8.RibbonMarkCalmness = v);
-			Add("激动之证", () => m8.RibbonMarkIntense, v => m8.RibbonMarkIntense = v);
-			Add("发呆之证", () => m8.RibbonMarkZonedOut, v => m8.RibbonMarkZonedOut = v);
-			Add("喜悦之证", () => m8.RibbonMarkJoyful, v => m8.RibbonMarkJoyful = v);
-			Add("愤怒之证", () => m8.RibbonMarkAngry, v => m8.RibbonMarkAngry = v);
-			Add("微笑之证", () => m8.RibbonMarkSmiley, v => m8.RibbonMarkSmiley = v);
-			Add("哭泣之证", () => m8.RibbonMarkTeary, v => m8.RibbonMarkTeary = v);
-			Add("幸福之证", () => m8.RibbonMarkUpbeat, v => m8.RibbonMarkUpbeat = v);
-			Add("不快之证", () => m8.RibbonMarkPeeved, v => m8.RibbonMarkPeeved = v);
-			Add("理性之证", () => m8.RibbonMarkIntellectual, v => m8.RibbonMarkIntellectual = v);
-			Add("倦怠之证", () => m8.RibbonMarkFerocious, v => m8.RibbonMarkFerocious = v);
-			Add("狡猾之证", () => m8.RibbonMarkCrafty, v => m8.RibbonMarkCrafty = v);
-			Add("皱眉之证", () => m8.RibbonMarkScowling, v => m8.RibbonMarkScowling = v);
-			Add("温柔之证", () => m8.RibbonMarkKindly, v => m8.RibbonMarkKindly = v);
-			Add("慌张之证", () => m8.RibbonMarkFlustered, v => m8.RibbonMarkFlustered = v);
-			Add("热血之证", () => m8.RibbonMarkPumpedUp, v => m8.RibbonMarkPumpedUp = v);
-			Add("无力之证", () => m8.RibbonMarkZeroEnergy, v => m8.RibbonMarkZeroEnergy = v);
-			Add("自命不凡之证", () => m8.RibbonMarkPrideful, v => m8.RibbonMarkPrideful = v);
-			Add("不安之证", () => m8.RibbonMarkUnsure, v => m8.RibbonMarkUnsure = v);
-			Add("谦逊之证", () => m8.RibbonMarkHumble, v => m8.RibbonMarkHumble = v);
-			Add("带刺之证", () => m8.RibbonMarkThorny, v => m8.RibbonMarkThorny = v);
-			Add("活力之证", () => m8.RibbonMarkVigor, v => m8.RibbonMarkVigor = v);
-			Add("低迷之证", () => m8.RibbonMarkSlump, v => m8.RibbonMarkSlump = v);
-		}
-		if (_pk is IRibbonSetCommon9 r9)
-		{
-			Add("帕底亚冠军缎带", () => r9.RibbonChampionPaldea, v => r9.RibbonChampionPaldea = v);
-			Add("一生一次缎带", () => r9.RibbonOnceInALifetime, v => r9.RibbonOnceInALifetime = v);
-			Add("伙伴缎带", () => r9.RibbonPartner, v => r9.RibbonPartner = v);
-		}
-		return rows;
-	}
-
 	// ---- 训练家 ----
 
 	private void BuildTrainer()
 	{
+		// ---- 初训练家 OT ----
+		_content.Add(Ui.Label("初训练家 OT", 16, bold: true));
 		_content.Add(TextRow("原训练家 OT", _pk.OriginalTrainerName, text =>
 		{
 			try { _pk.OriginalTrainerName = text.Trim(); } catch { }
@@ -2053,10 +1798,44 @@ public sealed class EditPage : ContentPage
 			await PickAsync("训练家性别",
 				[new PickerItem(0, "男"), new PickerItem(1, "女")],
 				id => _pk.OriginalTrainerGender = (byte)id)));
-		_content.Add(NumRow("亲密度", _pk.OriginalTrainerFriendship, 0, 255,
+		_content.Add(NumRow("亲密度（初训练家）", _pk.OriginalTrainerFriendship, 0, 255,
 			v => _pk.OriginalTrainerFriendship = (byte)v));
-		_content.Add(NumRow("当前亲密度", _pk.CurrentFriendship, 0, 255,
+
+		// ---- 持有人 HT (Gen6+ formats store handler data) ----
+		if (_pk.Format >= 6)
+		{
+		_content.Add(Ui.Label("持有人 HT", 16, bold: true));
+		_content.Add(TextRow("持有人 HT", _pk.HandlingTrainerName, text =>
+		{
+			try { _pk.HandlingTrainerName = text.Trim(); } catch { }
+		}));
+		_content.Add(Ui.ValueRow("持有人性别", _pk.HandlingTrainerGender == 0 ? "男" : "女", async () =>
+			await PickAsync("持有人性别",
+				[new PickerItem(0, "男"), new PickerItem(1, "女")],
+				id => { try { _pk.HandlingTrainerGender = (byte)id; } catch { } })));
+		_content.Add(Ui.ValueRow("当前持有人",
+			_pk.CurrentHandler == 0 ? "初训练家 OT" : "持有人 HT", async () =>
+			await PickAsync("当前持有人",
+				[new PickerItem(0, "初训练家 OT"), new PickerItem(1, "持有人 HT")],
+				id => { try { _pk.CurrentHandler = (byte)id; } catch { } })));
+		_content.Add(NumRow("亲密度（持有人）", _pk.CurrentFriendship, 0, 255,
 			v => _pk.CurrentFriendship = (byte)v));
+		if (_pk is IHandlerLanguage handlerLanguage)
+		{
+			_content.Add(Ui.ValueRow("持有人语言", LanguageLabel(handlerLanguage.HandlingTrainerLanguage), async () =>
+			{
+				var items = new List<PickerItem>();
+				for (int i = 1; i < Names.Zh.languageNames.Length; i++)
+				{
+					if (!string.IsNullOrEmpty(Names.Zh.languageNames[i]))
+						items.Add(new PickerItem(i, Names.Zh.languageNames[i]));
+				}
+				await PickAsync("选择持有人语言", items,
+					id => handlerLanguage.HandlingTrainerLanguage = (byte)id);
+			}));
+		}
+
+		}
 
 		if (_pk is IAffection affection)
 		{
@@ -2065,6 +1844,17 @@ public sealed class EditPage : ContentPage
 			_content.Add(NumRow("好感度（现持有人）", affection.HandlingTrainerAffection, 0, 255,
 				v => affection.HandlingTrainerAffection = (byte)v));
 		}
+
+		// ---- 证章 / HOME追踪码 / 训练家回忆 (moved from 体貌） ----
+		var marks = MarkEntries();
+		if (marks.Count > 0)
+			_content.Add(MarksRow(marks));
+
+		if (_pk is IHomeTrack home)
+			_content.Add(HomeTrackerRow(home));
+
+		if (_pk is ITrainerMemories memories)
+			BuildMemories(memories);
 
 		if (_pk is IContestStats contest)
 		{
