@@ -1058,7 +1058,7 @@ public sealed class SettingsView : ContentView
 		_layout.Add(appearance);
 		_layout.Add(Ui.ValueRow("语言", "简体中文", () => Task.CompletedTask));
 
-		_layout.Add(Ui.Label("PKHeX iOS v0.2.1 · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
+		_layout.Add(Ui.Label("PKHeX iOS v0.2.3 · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
 	}
 
 	private Border EntryRow(string label, string value, Action<string> set, Keyboard? keyboard = null)
@@ -1098,13 +1098,16 @@ internal static class ScrollLock
 
 /// <summary>
 /// Uniform-size corner badges for box/party/detail sprites.
-/// Shiny: pink sparkle top-left. Top-right: original PKHeX icons, shown
-/// automatically per game — alpha （头目， Arceus/Z-A, IsAlpha only),
-/// dynamax (SwSh, DynamaxLevel &gt; 0 or Gigantamax), tera type gem (SV).
+/// Shiny top-left: original PKHeX rare_icon.png （星闪） / rare_icon_2.png
+/// （方闪， ShinyXor == 0), same rendered size as the top-right badge.
+/// Top-right: original PKHeX icons, shown automatically per game —
+/// alpha （头目， Arceus/Z-A, IsAlpha only), dynamax (SwSh,
+/// DynamaxLevel &gt; 0 or Gigantamax), tera type gem (SV).
 /// Icons are small PNGs embedded as base64 so the change stays text-only:
-/// alpha_alt.png / dyna.png (20px, nearest-upscaled to 60px) and
-/// gem_00..17 + gem_99 stellar (60px, downscaled to 48px, palette-quantized)
-/// from PKHeX.Drawing.PokeSprite / PKHeX.Drawing.Misc resources.
+/// rare_icon.png / rare_icon_2.png / alpha_alt.png / dyna.png (20px,
+/// nearest-upscaled to 60px) and gem_00..17 + gem_99 stellar (60px,
+/// downscaled to 48px, palette-quantized) from
+/// PKHeX.Drawing.PokeSprite / PKHeX.Drawing.Misc resources.
 /// </summary>
 internal static class BadgeIcons
 {
@@ -1113,10 +1116,16 @@ internal static class BadgeIcons
 
 	private static ImageSource? _alpha;
 	private static ImageSource? _dyna;
+	private static ImageSource? _shinyStar;
+	private static ImageSource? _shinySquare;
 	private static readonly ImageSource?[] _gems = new ImageSource?[19];
 
 	public static ImageSource Alpha => _alpha ??= Decode(AlphaBase64);
 	public static ImageSource Dyna => _dyna ??= Decode(DynaBase64);
+	/// <summary>星闪 rare_icon.png.</summary>
+	public static ImageSource ShinyStar => _shinyStar ??= Decode(ShinyStarBase64);
+	/// <summary>方闪 rare_icon_2.png.</summary>
+	public static ImageSource ShinySquare => _shinySquare ??= Decode(ShinySquareBase64);
 
 	/// <summary>Tera gem for a type byte (0-17, 99 = stellar). Null if invalid.</summary>
 	public static ImageSource? Gem(int teraType)
@@ -1164,21 +1173,9 @@ internal static class BadgeIcons
 	{
 		if (pk.IsShiny)
 		{
-			var sparkle = new Label
-			{
-				Text = "✦",
-				FontSize = 16,
-				FontAttributes = FontAttributes.Bold,
-				TextColor = Color.FromArgb("#FF5FA2"),
-				WidthRequest = Size,
-				HeightRequest = Size,
-				HorizontalTextAlignment = TextAlignment.Center,
-				VerticalTextAlignment = TextAlignment.Center,
-				HorizontalOptions = LayoutOptions.Start,
-				VerticalOptions = LayoutOptions.Start,
-				InputTransparent = true,
-			};
-			grid.Add(sparkle);
+			var shiny = BadgeImage(Names.IsSquareShiny(pk) ? ShinySquare : ShinyStar);
+			shiny.HorizontalOptions = LayoutOptions.Start;
+			grid.Add(shiny);
 		}
 		if (TopRight(pk) is { } badge)
 			grid.Add(BadgeImage(badge));
@@ -1196,6 +1193,8 @@ internal static class BadgeIcons
 		return grid;
 	}
 
+	private const string ShinyStarBase64 = "iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAACLUlEQVR42u2ZwUtUURTGz5ViRqZARZQWbaJNRBmCGC0icKubQKyVm/6B2hbNJgiiVSiCEOEyt7WdhZtE0dBUsEUQlIIJulCcGcG5rrrzK95Dh/HJPOa7q995c9679+N8czjzxlkDL292EeEz8PhfcGb7tTyzxZpsNZ3gCw1+PgfuB0+qwhKcTktnA7W29gQulS5XW7nfVYUlOD2WfhSoUrkWed3sjSoswQlb2pt1I7yKKWIBOe3V8cLlkP8QHTgfuFzmFi9CiuNsYh9x7x6uH8rSzbJcQpYeRDiMzUaRU7VfNnsL9r4RuFg8ebNMBmrcdwwn68j6IkurS9e3roBvxuSMogNnIru02WswO/8u7n0e2aXNDsAVWVqWrm/dB9+JGkic2RaGhBLyPyD/KFzN5aaqZj14FZ7j/YQqLMEJDB7erAvhGrgT/AQbvz/FMy/hjccyhooHsPQvVViCk+nS+Rgbc72EXQuw98+Y71v4G8UXi3P4aE8VluA6urQ360DYA34KHqpx7x/gt+BPONyGKizBNVram40gvg3uBd8Ft53j+b6CV8HvYPtFVViC/x08VhBvgZdieADcd0bn+A2eARfAO+BNVViCE/h56M0eIxwDd5zi9omoOdyZbavCEtwYbzyGEU7HpH3GxkOqsAQ3sKX/s/d8zHByDxvPqsISnMwsncTiDHwdvKIKS3A6Lc2fk/PozPuqsASn09J8I7GoCktw+i39B/xNFZbg81vH2RRzk6hwx0MAAAAASUVORK5CYII=";
+	private const string ShinySquareBase64 = "iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAACQElEQVR42u2YMUhVURjHvxtKoQklkTi0RItEKYIYDSG46hJIOYiLq6BOgqGLGqQ4RE8heIq4WGutDi1FklJqUEMQaKIFOfQMUV+3yXN+hhd82JV3ef8z/b77vnfO+fP97+E7N7A8HqFZMcIecOoAArNMLnOesQIbBSe4KM/3F4DrwU9VYQlOpqXPeXMH1f74DsuQs6UKS3ByLH3fUW/vVccjI/75/v4jVViCY7Z0aFaB8Aq6iHfIuYicUkclJXcdt7UNOB4a8tnZ7AM3Tyrln29vP8Ocv8C7snShjCAmSzchbMFi7cih/W446uqqcjw2hp1GbLWvz/Pw8Gf88gn8WpbWKX2yUQm+HpHTDj7raHzcn9IbGw8dz8z4k7+z0/fPk5Pw9KHX5Df4jywtS59s3AHXHNWQBGabyNnxLcLulMufnc36l6Ry2nE6Pejm2dubUIUlOIbGIzS7jPAj+BK4AwunjzHneYQfwA2YZ1UVluB4TumBCBtz9MOuc7Dl14j3LYP8txFXP1VYgnM9pUOzcoTV4G5wc45rfwGPgl9gc99UYQnO0dKh2T3EN8G14FvgC6e4v0XwCvgxbL+gCkvw4cZjGTGvbO8juBFc95/2sQZ+BZ4D/wSvq8ISHMP1MDRrRfgEXH6Mv08c1YcHZj9UYQnOjy8eLQifR6S9xMLNqrAE57Gl/7H3fERzchsLv1GFJTieXjqOwR74GnhZFZbgZFqa18l5nMwZVViCk2lpfpFYUIUlOPmW/g5eUoUl+PTGX6R9cbe3EiuKAAAAAElFTkSuQmCC";
 	private const string AlphaBase64 = "iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAAEm0lEQVR42u2aS2hTWRjH7yMPk9TWph3UEcEWwYL4SkdXhQ50IxXqZhY2VMRS3YhutC7UbV2YFhniRlHcqBVcRRxXFqqOMGOd+tqICMFi+jKm1bR53dwcV+d/vsCJNdQy4D139U/uuSffOed3v/s/342urfDBGFvPdSEeHyXfo423ufl3rnVdn1rJeAzNYYfjBuxa6R/Ix+NPuJ4+d66J6xJBev3AwBNySbNaYTXgFUaaMbaWfOwgGfWWrL2dyQxznejvFxin09L+ZwcHm2TXmn5/d4V4wuTjCIlnRq2wQvo7DiuR+Ivr5PBwK/DL5YC34fWOIxtHIgfQ5v17Mbs+n7R/2mYmGj1A0P0bOp8PoU0k0st1fXf3f6Sr39QKK6S/IzOnbt/eyfXi3bsCv2IRaPm3bTvEdebRI7QxK2BcNut+P3T28WPo+a1b/8T3r1+bXC/cu4c27o0bd8pirpSxFdI/+6FXOlGyrDNcT/b3DyBjx+MCe11+ueEid4quV7ufFDEUi/KgSRt3EzyL9mskchYxuN3n1QqrLE3NwPz8Pq6Ls7PihGmK2SKaolg1xmW86kveGsy2xdckthKJWdM0hbRCmjHm4To9MrKDoCJmKBBYEsUf9wyR96mTW6lIYsu+fLlDNhZd1wsKaadm6V3ww8+fg13dEPPCCgWBlsfzvwRNYyiR2BZIzDUdHbvIJf8qpB2JtJ3N/oHsNzEhECJbvFXbt0MXnj0TeLvdS3rsqpM09dUEY+/u3dC5V69ExiaVEzoWhbRjkS4mkyjKWYmENBMGjx5NIZNv2lTH9dzNm3ADJjUnRpVzWiqJeBYXoevCYRjo1Xv3fub6w7FjQWA8OSmQJmNRXtqxSGdfvGhBps3lxKyQIpvB2D9c1/f0DBPsr8MA3LnjkiGqueS7UUYqGzQz1x48iBMN4fBh3G4zM92kfadI2TnpWBTSzvXSmYyLbK9EkcOyhNmYmNjDtWfdun2k/TuuAy0tKF5/ikZ/Qdb98kVgTH7WrEOy1xqOH//ItT8U6iJbPNxK6adPL+ICEht9yc7IWBTSjkVar60VfNg2zDEtmi0+eNAIhCzrErk8Ar8dCl2GbmtDrTgdi+kypH1tbYxgfJmcmiJeGr/1cWiokcQpkCZao2NRSDvoKNvH2ZnMINfJaPQkjMToqHQb6N68GdqzYQOwtFMp9Ft480aTVU7K7bMwJ94W4ReMhgZGfDL6tN6+FTGTLO1rb4dee+LEEJ4Cfv8phbQjkS7DzLYvwDxcvQq80/fvG7KHflkNmaBreL3yNmVmmlQ28nnpVrH82SIeLjWdnWjU2NcHjA3TPK1WWCGtVSKO7UfGfvjwBlC/cqUG9NHXMWQ7uawX4tms6GbNGuG3jxxZQPWjvb2H+O2YWmGFtFYtceIv/db0NBBKXbuGYnFubEyT+fBKFQ+N/peDvBlctQc7US3Y2ztGtqX7CcZTaoXVgJeB9DdQR5EtMz4O0/I5FhPbyVRKXvEIBsWurqsricpJa+tpgu51tcJqwFVWPJZ1bxDkGGPo1wgEgGVpbq5GhrRRXw8j4duy5cKPxlgh7aTjK7TLwGpaf60SAAAAAElFTkSuQmCC";
 	private const string DynaBase64 = "iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAADTUlEQVR42u1aXUhUQRTeXXfdxR9WrVxdjchEAyVTM/8qC8vIlJBeIjIli7IQokjQTNDMBwntwcqIgiR6VCILy4cCxdUSWVyShNTSTHMtWzF1dfX29p0JrtBiWuH5nr5z78yZGc43Z8/MXoWCwWAwGAwGY4WgXOyFVPNwLYzW1h3gXV3N6Gxu+erMYFKTyRWGSkWTSI6ddcpPROIaGBERO8ETElrg88yxMbm+qtUWYRVLWk5CGZkkm+7ufHoh9YGnpRXDaWWpTdZPeNxRGpmGVlpMj2Tb5xXoYTQ2lgrbIQg8LKwCfupqmznCLGknIeXkesOoa3gA7nCkgRv9izBAT2c5+ho21stKeqQvA21CogrxYni4DFyjbgA/fCgLfe9Wj3OEecFLkPSiUg+Jvgejv/cEuF5vBrfbN8h21mo/gttsW8E3Bd/HRN915HCEecErKOlf5B2dVA3D3HkOfH7BIdvBRaUGj9yGvsqOl3kcYV7wvyBpSfKAsSWxEtzSeUp26IioO7QFWi5QbaKc4gjzgv9W4eHm6yUc30zgXvoqKjB0aUItPU/FxvgrKlS809HkvXkv/CsUGmHScxxhXrA81EuSsbsvHRVn7I1UYMxtpufTlIH3pWSCT0/phGPgNSo8gq7Dv9X6BDK2DaVzhHnBy3HjERBKMh4ZeU4yno8RWlEW1bgiuyoCAreDu2o0QqVCl3JW6yUh29cJNyo2IcM/FqTezxHmBTuZpaX8EpLxrduCjB2CjIW6V6lyE248ruLxB8ubRbZJEgxPzw5wf38J/HU7FTAenkdobqUH4L+ieJwjzFn6dyRtCH4KY3Q4VciuQk27QFnXa91n8LO5kRisvHBU1v+kg4qQlNTT4O2mG0IxQ7clShfair5+z/D4S+9BjjBLejEZB4bS3yifBo9TIaElael0k6TohWE6BmovY4BvA/VOFTbGEKq3bd8LKDRqP3D7jCf47AzJO2B9LcYd6sniCK96SUsxe87DGBy4Au7mXgNuMLwAj4t9C0dVZWPLOVHpYjF9c2JqC6NfjdH94BMTJ8GNxhLMzdxykyW9aiQthcdTxvPxSQbfFd+ERmVFP/6HxUjZ2fRZlKV/Nx1FdW0saQaDwWAwGAzGH8ZPUEXxuFurk4wAAAAASUVORK5CYII=";
 	// Index 0-17 = type, 18 = stellar (tera type 99).
