@@ -239,4 +239,357 @@ public static class Names
 		}
 		return lines;
 	}
+
+	// ---- Database search (encounter / mystery gift) + learnable moves ----
+	// Pure PKHeX.Core logic (no MAUI) so SmokeTest can exercise it.
+
+	/// <summary>pkhex.cn-style database query conditions.</summary>
+	public sealed class DbFilters
+	{
+		/// <summary>null = any, true = shiny only, false = non-shiny only.</summary>
+		public bool? ShinyOnly { get; set; }
+		/// <summary>null = any, true = egg only, false = non-egg only.</summary>
+		public bool? EggOnly { get; set; }
+		/// <summary>0 = any species.</summary>
+		public ushort Species { get; set; }
+		/// <summary>Required moves (0 = any), up to 4.</summary>
+		public ushort[] Moves { get; set; } = [0, 0, 0, 0];
+		/// <summary>null = any source version.</summary>
+		public GameVersion? Version { get; set; }
+		public bool IncludeEgg { get; set; } = true;
+		public bool IncludeGift { get; set; } = true;
+
+		public DbFilters Clone() => new()
+		{
+			ShinyOnly = ShinyOnly, EggOnly = EggOnly, Species = Species,
+			Moves = (ushort[])Moves.Clone(), Version = Version,
+			IncludeEgg = IncludeEgg, IncludeGift = IncludeGift,
+		};
+
+		public bool IsDefault => ShinyOnly is null && EggOnly is null && Species == 0
+			&& Moves.All(m => m == 0) && Version is null && IncludeEgg && IncludeGift;
+
+		public string Describe()
+		{
+			if (IsDefault)
+				return "任意";
+			var parts = new List<string>();
+			if (Species != 0) parts.Add(SpeciesName(Species));
+			if (ShinyOnly is { } s) parts.Add(s ? "闪光" : "非闪光");
+			if (EggOnly is { } e) parts.Add(e ? "蛋" : "非蛋");
+			foreach (var m in Moves.Where(m => m != 0)) parts.Add(Move(m));
+			if (Version is { } v) parts.Add(VersionName(v));
+			if (!IncludeEgg) parts.Add("不含蛋");
+			if (!IncludeGift) parts.Add("不含配信");
+			return string.Join(" · ", parts);
+		}
+
+		private static string SpeciesName(ushort species) => Names.Species(species);
+	}
+
+	private static readonly EntityContext[] AllContexts =
+	[
+		EntityContext.Gen1, EntityContext.Gen2, EntityContext.Gen3, EntityContext.Gen4,
+		EntityContext.Gen5, EntityContext.Gen6, EntityContext.Gen7, EntityContext.Gen7b,
+		EntityContext.Gen8, EntityContext.Gen8a, EntityContext.Gen8b,
+		EntityContext.Gen9, EntityContext.Gen9a,
+	];
+
+	private static readonly Dictionary<EntityContext, SaveFile?> BlankCache = new();
+
+	private static SaveFile? BlankFor(EntityContext context)
+	{
+		lock (BlankCache)
+		{
+			if (BlankCache.TryGetValue(context, out var cached))
+				return cached;
+			SaveFile? sav;
+			try { sav = BlankSaveFile.Get(context, "PKHeX", LanguageID.ChineseS); }
+			catch { sav = null; }
+			BlankCache[context] = sav;
+			return sav;
+		}
+	}
+
+	/// <summary>Species whose Chinese name contains the query (prefix matches first).</summary>
+	public static List<ushort> SpeciesSuggestions(string query, int max = 12)
+	{
+		query = query.Trim();
+		var result = new List<ushort>();
+		if (query.Length == 0)
+			return result;
+		if (ushort.TryParse(query, out var id) && id >= 1 && id < Zh.specieslist.Length)
+			result.Add(id);
+		int limit = Zh.specieslist.Length - 1;
+		for (ushort i = 1; i <= limit && result.Count < max; i++)
+		{
+			if (Species(i).StartsWith(query, StringComparison.OrdinalIgnoreCase) && !result.Contains(i))
+				result.Add(i);
+		}
+		for (ushort i = 1; i <= limit && result.Count < max; i++)
+		{
+			if (Species(i).Contains(query, StringComparison.OrdinalIgnoreCase) && !result.Contains(i))
+				result.Add(i);
+		}
+		return result;
+	}
+
+	private static bool PassesFilters(IEncounterTemplate enc, DbFilters f)
+	{
+		if (f.ShinyOnly is { } shiny && (enc.Shiny == Shiny.Always) != shiny)
+			return false;
+		if (f.EggOnly is { } egg && enc.IsEgg != egg)
+			return false;
+		if (!f.IncludeEgg && enc.IsEgg)
+			return false;
+		if (!f.IncludeGift && enc is MysteryGift)
+			return false;
+		if (f.Version is { } version && enc.Version != version)
+			return false;
+		return true;
+	}
+
+	private static string EncounterKey(IEncounterable enc)
+	{
+		int location = enc is ILocation loc ? loc.Location : -1;
+		// Ignore moveset differences: slot tables repeat the same
+		// version/location/level with many move variants.
+		return $"{enc.GetType().Name}|{enc.Species}|{enc.Form}|{enc.Version}|{location}|{enc.LevelMin}-{enc.LevelMax}|{enc.Shiny}|{enc.IsEgg}";
+	}
+
+	/// <summary>
+	/// Encounter search across ALL generations/versions (not just the loaded
+	/// save's generation), deduped. Optionally includes mystery gifts.
+	/// </summary>
+	public static List<IEncounterable> SearchEncounters(IReadOnlyList<ushort> speciesList, DbFilters filters, int maxResults = 300)
+	{
+		var requiredMoves = filters.Moves.Where(m => m != 0).ToArray();
+		var seen = new HashSet<string>();
+		var results = new List<IEncounterable>();
+
+		void Add(IEncounterable enc)
+		{
+			if (results.Count >= maxResults || !PassesFilters(enc, filters))
+				return;
+			if (seen.Add(EncounterKey(enc)))
+				results.Add(enc);
+		}
+
+		foreach (var species in speciesList)
+		{
+			if (filters.Species != 0 && species != filters.Species)
+				continue;
+			foreach (var context in AllContexts)
+			{
+				if (results.Count >= maxResults)
+					break;
+				if (filters.Version is { } v && v.Context != context)
+					continue;
+				var blank = BlankFor(context);
+				if (blank is null || species > blank.MaxSpeciesID)
+					continue;
+				PKM template;
+				try
+				{
+					template = blank.BlankPKM;
+					template.Species = species;
+					template.Form = 0;
+					template.Language = (int)LanguageID.ChineseS;
+					try { template.SetGender(template.GetSaneGender()); } catch { }
+				}
+				catch { continue; }
+
+				try
+				{
+					var versions = filters.Version is { } fv
+						? new[] { fv }
+						: GameUtil.GetVersionsInGeneration(context, template.Version);
+					foreach (var enc in EncounterMovesetGenerator.GenerateEncounters(
+						template, requiredMoves.AsMemory(), versions))
+					{
+						Add(enc);
+						if (results.Count >= maxResults)
+							break;
+					}
+				}
+				catch { /* some context/species combos throw; keep searching */ }
+			}
+
+			if (filters.IncludeGift && results.Count < maxResults)
+			{
+				foreach (var gift in AllGifts())
+				{
+					if (gift.Species != species)
+						continue;
+					if (requiredMoves.Length > 0 && !requiredMoves.All(m => GiftMoves(gift).Contains(m)))
+						continue;
+					Add(gift);
+					if (results.Count >= maxResults)
+						break;
+				}
+			}
+		}
+
+		return results
+			.OrderBy(e => e.Generation)
+			.ThenBy(e => e.Version.ToString())
+			.ThenBy(e => e.LevelMin)
+			.ToList();
+	}
+
+	private static List<MysteryGift>? _allGifts;
+
+	/// <summary>Every mystery gift in the database (2639 in PKHeX.Core 26.12.2).</summary>
+	public static List<MysteryGift> AllGifts()
+		=> _allGifts ??= EncounterEvent.GetAllEvents().ToList();
+
+	public static ushort[] GiftMoves(MysteryGift gift)
+	{
+		try
+		{
+			var m = gift.Moves;
+			return [m.Move1, m.Move2, m.Move3, m.Move4];
+		}
+		catch { return [0, 0, 0, 0]; }
+	}
+
+	/// <summary>Mystery-gift search over the full database with filters.</summary>
+	public static List<MysteryGift> SearchGifts(string query, DbFilters filters, int maxResults = 300)
+	{
+		query = query.Trim();
+		var requiredMoves = filters.Moves.Where(m => m != 0).ToArray();
+		return AllGifts()
+			.Where(g => query.Length == 0
+				|| Species(g.Species).Contains(query, StringComparison.OrdinalIgnoreCase)
+				|| g.Species.ToString() == query
+				|| g.CardTitle.Contains(query, StringComparison.OrdinalIgnoreCase))
+			.Where(g => filters.Species == 0 || g.Species == filters.Species)
+			.Where(g => PassesFilters(g, filters))
+			.Where(g => requiredMoves.Length == 0 || requiredMoves.All(m => GiftMoves(g).Contains(m)))
+			.Take(maxResults)
+			.ToList();
+	}
+
+	/// <summary>Full detail lines for a mystery gift card.</summary>
+	public static List<string> GiftDetailLines(MysteryGift gift)
+	{
+		var lines = new List<string>();
+		try { lines.Add(gift.CardHeader); } catch { }
+		var moves = GiftMoves(gift).Where(m => m != 0).Select(Move);
+		var moveText = string.Join(" / ", moves);
+		if (moveText.Length > 0)
+			lines.Add(moveText);
+		lines.Add($"版本：{VersionName(gift.Version)} · 第{gift.Generation}世代 · Lv.{gift.Level}");
+		try
+		{
+			if (!string.IsNullOrWhiteSpace(gift.OriginalTrainerName))
+				lines.Add($"OT：{gift.OriginalTrainerName} · TID {gift.DisplayTID} · SID {gift.DisplaySID}");
+		}
+		catch { }
+		if (gift is INatureReadOnly nature && (int)nature.Nature < 25)
+			lines.Add($"性格：{NatureName((int)nature.Nature)}");
+		try
+		{
+			if (gift.HeldItem > 0)
+				lines.Add($"携带道具：{Item(gift.HeldItem)}");
+		}
+		catch { }
+		try
+		{
+			if (gift.Ball > 0)
+				lines.Add($"精灵球：{Ball(gift.Ball)}");
+		}
+		catch { }
+		var ribbons = GiftRibbons(gift);
+		if (ribbons.Count > 0)
+			lines.Add($"缎带：{string.Join("、", ribbons)}");
+		try
+		{
+			Span<int> ivs = stackalloc int[6];
+			gift.GetIVs(ivs);
+			if (ivs.ToArray().Any(v => v <= 31))
+				lines.Add("个体值：" + string.Join("/", ivs.ToArray().Select(v => v > 31 ? "随机" : v.ToString())));
+		}
+		catch { }
+		if (gift.IsEgg)
+			lines.Add("蛋配信");
+		if (gift.Shiny == Shiny.Always)
+			lines.Add("★ 必定闪光");
+		return lines;
+	}
+
+	private static List<string> GiftRibbons(MysteryGift gift)
+	{
+		var ribbons = new List<string>();
+		if (gift is IRibbonSetEvent3 e3)
+		{
+			if (e3.RibbonEarth) ribbons.Add("地球缎带");
+			if (e3.RibbonNational) ribbons.Add("国家缎带");
+			if (e3.RibbonCountry) ribbons.Add("国别缎带");
+			if (e3.RibbonWorld) ribbons.Add("世界缎带");
+			if (e3.RibbonChampionBattle) ribbons.Add("对战冠军缎带");
+			if (e3.RibbonChampionRegional) ribbons.Add("地区冠军缎带");
+			if (e3.RibbonChampionNational) ribbons.Add("全国冠军缎带");
+		}
+		if (gift is IRibbonSetEvent4 e4)
+		{
+			if (e4.RibbonClassic) ribbons.Add("经典缎带");
+			if (e4.RibbonWishing) ribbons.Add("许愿缎带");
+			if (e4.RibbonPremier) ribbons.Add("珍贵缎带");
+			if (e4.RibbonEvent) ribbons.Add("活动缎带");
+			if (e4.RibbonBirthday) ribbons.Add("生日缎带");
+			if (e4.RibbonSpecial) ribbons.Add("特别缎带");
+			if (e4.RibbonChampionWorld) ribbons.Add("世界冠军缎带");
+			if (e4.RibbonSouvenir) ribbons.Add("纪念缎带");
+		}
+		return ribbons;
+	}
+
+	/// <summary>Detail lines for an encounter card (version/location/level/moves).</summary>
+	public static List<string> EncounterDetailLines(IEncounterable enc)
+	{
+		if (enc is MysteryGift gift)
+			return GiftDetailLines(gift);
+		var lines = new List<string>();
+		try
+		{
+			var text = enc.GetTextLines(false, "zh-Hans");
+			lines.AddRange(text.Skip(1));
+		}
+		catch { }
+		if (lines.Count == 0)
+		{
+			lines.Add($"版本：{VersionName(enc.Version)} · 第{enc.Generation}世代");
+			lines.Add(enc.LevelMin == enc.LevelMax ? $"等级：{enc.LevelMin}" : $"等级范围：{enc.LevelMin}-{enc.LevelMax}");
+			if (enc.IsEgg)
+				lines.Add("蛋");
+		}
+		return lines;
+	}
+
+	/// <summary>
+	/// Moves this Pokémon can legally learn in its generation/form
+	/// (level-up / TM / egg / tutor / encounter), via LearnPossible.
+	/// Index = move ID. Empty array on failure.
+	/// </summary>
+	public static bool[] LearnableMoves(PKM pk, SaveFile? sav)
+	{
+		try
+		{
+			var la = sav is null
+				? new LegalityAnalysis(pk)
+				: new LegalityAnalysis(pk, sav.Personal);
+			var result = new bool[pk.MaxMoveID + 1];
+			LearnPossible.Get(pk, la.Info.EncounterOriginal, la.Info.EvoChainsAllGens, result, MoveSourceType.All);
+			return result;
+		}
+		catch
+		{
+			return [];
+		}
+	}
+
+	public static bool CanLearn(bool[] learnable, ushort move)
+		=> move < learnable.Length && learnable[move];
+
 }
