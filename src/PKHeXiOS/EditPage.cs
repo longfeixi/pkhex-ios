@@ -117,6 +117,7 @@ public sealed class EditPage : ContentPage
 			_tabBar.Add(chip);
 		}
 		_content.Children.Clear();
+		_content.Spacing = 10;
 		switch (tab)
 		{
 			case 0: BuildMain(); break;
@@ -174,21 +175,6 @@ public sealed class EditPage : ContentPage
 		var items = new List<PickerItem>(max);
 		for (ushort i = 1; i <= max; i++)
 			items.Add(new PickerItem(i, Names.Species(i), $"#{i:0000} · 第{Names.GenerationOfSpecies(i)}世代", Species: i));
-		return items;
-	}
-
-	private List<PickerItem> MoveItems(bool includeNone = true)
-	{
-		var sav = SaveSession.EnsureLoaded();
-		int max = Math.Min((int)sav.MaxMoveID, Names.Zh.movelist.Length - 1);
-		var items = new List<PickerItem>();
-		if (includeNone)
-			items.Add(new PickerItem(0, "（无）"));
-		for (ushort i = 1; i <= max; i++)
-		{
-			if (!string.IsNullOrEmpty(Names.Zh.movelist[i]))
-				items.Add(new PickerItem(i, Names.Move(i), $"#{i}"));
-		}
 		return items;
 	}
 
@@ -496,6 +482,19 @@ public sealed class EditPage : ContentPage
 	{
 		int ivMax = _pk.Format <= 2 ? 15 : 31;
 		int evMax = _pk.Format <= 2 ? 65535 : 252;
+		_content.Spacing = 6;
+
+		// Nature +/- (internal order ATK/DEF/SPE/SPA/SPD -> display H/A/B/C/D/S)
+		var (up, dn) = _pk.StatAlignment.GetNatureModification();
+		bool neutral = _pk.StatAlignment.IsNeutralOrInvalid(up, dn);
+		int[] displayToInternal = [-1, 0, 1, 3, 4, 2];
+		string NatureMark(int display)
+		{
+			if (neutral || display == 0)
+				return "";
+			int internalIndex = displayToInternal[display];
+			return internalIndex == up ? " ▲" : internalIndex == dn ? " ▼" : "";
+		}
 
 		var head = new Grid
 		{
@@ -505,15 +504,19 @@ public sealed class EditPage : ContentPage
 				new ColumnDefinition(new GridLength(3, GridUnitType.Star)),
 			},
 		};
-		head.Add(Ui.Label($"个体值 IV（0–{ivMax}）", 15, bold: true), 0, 0);
-		head.Add(Ui.Label($"努力值 EV（0–{evMax}）", 15, bold: true), 1, 0);
+		head.Add(Ui.Label($"个体值 IV（0–{ivMax}）", 14, bold: true), 0, 0);
+		head.Add(Ui.Label($"努力值 EV（0–{evMax}）· 拖动调整，带振动", 14, bold: true), 1, 0);
 		_content.Add(head);
-		_content.Add(Ui.Label("在条上拖动调整 · 到达刻度有振动反馈", 12, color: Ui.Sub));
 
 		var ivs = GetIVs();
 		var evs = GetEVs();
 		var statLabels = new Label[6];
-		var evTotal = Ui.Label("", 15, bold: true);
+		var judgeLabels = new Label[6];
+		var evTotal = Ui.Label("", 14, bold: true);
+
+		static string Judge(int iv, int max) => max <= 15
+			? iv >= 15 ? "最棒" : iv >= 10 ? "了不起" : iv >= 5 ? "相当好" : "还行"
+			: iv >= 31 ? "最棒" : iv >= 30 ? "了不起" : iv >= 26 ? "非常好" : iv >= 16 ? "相当好" : iv >= 1 ? "还行" : "不太行";
 
 		void RefreshComputed()
 		{
@@ -521,14 +524,19 @@ public sealed class EditPage : ContentPage
 			{
 				_pk.ResetPartyStats();
 				var stats = _pk.GetStats(_pk.PersonalInfo);
-				// GetStats order: H/A/B/S/C/D -> display H/A/B/C/D/S
 				int[] order = [0, 1, 2, 4, 5, 3];
 				for (int i = 0; i < 6; i++)
-					statLabels[i].Text = $"能力值 {stats[order[i]]}";
+					statLabels[i].Text = $"能力值 {stats[order[i]]}{NatureMark(i)}";
 			}
 			catch { }
+			var currentIvs = GetIVs();
+			for (int i = 0; i < 6; i++)
+				judgeLabels[i].Text = Judge(currentIvs[i], ivMax);
 			if (_pk.Format > 2)
-				evTotal.Text = $"{GetEVs().Sum()} / 510";
+			{
+				int total = GetEVs().Sum();
+				evTotal.Text = $"{total} / 510（剩余 {Math.Max(0, 510 - total)}）";
+			}
 		}
 
 		for (int i = 0; i < 6; i++)
@@ -536,23 +544,32 @@ public sealed class EditPage : ContentPage
 			int index = i;
 			var titleRow = new Grid
 			{
-				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Auto),
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Auto),
+				},
+				ColumnSpacing = 8,
 			};
-			titleRow.Add(Ui.Label(StatNames[i], 15, bold: true), 0, 0);
+			titleRow.Add(Ui.Label(StatNames[i] + NatureMark(i), 14, bold: true), 0, 0);
+			judgeLabels[i] = Ui.Label("", 12, color: Ui.Sub);
+			judgeLabels[i].VerticalTextAlignment = TextAlignment.Center;
+			titleRow.Add(judgeLabels[i], 1, 0);
 			statLabels[i] = Ui.Label("", 13, color: Ui.Sub);
-			titleRow.Add(statLabels[i], 1, 0);
+			titleRow.Add(statLabels[i], 2, 0);
 			_content.Add(titleRow);
 
-			var ivValue = Ui.Label(ivs[i].ToString(), 15, bold: true);
-			ivValue.WidthRequest = 34;
+			var ivValue = Ui.Label(ivs[i].ToString(), 14, bold: true);
+			ivValue.WidthRequest = 30;
 			ivValue.VerticalTextAlignment = TextAlignment.Center;
-			var ivBar = new ValueBar(0, ivMax, ivs[i], Ui.Blue);
+			var ivBar = new ValueBar(0, ivMax, ivs[i], Ui.Blue, height: 18);
 			ivBar.ValueChanged += v => { SetIV(index, v); ivValue.Text = v.ToString(); RefreshComputed(); };
 
-			var evValue = Ui.Label(evs[i].ToString(), 14, color: Ui.Sub);
-			evValue.WidthRequest = 44;
+			var evValue = Ui.Label(evs[i].ToString(), 13, color: Ui.Sub);
+			evValue.WidthRequest = 40;
 			evValue.VerticalTextAlignment = TextAlignment.Center;
-			var evBar = new ValueBar(0, evMax, evs[i], Ui.Green);
+			var evBar = new ValueBar(0, evMax, evs[i], Ui.Green, height: 18);
 			evBar.ValueChanged += v => { SetEV(index, v); evValue.Text = v.ToString(); RefreshComputed(); };
 
 			var bars = new Grid
@@ -564,7 +581,7 @@ public sealed class EditPage : ContentPage
 					new ColumnDefinition(new GridLength(3, GridUnitType.Star)),
 					new ColumnDefinition(GridLength.Auto),
 				},
-				ColumnSpacing = 8,
+				ColumnSpacing = 6,
 			};
 			bars.Add(ivBar, 0, 0);
 			bars.Add(ivValue, 1, 0);
@@ -576,9 +593,27 @@ public sealed class EditPage : ContentPage
 		if (_pk.Format > 2)
 			_content.Add(Ui.Row("努力值总和", evTotal));
 
+		// Characteristic + IV potential summary (compact, one line)
+		try
+		{
+			int characteristic = _pk.Characteristic;
+			string potential = _pk.PotentialRating switch
+			{
+				3 => "潜力：最棒",
+				2 => "潜力：了不起",
+				1 => "潜力：相当好",
+				_ => "潜力：还行",
+			};
+			_content.Add(Ui.Label(
+				characteristic >= 0 ? $"{potential} · 个性编号 {characteristic}" : potential,
+				12, color: Ui.Sub));
+		}
+		catch { }
+
 		if (_pk is IHyperTrain ht)
 		{
-			_content.Add(Ui.Label("王冠训练（极限特训）", 15, bold: true));
+			// Collapsible 王冠训练： collapsed by default so the whole page fits.
+			var htBody = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 			string[] htNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 			for (int i = 0; i < 6; i++)
 			{
@@ -588,20 +623,31 @@ public sealed class EditPage : ContentPage
 					0 => ht.HT_HP, 1 => ht.HT_ATK, 2 => ht.HT_DEF,
 					3 => ht.HT_SPA, 4 => ht.HT_SPD, _ => ht.HT_SPE,
 				};
-				_content.Add(SwitchRow(htNames[i], current, v =>
+				var sw = new Switch { IsToggled = current, OnColor = Ui.Accent };
+				sw.Toggled += (_, e) =>
 				{
 					switch (index)
 					{
-						case 0: ht.HT_HP = v; break;
-						case 1: ht.HT_ATK = v; break;
-						case 2: ht.HT_DEF = v; break;
-						case 3: ht.HT_SPA = v; break;
-						case 4: ht.HT_SPD = v; break;
-						case 5: ht.HT_SPE = v; break;
+						case 0: ht.HT_HP = e.Value; break;
+						case 1: ht.HT_ATK = e.Value; break;
+						case 2: ht.HT_DEF = e.Value; break;
+						case 3: ht.HT_SPA = e.Value; break;
+						case 4: ht.HT_SPD = e.Value; break;
+						case 5: ht.HT_SPE = e.Value; break;
 					}
 					RefreshComputed();
-				}));
+				};
+				htBody.Add(Ui.Row(htNames[i], sw));
 			}
+			int htCount = new[] { ht.HT_HP, ht.HT_ATK, ht.HT_DEF, ht.HT_SPA, ht.HT_SPD, ht.HT_SPE }.Count(v => v);
+			var header = Ui.ValueRow("王冠训练（极限特训）",
+				htCount == 0 ? "未使用 ›" : $"已特训 {htCount} 项 ›", () =>
+			{
+				htBody.IsVisible = !htBody.IsVisible;
+				return Task.CompletedTask;
+			});
+			_content.Add(header);
+			_content.Add(htBody);
 		}
 
 		var buttons = new Grid
@@ -629,6 +675,7 @@ public sealed class EditPage : ContentPage
 
 		RefreshComputed();
 	}
+
 
 	// ---- 招式 ----
 
@@ -658,17 +705,105 @@ public sealed class EditPage : ContentPage
 	}
 	private int GetPP(int i) => i switch { 0 => _pk.Move1_PP, 1 => _pk.Move2_PP, 2 => _pk.Move3_PP, _ => _pk.Move4_PP };
 
+	private List<PickerItem> MoveItems(bool includeNone = true)
+	{
+		var sav = SaveSession.EnsureLoaded();
+		int max = Math.Min((int)sav.MaxMoveID, Names.Zh.movelist.Length - 1);
+		var learnable = Names.LearnableMoves(_pk, sav);
+		var items = new List<PickerItem>();
+		if (includeNone)
+			items.Add(new PickerItem(0, "（无）"));
+		for (ushort i = 1; i <= max; i++)
+		{
+			if (!string.IsNullOrEmpty(Names.Zh.movelist[i]))
+				items.Add(new PickerItem(i, Names.Move(i), $"#{i}", Highlight: Names.CanLearn(learnable, i)));
+		}
+		return items;
+	}
+
+	private int GetMaxPP(int i)
+	{
+		try { return _pk.GetMovePP(GetMove(i), GetPPUps(i)); }
+		catch { return GetPP(i); }
+	}
+
+	/// <summary>One compact row per move: name left, PP + PP提升 stepper right.</summary>
+	private Border MoveRow(int index, bool relearn)
+	{
+		ushort move = relearn
+			? index switch { 0 => _pk.RelearnMove1, 1 => _pk.RelearnMove2, 2 => _pk.RelearnMove3, _ => _pk.RelearnMove4 }
+			: GetMove(index);
+		var learnable = Names.LearnableMoves(_pk, SaveSession.Save);
+		bool canLearn = move != 0 && Names.CanLearn(learnable, move);
+
+		var nameLabel = Ui.Label(
+			$"{(relearn ? "遗传" : "招式")}{index + 1}  {Names.Move(move)}{(canLearn ? " · 可学" : "")}",
+			15, bold: canLearn);
+		if (canLearn)
+			nameLabel.TextColor = Ui.Green;
+		nameLabel.VerticalTextAlignment = TextAlignment.Center;
+		nameLabel.LineBreakMode = LineBreakMode.TailTruncation;
+
+		var right = new HorizontalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
+		if (!relearn)
+		{
+			var pp = Ui.Label($"PP {GetPP(index)}/{GetMaxPP(index)}", 14, color: Ui.Sub);
+			pp.VerticalTextAlignment = TextAlignment.Center;
+			right.Add(pp);
+			var minus = Ui.Button("−", small: true);
+			minus.Clicked += (_, _) => { SetPPUps(index, Math.Max(0, GetPPUps(index) - 1)); Rebuild(); };
+			var ups = Ui.Label($"提升{GetPPUps(index)}", 13, color: Ui.Sub);
+			ups.VerticalTextAlignment = TextAlignment.Center;
+			var plus = Ui.Button("＋", small: true);
+			plus.Clicked += (_, _) => { SetPPUps(index, Math.Min(3, GetPPUps(index) + 1)); Rebuild(); };
+			right.Add(minus);
+			right.Add(ups);
+			right.Add(plus);
+		}
+		var chevron = Ui.Label("›", 18, color: Ui.Sub);
+		chevron.VerticalTextAlignment = TextAlignment.Center;
+		right.Add(chevron);
+
+		var grid = new Grid
+		{
+			ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+			ColumnSpacing = 8,
+		};
+		grid.Add(nameLabel, 0, 0);
+		grid.Add(right, 1, 0);
+		var card = Ui.CardView(grid, 12);
+		var tap = new TapGestureRecognizer();
+		tap.Tapped += async (_, _) =>
+		{
+			await PickAsync(relearn ? $"选择遗传招式 {index + 1}" : $"选择招式 {index + 1}",
+				MoveItems(), id =>
+				{
+					if (relearn)
+					{
+						switch (index)
+						{
+							case 0: _pk.RelearnMove1 = (ushort)id; break;
+							case 1: _pk.RelearnMove2 = (ushort)id; break;
+							case 2: _pk.RelearnMove3 = (ushort)id; break;
+							case 3: _pk.RelearnMove4 = (ushort)id; break;
+						}
+					}
+					else
+					{
+						SetMove(index, (ushort)id);
+					}
+				});
+		};
+		card.GestureRecognizers.Add(tap);
+		return card;
+	}
+
 	private void BuildMoves()
 	{
-		_content.Add(Ui.Label("当前招式", 16, bold: true));
+		_content.Spacing = 8;
+		_content.Add(Ui.Label("当前招式（绿色 = 能合法学会）", 16, bold: true));
 		for (int i = 0; i < 4; i++)
-		{
-			int index = i;
-			var move = GetMove(i);
-			_content.Add(Ui.ValueRow($"招式 {i + 1}", $"{Names.Move(move)} · PP {GetPP(i)}", async () =>
-				await PickAsync($"选择招式 {i + 1}", MoveItems(), id => SetMove(index, (ushort)id))));
-			_content.Add(NumRow($"招式 {i + 1} PP 提升", GetPPUps(i), 0, 3, v => { SetPPUps(index, v); Rebuild(); }));
-		}
+			_content.Add(MoveRow(i, relearn: false));
 
 		var suggest = Ui.Button("填入推荐招式");
 		suggest.Clicked += async (_, _) =>
@@ -693,24 +828,11 @@ public sealed class EditPage : ContentPage
 		if (_pk.Format >= 6)
 		{
 			_content.Add(Ui.Label("遗传 / 回忆招式", 16, bold: true));
-			ushort[] relearn = [_pk.RelearnMove1, _pk.RelearnMove2, _pk.RelearnMove3, _pk.RelearnMove4];
 			for (int i = 0; i < 4; i++)
-			{
-				int index = i;
-				_content.Add(Ui.ValueRow($"遗传招式 {i + 1}", Names.Move(relearn[i]), async () =>
-					await PickAsync($"选择遗传招式 {i + 1}", MoveItems(), id =>
-					{
-						switch (index)
-						{
-							case 0: _pk.RelearnMove1 = (ushort)id; break;
-							case 1: _pk.RelearnMove2 = (ushort)id; break;
-							case 2: _pk.RelearnMove3 = (ushort)id; break;
-							case 3: _pk.RelearnMove4 = (ushort)id; break;
-						}
-					})));
-			}
+				_content.Add(MoveRow(i, relearn: true));
 		}
 	}
+
 
 	// ---- 体貌 ----
 
