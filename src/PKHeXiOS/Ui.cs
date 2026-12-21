@@ -410,7 +410,7 @@ public sealed class PickerPage : ContentPage
 				row.Add(Ui.SpriteImage(item.SpritePath, 40));
 
 			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
-			var titleLabel = Ui.Label(item.Highlight ? item.Title + "  · 可学" : item.Title, 16, bold: item.Highlight);
+			var titleLabel = Ui.Label(item.Highlight ? item.Title : item.Title, 16, bold: item.Highlight);
 			if (item.Highlight)
 				titleLabel.TextColor = Ui.Green;
 			texts.Add(titleLabel);
