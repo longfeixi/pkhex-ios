@@ -31,7 +31,8 @@
 		     Disable trimming entirely (IPA grows, acceptable for
 		     sideloading) and root PKHeX.Core in case trimming is ever
 		     re-enabled. -->
-		<PublishTrimmed>false</PublishTrimmed>
+		<PublishTrimmed>true</PublishTrimmed>
+		<MtouchLink>None</MtouchLink>
 
 		<!-- Custom LaunchScreen.storyboard replaces the MAUI splash;
 		     make sure no generated MauiSplash storyboard/plist can
