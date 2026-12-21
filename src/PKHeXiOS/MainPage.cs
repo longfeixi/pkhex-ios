@@ -9,7 +9,7 @@ namespace PKHeXiOS;
 public sealed class MainPage : ContentPage
 {
 	private readonly ContentView _content = new();
-	private readonly HorizontalStackLayout _navBar = new() { Spacing = 0, Padding = new Thickness(4, 6, 4, 14) };
+	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0, 4, 0, 18), HeightRequest = 64 };
 	private int _tab;
 	private BoxesView? _boxView;
 	private PartyView? _partyView;
@@ -70,38 +70,57 @@ public sealed class MainPage : ContentPage
 	{
 		_tab = tab;
 		_navBar.Children.Clear();
+		_navBar.ColumnDefinitions.Clear();
 		for (int i = 0; i < TabNames.Length; i++)
 		{
 			int index = i;
+			_navBar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
 			var button = new Button
 			{
 				Text = TabNames[i],
 				FontSize = 15,
 				FontAttributes = i == tab ? FontAttributes.Bold : FontAttributes.None,
 				BackgroundColor = Colors.Transparent,
-				HorizontalOptions = LayoutOptions.FillAndExpand,
-				Padding = new Thickness(2, 8),
+				HorizontalOptions = LayoutOptions.Fill,
+				VerticalOptions = LayoutOptions.Fill,
+				Padding = new Thickness(0, 8),
 			};
 			if (i == tab)
 				button.TextColor = Ui.Accent;
 			else
 				button.Themed(Button.TextColorProperty, Ui.Sub);
 			button.Clicked += (_, _) => ShowTab(index);
-			_navBar.Add(button);
+			_navBar.Add(button, i, 0);
 		}
 
-		_content.Content = tab switch
+		try
 		{
-			0 => _boxView ??= new BoxesView(this),
-			1 => _partyView ??= new PartyView(this),
-			2 => new DatabaseView(this),
-			3 => new BagView(this),
-			_ => new SettingsView(this, () =>
+			_content.Content = tab switch
 			{
-				_boxView = null;
-				_partyView = null;
-			}),
-		};
+				0 => _boxView ??= new BoxesView(this),
+				1 => _partyView ??= new PartyView(this),
+				2 => new DatabaseView(this),
+				3 => new BagView(this),
+				_ => new SettingsView(this, () =>
+				{
+					_boxView = null;
+					_partyView = null;
+				}),
+			};
+		}
+		catch (Exception ex)
+		{
+			// Never crash on a tab rebuild (e.g. after template switch).
+			_boxView = null;
+			_partyView = null;
+			var layout = Ui.PageLayout();
+			layout.Add(Ui.Label("页面加载失败", 20, bold: true));
+			var detail = Ui.Label(ex.Message, 14, color: Ui.Sub);
+			detail.LineBreakMode = LineBreakMode.WordWrap;
+			layout.Add(detail);
+			_content.Content = new ScrollView { Content = layout };
+			return;
+		}
 		if (tab == 0) _boxView?.Refresh();
 		if (tab == 1) _partyView?.Refresh();
 	}
@@ -126,8 +145,15 @@ public sealed class BoxesView : ContentView
 	public void Refresh()
 	{
 		var sav = SaveSession.EnsureLoaded();
-		_box = Math.Clamp(_box, 0, Math.Max(0, sav.BoxCount - 1));
 		_layout.Children.Clear();
+		if (sav.BoxCount <= 0 || sav.BoxSlotCount <= 0)
+		{
+			_layout.Add(Ui.Label("当前存档没有盒子数据。", 15, color: Ui.Sub));
+			return;
+		}
+		_box = Math.Clamp(_box, 0, sav.BoxCount - 1);
+		if (_selected is { } sel && (sel.Box >= sav.BoxCount || sel.Slot >= sav.BoxSlotCount))
+			_selected = null;
 
 		// Header
 		var header = new Grid
@@ -339,16 +365,14 @@ public sealed class BoxesView : ContentView
 		AddButton("编辑", true, async () => await Flows.EditSlotAsync(_page, slot));
 		AddButton("写入", false, async () =>
 		{
-			var target = SaveSession.FirstEmptyBoxSlot(_box);
-			if (target is null)
+			await _page.Navigation.PushAsync(new SlotPickerPage("写入到…", _box, target =>
 			{
-				await _page.DisplayAlert("盒子已满", "没有空位可以写入。", "好");
-				return;
-			}
-			SaveSession.SetSlot(target, pk.Clone());
-			_selected = target;
-			_box = target.Box;
-			Refresh();
+				SaveSession.SetSlot(target, pk.Clone());
+				_selected = target;
+				_box = target.Box;
+				Refresh();
+				return Task.CompletedTask;
+			}));
 		});
 		AddButton("移动", false, () =>
 		{
@@ -404,7 +428,7 @@ public sealed class PartyView : ContentView
 		for (int i = 0; i < 6; i++)
 		{
 			var slot = new SlotRef(true, 0, i);
-			var pk = i < sav.PartyCount ? SaveSession.SafeGetSlot(slot) : null;
+			var pk = i < Math.Clamp(sav.PartyCount, 0, 6) ? SaveSession.SafeGetSlot(slot) : null;
 			_layout.Add(PartyRow(slot, pk));
 		}
 	}
@@ -445,14 +469,11 @@ public sealed class PartyView : ContentView
 		AddButton("编辑", true, async () => await Flows.EditSlotAsync(_page, slot));
 		AddButton("写入盒子", false, async () =>
 		{
-			var target = SaveSession.FirstEmptyBoxSlot();
-			if (target is null)
+			await _page.Navigation.PushAsync(new SlotPickerPage("写入到…", 0, async target =>
 			{
-				await _page.DisplayAlert("盒子已满", "没有空位可以写入。", "好");
-				return;
-			}
-			SaveSession.SetSlot(target, pk.Clone());
-			await _page.DisplayAlert("已写入", $"{Names.Species(pk.Species)} 已写入{target.Describe()}。", "好");
+				SaveSession.SetSlot(target, pk.Clone());
+				await _page.DisplayAlert("已写入", $"{Names.Species(pk.Species)} 已写入{target.Describe()}。", "好");
+			}));
 		});
 		AddButton("与盒子交换", false, async () => await PickBoxSlotAsync(slot, swap: true));
 		AddButton("删除", false, async () =>
@@ -579,14 +600,27 @@ public sealed class SettingsView : ContentView
 					return Task.CompletedTask;
 				}));
 		}));
-		_layout.Add(EntryRow("金钱", sav.Money.ToString(), v =>
+		// Money accessor throws on some blank templates (Z-A / SV / PLA):
+		// guard it so switching version in 设置 never crashes.
+		try
 		{
-			if (uint.TryParse(v, out var n))
+			_layout.Add(EntryRow("金钱", sav.Money.ToString(), v =>
 			{
-				sav.Money = Math.Min(n, (uint)Math.Max(sav.MaxMoney, 0));
-				SaveSession.Edited = true;
-			}
-		}, Keyboard.Numeric));
+				try
+				{
+					if (uint.TryParse(v, out var n))
+					{
+						sav.Money = Math.Min(n, (uint)Math.Max(sav.MaxMoney, 0));
+						SaveSession.Edited = true;
+					}
+				}
+				catch { /* unsupported on this template */ }
+			}, Keyboard.Numeric));
+		}
+		catch
+		{
+			_layout.Add(Ui.ValueRow("金钱", "此版本模板不支持", () => Task.CompletedTask));
+		}
 
 		// Appearance
 		_layout.Add(Ui.Label("外观", 18, bold: true));
@@ -607,7 +641,7 @@ public sealed class SettingsView : ContentView
 		_layout.Add(appearance);
 		_layout.Add(Ui.ValueRow("语言", "简体中文", () => Task.CompletedTask));
 
-		_layout.Add(Ui.Label("PKHeX iOS v0.2.0 · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
+		_layout.Add(Ui.Label("PKHeX iOS v0.2.1 · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
 	}
 
 	private Border EntryRow(string label, string value, Action<string> set, Keyboard? keyboard = null)
