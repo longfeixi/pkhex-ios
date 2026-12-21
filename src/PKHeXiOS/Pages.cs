@@ -422,9 +422,9 @@ public sealed class DatabaseView : ContentView
 		foreach (var enc in results)
 		{
 			var captured = enc;
-			var title = $"{Names.Species(enc.Species)}{(enc.Shiny == Shiny.Always ? " ★" : "")}";
+			var title = $"{Names.Species(enc.Species)}{(enc.Shiny == Shiny.Never ? "" : enc.Shiny == Shiny.Random ? " ☆" : " ★")}";
 			var subtitle = string.Join("\n", Names.EncounterDetailLines(enc));
-			_list.Add(ResultCard(enc.Species, enc.Shiny == Shiny.Always, title, subtitle, async () =>
+			_list.Add(ResultCard(enc.Species, enc.Shiny is Shiny.Always or Shiny.AlwaysStar or Shiny.AlwaysSquare, title, subtitle, async () =>
 			{
 				try
 				{
@@ -456,9 +456,9 @@ public sealed class DatabaseView : ContentView
 		foreach (var gift in matches)
 		{
 			var captured = gift;
-			var title = $"{Names.Species(gift.Species)}{(gift.Shiny == Shiny.Always ? " ★" : "")}";
+			var title = $"{Names.Species(gift.Species)}{(gift.Shiny == Shiny.Never ? "" : gift.Shiny == Shiny.Random ? " ☆" : " ★")}";
 			var subtitle = string.Join("\n", Names.GiftDetailLines(gift));
-			_list.Add(ResultCard(gift.Species, gift.Shiny == Shiny.Always, title, subtitle, async () =>
+			_list.Add(ResultCard(gift.Species, gift.Shiny is Shiny.Always or Shiny.AlwaysStar or Shiny.AlwaysSquare, title, subtitle, async () =>
 			{
 				try
 				{
