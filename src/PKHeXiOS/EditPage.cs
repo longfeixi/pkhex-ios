@@ -322,9 +322,9 @@ public sealed class EditPage : ContentPage
 		_content.Add(NumRow("等级", _pk.CurrentLevel, 1, 100, v => { _pk.CurrentLevel = (byte)v; RefreshHeader(); }));
 		_content.Add(NumRow("经验值", (int)Math.Min(_pk.EXP, int.MaxValue), 0, 2000000, v => _pk.EXP = (uint)v));
 
-		_content.Add(Ui.ValueRow("性格", Names.NatureName((int)_pk.Nature), async () =>
+		_content.Add(Ui.ValueRow("性格", $"{Names.NatureName((int)_pk.Nature)}（{Names.NatureEffectLabel((int)_pk.Nature)}）", async () =>
 			await PickAsync("选择性格",
-				Names.Natures.Select((n, i) => new PickerItem(i, n)).ToList(),
+				Names.Natures.Select((n, i) => new PickerItem(i, n, Names.NatureEffectLabel(i))).ToList(),
 				id =>
 				{
 					if (_pk.Format >= 8)
@@ -335,9 +335,9 @@ public sealed class EditPage : ContentPage
 
 		if (_pk.Format >= 8)
 		{
-			_content.Add(Ui.ValueRow("薄荷性格", Names.NatureName((int)_pk.StatAlignment), async () =>
+			_content.Add(Ui.ValueRow("薄荷性格", $"{Names.NatureName((int)_pk.StatAlignment)}（{Names.NatureEffectLabel((int)_pk.StatAlignment)}）", async () =>
 				await PickAsync("选择薄荷性格",
-					Names.Natures.Select((n, i) => new PickerItem(i, n)).ToList(),
+					Names.Natures.Select((n, i) => new PickerItem(i, n, Names.NatureEffectLabel(i))).ToList(),
 					id => _pk.StatAlignment = (Nature)id)));
 		}
 
@@ -940,112 +940,167 @@ public sealed class EditPage : ContentPage
 		var (up, dn) = _pk.StatAlignment.GetNatureModification();
 		bool neutral = _pk.StatAlignment.IsNeutralOrInvalid(up, dn);
 		int[] displayToInternal = [-1, 0, 1, 3, 4, 2];
-		string NatureMark(int display)
+		int NatureDir(int display)
 		{
 			if (neutral || display == 0)
-				return "";
+				return 0;
 			int internalIndex = displayToInternal[display];
-			return internalIndex == up ? " ▲" : internalIndex == dn ? " ▼" : "";
+			return internalIndex == up ? 1 : internalIndex == dn ? -1 : 0;
 		}
+		string NatureMark(int display) => NatureDir(display) switch
+		{
+			1 => " ▲",
+			-1 => " ▼",
+			_ => "",
+		};
+		// Boosted stat green, lowered stat red (name + 能力值 both).
+		Color? NatureColor(int display) => NatureDir(display) switch
+		{
+			1 => Ui.Green,
+			-1 => Ui.Accent,
+			_ => null,
+		};
 
-		var head = new Grid
+		// Base stats （种族值） in display order H/A/B/C/D/S.
+		int[] baseStats = [0, 0, 0, 0, 0, 0];
+		try
+		{
+			var pi = _pk.PersonalInfo;
+			baseStats = [pi.HP, pi.ATK, pi.DEF, pi.SPA, pi.SPD, pi.SPE];
+		}
+		catch { }
+
+		bool HyperTrained(int i) => _pk is IHyperTrain ht && i switch
+		{
+			0 => ht.HT_HP, 1 => ht.HT_ATK, 2 => ht.HT_DEF,
+			3 => ht.HT_SPA, 4 => ht.HT_SPD, _ => ht.HT_SPE,
+		};
+
+		// Table columns: 能力 | 种族值 | 个体值条+值 | 努力值条+值 | 能力值
+		static Grid StatGrid() => new()
 		{
 			ColumnDefinitions =
 			{
+				new ColumnDefinition(new GridLength(52)),
+				new ColumnDefinition(new GridLength(38)),
 				new ColumnDefinition(new GridLength(2, GridUnitType.Star)),
-				new ColumnDefinition(new GridLength(3, GridUnitType.Star)),
+				new ColumnDefinition(new GridLength(58)),
+				new ColumnDefinition(new GridLength(2, GridUnitType.Star)),
+				new ColumnDefinition(new GridLength(36)),
+				new ColumnDefinition(new GridLength(44)),
 			},
+			ColumnSpacing = 4,
 		};
-		head.Add(Ui.Label($"个体值 IV（0–{ivMax}）", 14, bold: true), 0, 0);
-		head.Add(Ui.Label($"努力值 EV（0–{evMax}）· 拖动调整，带振动", 14, bold: true), 1, 0);
+
+		var head = StatGrid();
+		foreach (var (text, col) in new[] { ("", 0), ("种族值", 1), ("个体值", 2), ("努力值", 4), ("能力值", 6) })
+		{
+			var label = Ui.Label(text, 12, bold: true, color: Ui.Sub);
+			label.HorizontalTextAlignment = col == 6 ? TextAlignment.End : TextAlignment.Start;
+			head.Add(label, col, 0);
+		}
 		_content.Add(head);
 
 		var ivs = GetIVs();
 		var evs = GetEVs();
 		var statLabels = new Label[6];
-		var judgeLabels = new Label[6];
+		var sumBase = Ui.Label("", 14, bold: true);
+		var sumIv = Ui.Label("", 14, bold: true);
+		var sumEv = Ui.Label("", 14, bold: true);
+		var sumStat = Ui.Label("", 14, bold: true);
+		sumStat.HorizontalTextAlignment = TextAlignment.End;
 		var evTotal = Ui.Label("", 14, bold: true);
-
-		static string Judge(int iv, int max) => max <= 15
-			? iv >= 15 ? "最棒" : iv >= 10 ? "了不起" : iv >= 5 ? "相当好" : "还行"
-			: iv >= 31 ? "最棒" : iv >= 30 ? "了不起" : iv >= 26 ? "非常好" : iv >= 16 ? "相当好" : iv >= 1 ? "还行" : "不太行";
 
 		void RefreshComputed()
 		{
+			int statSum = 0;
 			try
 			{
 				_pk.ResetPartyStats();
 				var stats = _pk.GetStats(_pk.PersonalInfo);
 				int[] order = [0, 1, 2, 4, 5, 3];
 				for (int i = 0; i < 6; i++)
-					statLabels[i].Text = $"能力值 {stats[order[i]]}{NatureMark(i)}";
+				{
+					statLabels[i].Text = stats[order[i]].ToString();
+					statSum += stats[order[i]];
+				}
 			}
 			catch { }
-			var currentIvs = GetIVs();
-			for (int i = 0; i < 6; i++)
-				judgeLabels[i].Text = Judge(currentIvs[i], ivMax);
+			sumBase.Text = baseStats.Sum().ToString();
+			sumIv.Text = GetIVs().Sum().ToString();
+			int evSum = GetEVs().Sum();
+			sumEv.Text = evSum.ToString();
+			sumStat.Text = statSum.ToString();
 			if (_pk.Format > 2)
-			{
-				int total = GetEVs().Sum();
-				evTotal.Text = $"{total} / 510（剩余 {Math.Max(0, 510 - total)}）";
-			}
+				evTotal.Text = $"{evSum} / 510（剩余 {Math.Max(0, 510 - evSum)}）";
 		}
 
 		for (int i = 0; i < 6; i++)
 		{
 			int index = i;
-			var titleRow = new Grid
-			{
-				ColumnDefinitions =
-				{
-					new ColumnDefinition(GridLength.Auto),
-					new ColumnDefinition(GridLength.Star),
-					new ColumnDefinition(GridLength.Auto),
-				},
-				ColumnSpacing = 8,
-			};
-			titleRow.Add(Ui.Label(StatNames[i] + NatureMark(i), 14, bold: true), 0, 0);
-			judgeLabels[i] = Ui.Label("", 12, color: Ui.Sub);
-			judgeLabels[i].VerticalTextAlignment = TextAlignment.Center;
-			titleRow.Add(judgeLabels[i], 1, 0);
-			statLabels[i] = Ui.Label("", 13, color: Ui.Sub);
-			titleRow.Add(statLabels[i], 2, 0);
-			_content.Add(titleRow);
+			bool trained = HyperTrained(i);
+			var row = StatGrid();
+			row.HeightRequest = 30;
 
-			var ivValue = Ui.Label(ivs[i].ToString(), 14, bold: true);
-			ivValue.WidthRequest = 30;
+			var name = Ui.Label(StatNames[i] + NatureMark(i), 14, bold: true);
+			if (NatureColor(i) is { } nameColor)
+				name.TextColor = nameColor;
+			name.VerticalTextAlignment = TextAlignment.Center;
+			row.Add(name, 0, 0);
+
+			var baseLabel = Ui.Label(baseStats[i].ToString(), 14, color: Ui.Sub);
+			baseLabel.VerticalTextAlignment = TextAlignment.Center;
+			row.Add(baseLabel, 1, 0);
+
+			// Hyper-trained: gold full bar + 「原值→31 锻炼」, distinct
+			// from a natural 31 (blue bar, plain 31).
+			var ivValue = Ui.Label(
+				trained ? $"锻炼{ivs[i]}→31" : ivs[i].ToString(), trained ? 11 : 13, bold: true);
+			if (trained)
+				ivValue.TextColor = Ui.Gold;
 			ivValue.VerticalTextAlignment = TextAlignment.Center;
-			var ivBar = new ValueBar(0, ivMax, ivs[i], Ui.Blue, height: 18);
-			ivBar.ValueChanged += v => { SetIV(index, v); ivValue.Text = v.ToString(); RefreshComputed(); };
+			var ivBar = new ValueBar(0, ivMax, trained ? ivMax : ivs[i],
+				trained ? Ui.Gold : Ui.Blue, height: 18);
+			ivBar.VerticalOptions = LayoutOptions.Center;
+			ivBar.ValueChanged += v =>
+			{
+				SetIV(index, v);
+				ivValue.Text = HyperTrained(index) ? $"锻炼{v}→31" : v.ToString();
+				RefreshComputed();
+			};
+			row.Add(ivBar, 2, 0);
+			row.Add(ivValue, 3, 0);
 
 			var evValue = Ui.Label(evs[i].ToString(), 13, color: Ui.Sub);
-			evValue.WidthRequest = 40;
 			evValue.VerticalTextAlignment = TextAlignment.Center;
 			var evBar = new ValueBar(0, evMax, evs[i], Ui.Green, height: 18);
+			evBar.VerticalOptions = LayoutOptions.Center;
 			if (_pk.Format > 2)
 			{
 				// Total cap 510 while dragging: stop at the remaining amount.
 				evBar.DynamicMax = () => Names.EvCapForStat(GetEVs(), index, evMax);
 			}
 			evBar.ValueChanged += v => { SetEV(index, v); evValue.Text = v.ToString(); RefreshComputed(); };
+			row.Add(evBar, 4, 0);
+			row.Add(evValue, 5, 0);
 
-			var bars = new Grid
-			{
-				ColumnDefinitions =
-				{
-					new ColumnDefinition(new GridLength(2, GridUnitType.Star)),
-					new ColumnDefinition(GridLength.Auto),
-					new ColumnDefinition(new GridLength(3, GridUnitType.Star)),
-					new ColumnDefinition(GridLength.Auto),
-				},
-				ColumnSpacing = 6,
-			};
-			bars.Add(ivBar, 0, 0);
-			bars.Add(ivValue, 1, 0);
-			bars.Add(evBar, 2, 0);
-			bars.Add(evValue, 3, 0);
-			_content.Add(bars);
+			statLabels[i] = Ui.Label("", 14, bold: true);
+			if (NatureColor(i) is { } statColor)
+				statLabels[i].TextColor = statColor;
+			statLabels[i].HorizontalTextAlignment = TextAlignment.End;
+			statLabels[i].VerticalTextAlignment = TextAlignment.Center;
+			row.Add(statLabels[i], 6, 0);
+			_content.Add(row);
 		}
+
+		// 合计 row (base / IV / EV / total), aligned to the columns.
+		var sumRow = StatGrid();
+		sumRow.Add(Ui.Label("合计", 14, bold: true), 0, 0);
+		sumRow.Add(sumBase, 1, 0);
+		sumRow.Add(sumIv, 3, 0);
+		sumRow.Add(sumEv, 5, 0);
+		sumRow.Add(sumStat, 6, 0);
+		_content.Add(sumRow);
 
 		if (_pk.Format > 2)
 			_content.Add(Ui.Row("努力值总和", evTotal));
@@ -1067,6 +1122,62 @@ public sealed class EditPage : ContentPage
 		}
 		catch { }
 
+		// Per-game adjustment on the stats page: SV 太晶属性， SwSh 极巨化等级.
+		if (_pk is ITeraType tera)
+		{
+			_content.Add(Ui.Label("太晶属性", 16, bold: true));
+			string TeraName(int type) => type == TeraTypeUtil.Stellar
+				? "星晶"
+				: Names.TypeName(type);
+			List<PickerItem> TeraItems(bool includeFollow)
+			{
+				var items = new List<PickerItem>();
+				if (includeFollow)
+					items.Add(new PickerItem(TeraTypeUtil.OverrideNone, "跟随原始"));
+				for (int t = 0; t <= TeraTypeUtil.MaxType; t++)
+					items.Add(new PickerItem(t, Names.TypeName(t)));
+				items.Add(new PickerItem(TeraTypeUtil.Stellar, "星晶"));
+				return items;
+			}
+			_content.Add(Ui.ValueRow("原始太晶属性", TeraName((byte)tera.TeraTypeOriginal), async () =>
+				await PickAsync("选择原始太晶属性", TeraItems(false),
+					id => tera.TeraTypeOriginal = (MoveType)id)));
+			byte overrideType = (byte)tera.TeraTypeOverride;
+			_content.Add(Ui.ValueRow("修正太晶属性",
+				overrideType == TeraTypeUtil.OverrideNone ? "跟随原始" : TeraName(overrideType),
+				async () => await PickAsync("选择修正太晶属性", TeraItems(true),
+					id => tera.TeraTypeOverride = (MoveType)id)));
+		}
+		if (_pk is IDynamaxLevel dynamax)
+		{
+			_content.Add(Ui.Label("极巨化", 16, bold: true));
+			var levelBar = new ValueBar(0, 10, dynamax.DynamaxLevel, Ui.Accent, height: 18);
+			var levelValue = Ui.Label(dynamax.DynamaxLevel.ToString(), 14, bold: true);
+			levelValue.WidthRequest = 36;
+			levelValue.VerticalTextAlignment = TextAlignment.Center;
+			levelBar.ValueChanged += v =>
+			{
+				dynamax.DynamaxLevel = (byte)v;
+				levelValue.Text = v.ToString();
+			};
+			var levelRow = new Grid
+			{
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Auto),
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Auto),
+				},
+				ColumnSpacing = 8,
+			};
+			var levelName = Ui.Label("极巨化等级（0–10）", 14);
+			levelName.VerticalTextAlignment = TextAlignment.Center;
+			levelRow.Add(levelName, 0, 0);
+			levelRow.Add(levelBar, 1, 0);
+			levelRow.Add(levelValue, 2, 0);
+			_content.Add(Ui.CardView(levelRow, 12));
+		}
+
 		if (_pk is IHyperTrain ht)
 		{
 			// Collapsible 王冠训练： collapsed by default so the whole page fits.
@@ -1075,11 +1186,7 @@ public sealed class EditPage : ContentPage
 			for (int i = 0; i < 6; i++)
 			{
 				int index = i;
-				bool current = i switch
-				{
-					0 => ht.HT_HP, 1 => ht.HT_ATK, 2 => ht.HT_DEF,
-					3 => ht.HT_SPA, 4 => ht.HT_SPD, _ => ht.HT_SPE,
-				};
+				bool current = HyperTrained(i);
 				var sw = new Switch { IsToggled = current, OnColor = Ui.Accent };
 				sw.Toggled += (_, e) =>
 				{
@@ -1092,7 +1199,8 @@ public sealed class EditPage : ContentPage
 						case 4: ht.HT_SPD = e.Value; break;
 						case 5: ht.HT_SPE = e.Value; break;
 					}
-					RefreshComputed();
+					// Rebuild so the IV bar turns gold / back to blue.
+					Rebuild();
 				};
 				htBody.Add(Ui.Row(htNames[i], sw));
 			}
@@ -1398,73 +1506,73 @@ public sealed class EditPage : ContentPage
 
 	// ---- 证章 (训练家 tab) ----
 
-	private sealed record MarkEntry(string Label, Func<bool> Get, Action<bool> Set);
+	private sealed record MarkEntry(string Label, RibbonIndex Index, Func<bool> Get, Action<bool> Set);
 
 	/// <summary>All marks this PKM type can carry (Gen8 + Gen9 mark sets).</summary>
 	private List<MarkEntry> MarkEntries()
 	{
 		var marks = new List<MarkEntry>();
-		void Add(string label, Func<bool> get, Action<bool> set)
-			=> marks.Add(new MarkEntry(label, get, set));
+		void Add(string label, RibbonIndex index, Func<bool> get, Action<bool> set)
+			=> marks.Add(new MarkEntry(label, index, get, set));
 
 		if (_pk is IRibbonSetMark8 m8)
 		{
-			Add("午餐之证", () => m8.RibbonMarkLunchtime, v => m8.RibbonMarkLunchtime = v);
-			Add("困倦之证", () => m8.RibbonMarkSleepyTime, v => m8.RibbonMarkSleepyTime = v);
-			Add("黄昏之证", () => m8.RibbonMarkDusk, v => m8.RibbonMarkDusk = v);
-			Add("拂晓之证", () => m8.RibbonMarkDawn, v => m8.RibbonMarkDawn = v);
-			Add("阴云之证", () => m8.RibbonMarkCloudy, v => m8.RibbonMarkCloudy = v);
-			Add("雨天之证", () => m8.RibbonMarkRainy, v => m8.RibbonMarkRainy = v);
-			Add("暴风雨之证", () => m8.RibbonMarkStormy, v => m8.RibbonMarkStormy = v);
-			Add("下雪之证", () => m8.RibbonMarkSnowy, v => m8.RibbonMarkSnowy = v);
-			Add("暴雪之证", () => m8.RibbonMarkBlizzard, v => m8.RibbonMarkBlizzard = v);
-			Add("干旱之证", () => m8.RibbonMarkDry, v => m8.RibbonMarkDry = v);
-			Add("沙尘之证", () => m8.RibbonMarkSandstorm, v => m8.RibbonMarkSandstorm = v);
-			Add("浓雾之证", () => m8.RibbonMarkMisty, v => m8.RibbonMarkMisty = v);
-			Add("命运之证", () => m8.RibbonMarkDestiny, v => m8.RibbonMarkDestiny = v);
-			Add("钓起之证", () => m8.RibbonMarkFishing, v => m8.RibbonMarkFishing = v);
-			Add("咖喱之证", () => m8.RibbonMarkCurry, v => m8.RibbonMarkCurry = v);
-			Add("不振之证", () => m8.RibbonMarkUncommon, v => m8.RibbonMarkUncommon = v);
-			Add("稀有之证", () => m8.RibbonMarkRare, v => m8.RibbonMarkRare = v);
-			Add("粗暴之证", () => m8.RibbonMarkRowdy, v => m8.RibbonMarkRowdy = v);
-			Add("恍惚之证", () => m8.RibbonMarkAbsentMinded, v => m8.RibbonMarkAbsentMinded = v);
-			Add("紧张之证", () => m8.RibbonMarkJittery, v => m8.RibbonMarkJittery = v);
-			Add("兴奋之证", () => m8.RibbonMarkExcited, v => m8.RibbonMarkExcited = v);
-			Add("领袖之证", () => m8.RibbonMarkCharismatic, v => m8.RibbonMarkCharismatic = v);
-			Add("冷静之证", () => m8.RibbonMarkCalmness, v => m8.RibbonMarkCalmness = v);
-			Add("激动之证", () => m8.RibbonMarkIntense, v => m8.RibbonMarkIntense = v);
-			Add("发呆之证", () => m8.RibbonMarkZonedOut, v => m8.RibbonMarkZonedOut = v);
-			Add("喜悦之证", () => m8.RibbonMarkJoyful, v => m8.RibbonMarkJoyful = v);
-			Add("愤怒之证", () => m8.RibbonMarkAngry, v => m8.RibbonMarkAngry = v);
-			Add("微笑之证", () => m8.RibbonMarkSmiley, v => m8.RibbonMarkSmiley = v);
-			Add("哭泣之证", () => m8.RibbonMarkTeary, v => m8.RibbonMarkTeary = v);
-			Add("幸福之证", () => m8.RibbonMarkUpbeat, v => m8.RibbonMarkUpbeat = v);
-			Add("不快之证", () => m8.RibbonMarkPeeved, v => m8.RibbonMarkPeeved = v);
-			Add("理性之证", () => m8.RibbonMarkIntellectual, v => m8.RibbonMarkIntellectual = v);
-			Add("倦怠之证", () => m8.RibbonMarkFerocious, v => m8.RibbonMarkFerocious = v);
-			Add("狡猾之证", () => m8.RibbonMarkCrafty, v => m8.RibbonMarkCrafty = v);
-			Add("皱眉之证", () => m8.RibbonMarkScowling, v => m8.RibbonMarkScowling = v);
-			Add("温柔之证", () => m8.RibbonMarkKindly, v => m8.RibbonMarkKindly = v);
-			Add("慌张之证", () => m8.RibbonMarkFlustered, v => m8.RibbonMarkFlustered = v);
-			Add("热血之证", () => m8.RibbonMarkPumpedUp, v => m8.RibbonMarkPumpedUp = v);
-			Add("无力之证", () => m8.RibbonMarkZeroEnergy, v => m8.RibbonMarkZeroEnergy = v);
-			Add("自命不凡之证", () => m8.RibbonMarkPrideful, v => m8.RibbonMarkPrideful = v);
-			Add("不安之证", () => m8.RibbonMarkUnsure, v => m8.RibbonMarkUnsure = v);
-			Add("谦逊之证", () => m8.RibbonMarkHumble, v => m8.RibbonMarkHumble = v);
-			Add("带刺之证", () => m8.RibbonMarkThorny, v => m8.RibbonMarkThorny = v);
-			Add("活力之证", () => m8.RibbonMarkVigor, v => m8.RibbonMarkVigor = v);
-			Add("低迷之证", () => m8.RibbonMarkSlump, v => m8.RibbonMarkSlump = v);
+			Add("午餐之证", RibbonIndex.MarkLunchtime, () => m8.RibbonMarkLunchtime, v => m8.RibbonMarkLunchtime = v);
+			Add("困倦之证", RibbonIndex.MarkSleepyTime, () => m8.RibbonMarkSleepyTime, v => m8.RibbonMarkSleepyTime = v);
+			Add("黄昏之证", RibbonIndex.MarkDusk, () => m8.RibbonMarkDusk, v => m8.RibbonMarkDusk = v);
+			Add("拂晓之证", RibbonIndex.MarkDawn, () => m8.RibbonMarkDawn, v => m8.RibbonMarkDawn = v);
+			Add("阴云之证", RibbonIndex.MarkCloudy, () => m8.RibbonMarkCloudy, v => m8.RibbonMarkCloudy = v);
+			Add("雨天之证", RibbonIndex.MarkRainy, () => m8.RibbonMarkRainy, v => m8.RibbonMarkRainy = v);
+			Add("暴风雨之证", RibbonIndex.MarkStormy, () => m8.RibbonMarkStormy, v => m8.RibbonMarkStormy = v);
+			Add("下雪之证", RibbonIndex.MarkSnowy, () => m8.RibbonMarkSnowy, v => m8.RibbonMarkSnowy = v);
+			Add("暴雪之证", RibbonIndex.MarkBlizzard, () => m8.RibbonMarkBlizzard, v => m8.RibbonMarkBlizzard = v);
+			Add("干旱之证", RibbonIndex.MarkDry, () => m8.RibbonMarkDry, v => m8.RibbonMarkDry = v);
+			Add("沙尘之证", RibbonIndex.MarkSandstorm, () => m8.RibbonMarkSandstorm, v => m8.RibbonMarkSandstorm = v);
+			Add("浓雾之证", RibbonIndex.MarkMisty, () => m8.RibbonMarkMisty, v => m8.RibbonMarkMisty = v);
+			Add("命运之证", RibbonIndex.MarkDestiny, () => m8.RibbonMarkDestiny, v => m8.RibbonMarkDestiny = v);
+			Add("钓起之证", RibbonIndex.MarkFishing, () => m8.RibbonMarkFishing, v => m8.RibbonMarkFishing = v);
+			Add("咖喱之证", RibbonIndex.MarkCurry, () => m8.RibbonMarkCurry, v => m8.RibbonMarkCurry = v);
+			Add("不振之证", RibbonIndex.MarkUncommon, () => m8.RibbonMarkUncommon, v => m8.RibbonMarkUncommon = v);
+			Add("稀有之证", RibbonIndex.MarkRare, () => m8.RibbonMarkRare, v => m8.RibbonMarkRare = v);
+			Add("粗暴之证", RibbonIndex.MarkRowdy, () => m8.RibbonMarkRowdy, v => m8.RibbonMarkRowdy = v);
+			Add("恍惚之证", RibbonIndex.MarkAbsentMinded, () => m8.RibbonMarkAbsentMinded, v => m8.RibbonMarkAbsentMinded = v);
+			Add("紧张之证", RibbonIndex.MarkJittery, () => m8.RibbonMarkJittery, v => m8.RibbonMarkJittery = v);
+			Add("兴奋之证", RibbonIndex.MarkExcited, () => m8.RibbonMarkExcited, v => m8.RibbonMarkExcited = v);
+			Add("领袖之证", RibbonIndex.MarkCharismatic, () => m8.RibbonMarkCharismatic, v => m8.RibbonMarkCharismatic = v);
+			Add("冷静之证", RibbonIndex.MarkCalmness, () => m8.RibbonMarkCalmness, v => m8.RibbonMarkCalmness = v);
+			Add("激动之证", RibbonIndex.MarkIntense, () => m8.RibbonMarkIntense, v => m8.RibbonMarkIntense = v);
+			Add("发呆之证", RibbonIndex.MarkZonedOut, () => m8.RibbonMarkZonedOut, v => m8.RibbonMarkZonedOut = v);
+			Add("喜悦之证", RibbonIndex.MarkJoyful, () => m8.RibbonMarkJoyful, v => m8.RibbonMarkJoyful = v);
+			Add("愤怒之证", RibbonIndex.MarkAngry, () => m8.RibbonMarkAngry, v => m8.RibbonMarkAngry = v);
+			Add("微笑之证", RibbonIndex.MarkSmiley, () => m8.RibbonMarkSmiley, v => m8.RibbonMarkSmiley = v);
+			Add("哭泣之证", RibbonIndex.MarkTeary, () => m8.RibbonMarkTeary, v => m8.RibbonMarkTeary = v);
+			Add("幸福之证", RibbonIndex.MarkUpbeat, () => m8.RibbonMarkUpbeat, v => m8.RibbonMarkUpbeat = v);
+			Add("不快之证", RibbonIndex.MarkPeeved, () => m8.RibbonMarkPeeved, v => m8.RibbonMarkPeeved = v);
+			Add("理性之证", RibbonIndex.MarkIntellectual, () => m8.RibbonMarkIntellectual, v => m8.RibbonMarkIntellectual = v);
+			Add("倦怠之证", RibbonIndex.MarkFerocious, () => m8.RibbonMarkFerocious, v => m8.RibbonMarkFerocious = v);
+			Add("狡猾之证", RibbonIndex.MarkCrafty, () => m8.RibbonMarkCrafty, v => m8.RibbonMarkCrafty = v);
+			Add("皱眉之证", RibbonIndex.MarkScowling, () => m8.RibbonMarkScowling, v => m8.RibbonMarkScowling = v);
+			Add("温柔之证", RibbonIndex.MarkKindly, () => m8.RibbonMarkKindly, v => m8.RibbonMarkKindly = v);
+			Add("慌张之证", RibbonIndex.MarkFlustered, () => m8.RibbonMarkFlustered, v => m8.RibbonMarkFlustered = v);
+			Add("热血之证", RibbonIndex.MarkPumpedUp, () => m8.RibbonMarkPumpedUp, v => m8.RibbonMarkPumpedUp = v);
+			Add("无力之证", RibbonIndex.MarkZeroEnergy, () => m8.RibbonMarkZeroEnergy, v => m8.RibbonMarkZeroEnergy = v);
+			Add("自命不凡之证", RibbonIndex.MarkPrideful, () => m8.RibbonMarkPrideful, v => m8.RibbonMarkPrideful = v);
+			Add("不安之证", RibbonIndex.MarkUnsure, () => m8.RibbonMarkUnsure, v => m8.RibbonMarkUnsure = v);
+			Add("谦逊之证", RibbonIndex.MarkHumble, () => m8.RibbonMarkHumble, v => m8.RibbonMarkHumble = v);
+			Add("带刺之证", RibbonIndex.MarkThorny, () => m8.RibbonMarkThorny, v => m8.RibbonMarkThorny = v);
+			Add("活力之证", RibbonIndex.MarkVigor, () => m8.RibbonMarkVigor, v => m8.RibbonMarkVigor = v);
+			Add("低迷之证", RibbonIndex.MarkSlump, () => m8.RibbonMarkSlump, v => m8.RibbonMarkSlump = v);
 		}
 		if (_pk is IRibbonSetMark9 m9)
 		{
-			Add("巨大之证", () => m9.RibbonMarkJumbo, v => m9.RibbonMarkJumbo = v);
-			Add("微小之证", () => m9.RibbonMarkMini, v => m9.RibbonMarkMini = v);
-			Add("寻宝之证", () => m9.RibbonMarkItemfinder, v => m9.RibbonMarkItemfinder = v);
-			Add("搭档之证", () => m9.RibbonMarkPartner, v => m9.RibbonMarkPartner = v);
-			Add("美食之证", () => m9.RibbonMarkGourmand, v => m9.RibbonMarkGourmand = v);
-			Add("头目之证", () => m9.RibbonMarkAlpha, v => m9.RibbonMarkAlpha = v);
-			Add("最强之证", () => m9.RibbonMarkMightiest, v => m9.RibbonMarkMightiest = v);
-			Add("霸主之证", () => m9.RibbonMarkTitan, v => m9.RibbonMarkTitan = v);
+			Add("巨大之证", RibbonIndex.MarkJumbo, () => m9.RibbonMarkJumbo, v => m9.RibbonMarkJumbo = v);
+			Add("微小之证", RibbonIndex.MarkMini, () => m9.RibbonMarkMini, v => m9.RibbonMarkMini = v);
+			Add("寻宝之证", RibbonIndex.MarkItemfinder, () => m9.RibbonMarkItemfinder, v => m9.RibbonMarkItemfinder = v);
+			Add("搭档之证", RibbonIndex.MarkPartner, () => m9.RibbonMarkPartner, v => m9.RibbonMarkPartner = v);
+			Add("美食之证", RibbonIndex.MarkGourmand, () => m9.RibbonMarkGourmand, v => m9.RibbonMarkGourmand = v);
+			Add("头目之证", RibbonIndex.MarkAlpha, () => m9.RibbonMarkAlpha, v => m9.RibbonMarkAlpha = v);
+			Add("最强之证", RibbonIndex.MarkMightiest, () => m9.RibbonMarkMightiest, v => m9.RibbonMarkMightiest = v);
+			Add("霸主之证", RibbonIndex.MarkTitan, () => m9.RibbonMarkTitan, v => m9.RibbonMarkTitan = v);
 		}
 		return marks;
 	}
@@ -1487,6 +1595,8 @@ public sealed class EditPage : ContentPage
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += (_, _) =>
 		{
+			// Legally obtainable marks shown green (MarkRules vs encounter).
+			var legal = Names.LegalMarks(_pk);
 			var list = new VerticalStackLayout { Spacing = 0 };
 			foreach (var mark in marks)
 			{
@@ -1496,7 +1606,12 @@ public sealed class EditPage : ContentPage
 				check.WidthRequest = 28;
 				check.HorizontalTextAlignment = TextAlignment.Center;
 				check.VerticalTextAlignment = TextAlignment.Center;
-				var label = Ui.Label(captured.Label, 15, bold: captured.Get());
+				bool isLegal = legal.Contains(captured.Index);
+				var label = Ui.Label(
+					isLegal ? captured.Label + "（合法）" : captured.Label,
+					15, bold: captured.Get());
+				if (isLegal)
+					label.TextColor = Ui.Green;
 				label.VerticalTextAlignment = TextAlignment.Center;
 				var itemRow = new HorizontalStackLayout
 				{
@@ -1518,7 +1633,7 @@ public sealed class EditPage : ContentPage
 				itemRow.GestureRecognizers.Add(itemTap);
 				list.Add(itemRow);
 			}
-			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个）", 15, bold: true);
+			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个；绿色为合法可获得）", 15, bold: true);
 			var done = Ui.Button("完成", primary: true, small: true);
 			done.Clicked += (_, _) => HideOverlay();
 			var panelStack = new VerticalStackLayout { Spacing = 8 };
@@ -1801,6 +1916,27 @@ public sealed class EditPage : ContentPage
 		_content.Add(NumRow("亲密度（初训练家）", _pk.OriginalTrainerFriendship, 0, 255,
 			v => _pk.OriginalTrainerFriendship = (byte)v));
 
+		// ---- 证章 (parallel to the trainer sections) ----
+		var marks = MarkEntries();
+		if (marks.Count > 0)
+		{
+			_content.Add(Ui.Label("证章", 16, bold: true));
+			_content.Add(MarksRow(marks));
+			var legalMarks = Ui.Button("一键合法证章", primary: true);
+			legalMarks.Clicked += async (_, _) =>
+			{
+				Ui.Haptic();
+				int set = Names.ApplyLegalMarks(_pk);
+				Rebuild();
+				await DisplayAlert("一键合法证章",
+					set > 0
+						? $"已设置 {set} 个合法证章（相遇证章只能保留一个），不合法的已清除。"
+						: "这只宝可梦没有可合法获得的证章，不合法的已清除。",
+					"好");
+			};
+			_content.Add(legalMarks);
+		}
+
 		// ---- 持有人 HT (Gen6+ formats store handler data) ----
 		if (_pk.Format >= 6)
 		{
@@ -1844,11 +1980,6 @@ public sealed class EditPage : ContentPage
 			_content.Add(NumRow("好感度（现持有人）", affection.HandlingTrainerAffection, 0, 255,
 				v => affection.HandlingTrainerAffection = (byte)v));
 		}
-
-		// ---- 证章 / HOME追踪码 / 训练家回忆 (moved from 体貌） ----
-		var marks = MarkEntries();
-		if (marks.Count > 0)
-			_content.Add(MarksRow(marks));
 
 		if (_pk is IHomeTrack home)
 			_content.Add(HomeTrackerRow(home));
