@@ -27,21 +27,39 @@ public static class SaveSession
 
 	// ---- Persisted settings ----
 
+	/// <summary>
+	/// Blank-save version: first launch defaults to Z-A (first in the
+	/// list), afterwards the last used version is remembered — set by
+	/// switching template AND by importing a save of a known version.
+	/// One-time migration: installs from before this change have a
+	/// stored 究极之日/月 default they never chose, so reset once to
+	/// Z-A; from then on the stored value is the user's own choice.
+	/// </summary>
 	public static GameVersion TemplateVersion
 	{
 		get
 		{
-			var stored = (GameVersion)Preferences.Default.Get("template_version", (int)GameVersion.US);
+			if (!Preferences.Default.Get("template_version_v2", false))
+			{
+				Preferences.Default.Set("template_version_v2", true);
+				Preferences.Default.Set("template_version", (int)GameVersion.ZA);
+				return GameVersion.ZA;
+			}
+			var stored = (GameVersion)Preferences.Default.Get("template_version", (int)GameVersion.ZA);
 			// Validate persisted value: a bad/unsupported version must not
 			// crash-loop the app on every relaunch.
 			if (Names.TemplateVersions.All(v => v.Version != stored))
 			{
-				Preferences.Default.Set("template_version", (int)GameVersion.US);
-				return GameVersion.US;
+				Preferences.Default.Set("template_version", (int)GameVersion.ZA);
+				return GameVersion.ZA;
 			}
 			return stored;
 		}
-		set => Preferences.Default.Set("template_version", (int)value);
+		set
+		{
+			Preferences.Default.Set("template_version_v2", true);
+			Preferences.Default.Set("template_version", (int)value);
+		}
 	}
 
 	public static string DefaultOT
@@ -82,8 +100,9 @@ public static class SaveSession
 		}
 		catch
 		{
-			TemplateVersion = GameVersion.US;
-			Save = CreateBlank(GameVersion.US);
+			// Keep the remembered version; only this launch falls back.
+			try { Save = CreateBlank(GameVersion.ZA); }
+			catch { Save = CreateBlank(GameVersion.US); }
 			IsTemplate = true;
 		}
 		return Save;
@@ -103,7 +122,7 @@ public static class SaveSession
 		}
 		catch
 		{
-			version = GameVersion.US;
+			version = GameVersion.ZA;
 			blank = CreateBlank(version);
 		}
 		TemplateVersion = version;
@@ -168,6 +187,10 @@ public static class SaveSession
 			return "存档版本校验未通过，文件可能已损坏或不是完整的存档。";
 
 		sav.Metadata.SetExtraInfo(fileName);
+		// Remember the imported version as the blank-save default too,
+		// so the next launch opens on the version last used.
+		if (Names.TemplateVersions.Any(v => v.Version == sav.Version))
+			TemplateVersion = sav.Version;
 		Save = sav;
 		FileName = string.IsNullOrWhiteSpace(fileName) ? "main" : fileName;
 		Edited = false;
