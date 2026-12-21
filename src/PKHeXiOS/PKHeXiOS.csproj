@@ -54,6 +54,8 @@
 
 	<ItemGroup>
 		<TrimmerRootAssembly Include="PKHeX.Core" />
+		<TrimmerRootAssembly Include="Microsoft.Maui.Controls" />
+		<TrimmerRootAssembly Include="Microsoft.Maui" />
 	</ItemGroup>
 
 	<ItemGroup>
