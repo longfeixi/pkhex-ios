@@ -33,6 +33,124 @@ public static class Names
 		catch { return version.ToString(); }
 	}
 
+	// ---- Pure logic shared by the MAUI UI and SmokeTest ----
+
+	/// <summary>
+	/// Square shiny (方闪) vs star shiny (星闪): PKHeX.Core defines
+	/// Shiny.AlwaysSquare as ShinyXor == 0 and AlwaysStar as ShinyXor == 1
+	/// (ShinyExtensions.IsValid). Any other shiny XOR (2..15) displays as
+	/// star, matching the games that differentiate the two.
+	/// </summary>
+	public static bool IsSquareShiny(PKM pk) => pk.IsShiny && pk.ShinyXor == 0;
+
+	/// <summary>Fill fraction (0..1) for a value bar; 31/31 IV must be 1.</summary>
+	public static double BarFillRatio(int value, int min, int max)
+		=> max <= min ? 0 : Math.Clamp((double)(value - min) / (max - min), 0, 1);
+
+	/// <summary>
+	/// Highest EV one stat may be dragged to without the total passing
+	/// <paramref name="totalMax"/> (510). If the current total is already
+	/// over the cap (legacy/illegal data), the stat may not increase past
+	/// its current value but can still be dragged down.
+	/// </summary>
+	public static int EvCapForStat(IReadOnlyList<int> evs, int index, int perStatMax = 252, int totalMax = 510)
+	{
+		int others = 0;
+		for (int i = 0; i < evs.Count; i++)
+		{
+			if (i != index)
+				others += evs[i];
+		}
+		int remaining = Math.Clamp(totalMax - others, 0, perStatMax);
+		int current = index >= 0 && index < evs.Count ? evs[index] : 0;
+		return Math.Max(Math.Min(current, perStatMax), remaining);
+	}
+
+	/// <summary>
+	/// 一键添加所有道具： fill every pouch with all of its legal items at
+	/// the pouch/item max count (PlayerBag.GetMaxCount rules, e.g. key
+	/// items stay at 1). Existing slots are topped up, empty slots filled;
+	/// cramped pouches (more legal items than slots) fill what fits.
+	/// Per-pouch exceptions are counted, never thrown.
+	/// </summary>
+	public static (int Pouches, int FilledSlots, int Errors) AddAllItems(PlayerBag bag)
+	{
+		int pouches = 0, filled = 0, errors = 0;
+		foreach (var pouch in bag.Pouches)
+		{
+			if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)
+				continue;
+			try
+			{
+				pouch.GiveAllItems(bag);
+				// GiveAllItems' second pass clamps without assigning; make
+				// sure pre-existing over-max counts are actually clamped.
+				foreach (var item in pouch.Items)
+				{
+					if (item.Index != 0 && item.Count > 0)
+						item.Count = bag.Clamp(pouch.Type, item.Index, item.Count);
+				}
+				pouches++;
+				filled += pouch.Items.Count(it => it.Index != 0 && it.Count > 0);
+			}
+			catch { errors++; }
+		}
+		return (pouches, filled, errors);
+	}
+
+	/// <summary>
+	/// Apply 定做 (custom) donut data: up to 3 flavor hashes and up to 8
+	/// berries (+ name berry / sprite index), recalculate stars/calories/
+	/// level boost from the berries, and stamp a creation time if the
+	/// slot was empty (a zero timestamp reads as empty in-game).
+	/// </summary>
+	public static void ApplyCustomDonut(Donut9a donut, IReadOnlyList<ulong> flavors,
+		IReadOnlyList<ushort> berries, ushort berryName, ushort spriteIndex)
+	{
+		donut.Flavor0 = flavors.Count > 0 ? flavors[0] : 0;
+		donut.Flavor1 = flavors.Count > 1 ? flavors[1] : 0;
+		donut.Flavor2 = flavors.Count > 2 ? flavors[2] : 0;
+		donut.Berry1 = berries.Count > 0 ? berries[0] : (ushort)0;
+		donut.Berry2 = berries.Count > 1 ? berries[1] : (ushort)0;
+		donut.Berry3 = berries.Count > 2 ? berries[2] : (ushort)0;
+		donut.Berry4 = berries.Count > 3 ? berries[3] : (ushort)0;
+		donut.Berry5 = berries.Count > 4 ? berries[4] : (ushort)0;
+		donut.Berry6 = berries.Count > 5 ? berries[5] : (ushort)0;
+		donut.Berry7 = berries.Count > 6 ? berries[6] : (ushort)0;
+		donut.Berry8 = berries.Count > 7 ? berries[7] : (ushort)0;
+		donut.BerryName = berryName;
+		donut.Donut = spriteIndex;
+		donut.RecalculateDonutStats();
+		if (donut.MillisecondsSince1970 == 0)
+		{
+			var now = DateTime.Now;
+			donut.MillisecondsSince1970 = (ulong)(now - Donut9a.Epoch).TotalMilliseconds;
+			try { donut.DateTime1900.Timestamp = now; } catch { }
+		}
+	}
+
+	/// <summary>Localized donut flavor label by DonutInfo.Flavors index.</summary>
+	public static string DonutFlavorName(int index)
+	{
+		if (index < 0 || index >= DonutInfo.Flavors.Count)
+			return "（无）";
+		var localized = Safe(Zh.donutFlavor, index, "");
+		return string.IsNullOrEmpty(localized) ? DonutInfo.Flavors[index].Name : localized;
+	}
+
+	/// <summary>DonutInfo.Flavors index for a stored flavor hash, or -1.</summary>
+	public static int DonutFlavorIndex(ulong hash)
+	{
+		if (hash == 0)
+			return -1;
+		for (int i = 0; i < DonutInfo.Flavors.Count; i++)
+		{
+			if (DonutInfo.Flavors[i].Hash == hash)
+				return i;
+		}
+		return -1;
+	}
+
 	public static string LocationName(PKM pk, bool egg)
 	{
 		var loc = egg ? pk.EggLocation : pk.MetLocation;
