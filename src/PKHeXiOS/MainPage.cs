@@ -157,7 +157,49 @@ public sealed class BoxesView : ContentView
 		_layout.Padding = new Thickness(16, 10, 16, 16);
 		_layout.Spacing = 8;
 		_scroll = new ScrollView { Content = _layout };
-		Content = _scroll;
+
+		// Header pinned ABOVE the scroll area: title + 导入/导出存档
+		// stay visible no matter how far the box page is scrolled
+		// (they used to scroll off-screen inside the ScrollView, and
+		// vanished entirely for saves with no box data).
+		var header = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Auto),
+			},
+			ColumnSpacing = 8,
+			Padding = new Thickness(16, 10, 16, 0),
+		};
+		var title = Ui.Label("PKHeX iOS", 26, bold: true);
+		title.VerticalTextAlignment = TextAlignment.Center;
+		header.Add(title, 0, 0);
+		var import = Ui.Button("导入存档", primary: true, small: true);
+		import.Clicked += async (_, _) =>
+		{
+			await Flows.ImportSaveAsync(_page);
+			_selected = null;
+			_moveSource = null;
+			Refresh();
+		};
+		var export = Ui.Button("导出存档", small: true);
+		export.Clicked += async (_, _) => await Flows.ExportSaveAsync(_page);
+		header.Add(import, 1, 0);
+		header.Add(export, 2, 0);
+
+		var root = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition(GridLength.Auto),
+				new RowDefinition(GridLength.Star),
+			},
+		};
+		root.Add(header, 0, 0);
+		root.Add(_scroll, 0, 1);
+		Content = root;
 		Refresh();
 	}
 
@@ -175,34 +217,6 @@ public sealed class BoxesView : ContentView
 		_box = Math.Clamp(_box, 0, sav.BoxCount - 1);
 		if (_selected is { } sel && (sel.Box >= sav.BoxCount || sel.Slot >= sav.BoxSlotCount))
 			_selected = null;
-
-		// Header
-		var header = new Grid
-		{
-			ColumnDefinitions =
-			{
-				new ColumnDefinition(GridLength.Star),
-				new ColumnDefinition(GridLength.Auto),
-				new ColumnDefinition(GridLength.Auto),
-			},
-			ColumnSpacing = 8,
-		};
-		var title = Ui.Label("PKHeX iOS", 26, bold: true);
-		title.VerticalTextAlignment = TextAlignment.Center;
-		header.Add(title, 0, 0);
-		var import = Ui.Button("导入存档", primary: true, small: true);
-		import.Clicked += async (_, _) =>
-		{
-			await Flows.ImportSaveAsync(_page);
-			_selected = null;
-			_moveSource = null;
-			Refresh();
-		};
-		var export = Ui.Button("导出存档", small: true);
-		export.Clicked += async (_, _) => await Flows.ExportSaveAsync(_page);
-		header.Add(import, 1, 0);
-		header.Add(export, 2, 0);
-		_layout.Add(header);
 
 		var templateNote = SaveSession.IsTemplate ? "（空白模板）" : "";
 		var trainerRow = new Grid
