@@ -1,4 +1,8 @@
+using Microsoft.Maui.Devices;
 using PKHeX.Core;
+#if IOS
+using UIKit;
+#endif
 
 namespace PKHeXiOS;
 
@@ -126,19 +130,34 @@ public sealed class MainPage : ContentPage
 	}
 }
 
-/// <summary>盒子： import/export, box selector, 6x5 sprite grid, detail card.</summary>
+/// <summary>
+/// 盒子： import/export, box selector, 6x5 sprite grid, detail card.
+/// Gestures: single tap select, double-tap edit, long-press drag to swap
+/// (haptics on lift / hover-target change / drop).
+/// </summary>
 public sealed class BoxesView : ContentView
 {
 	private readonly Page _page;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private readonly ScrollView _scroll;
 	private int _box;
 	private SlotRef? _selected;
 	private SlotRef? _moveSource;
+	private Label? _moveHint;
+	private ContentView? _detailHost;
+	private bool _detailExpanded;
+	private DateTime _lastNavigation = DateTime.MinValue;
+	private readonly List<(SlotRef Slot, Border Cell)> _cellList = [];
+	private SlotDragController? _controller;
 
 	public BoxesView(Page page)
 	{
 		_page = page;
-		Content = new ScrollView { Content = _layout };
+		// Tight top spacing: trainer line fully visible, no clipped blank area.
+		_layout.Padding = new Thickness(16, 10, 16, 16);
+		_layout.Spacing = 8;
+		_scroll = new ScrollView { Content = _layout };
+		Content = _scroll;
 		Refresh();
 	}
 
@@ -146,6 +165,8 @@ public sealed class BoxesView : ContentView
 	{
 		var sav = SaveSession.EnsureLoaded();
 		_layout.Children.Clear();
+		_cellList.Clear();
+		_moveHint = null;
 		if (sav.BoxCount <= 0 || sav.BoxSlotCount <= 0)
 		{
 			_layout.Add(Ui.Label("当前存档没有盒子数据。", 15, color: Ui.Sub));
@@ -166,7 +187,9 @@ public sealed class BoxesView : ContentView
 			},
 			ColumnSpacing = 8,
 		};
-		header.Add(Ui.Label("PKHeX iOS", 26, bold: true), 0, 0);
+		var title = Ui.Label("PKHeX iOS", 26, bold: true);
+		title.VerticalTextAlignment = TextAlignment.Center;
+		header.Add(title, 0, 0);
 		var import = Ui.Button("导入存档", primary: true, small: true);
 		import.Clicked += async (_, _) =>
 		{
@@ -182,23 +205,42 @@ public sealed class BoxesView : ContentView
 		_layout.Add(header);
 
 		var templateNote = SaveSession.IsTemplate ? "（空白模板）" : "";
-		_layout.Add(Ui.Label(
-			$"{Names.VersionName(sav.Version)}{templateNote} · 训练家 {sav.OT} · TID {sav.DisplayTID}" +
-			(SaveSession.Edited ? " · 有未导出修改" : ""), 13, color: Ui.Sub));
-
-		// Box selector + add
-		var selector = new Grid
+		var trainerRow = new Grid
 		{
 			ColumnDefinitions =
 			{
 				new ColumnDefinition(GridLength.Star),
 				new ColumnDefinition(GridLength.Auto),
-				new ColumnDefinition(GridLength.Auto),
 			},
 			ColumnSpacing = 8,
 		};
-		selector.Add(Ui.Label("盒子", 20, bold: true), 0, 0);
-		var prev = Ui.Button("‹", small: true);
+		var trainer = Ui.Label(
+			$"{Names.VersionName(sav.Version)}{templateNote} · 训练家 {sav.OT} · TID {sav.DisplayTID}" +
+			(SaveSession.Edited ? " · 有未导出修改" : ""), 13, color: Ui.Sub);
+		trainer.LineBreakMode = LineBreakMode.WordWrap;
+		trainer.VerticalTextAlignment = TextAlignment.Center;
+		trainerRow.Add(trainer, 0, 0);
+		var add = Ui.Button("＋ 新增", primary: true, small: true);
+		add.VerticalOptions = LayoutOptions.Center;
+		add.Clicked += async (_, _) => await Flows.AddPokemonAsync(_page);
+		trainerRow.Add(add, 1, 0);
+		_layout.Add(trainerRow);
+
+		// Box selector: 盒子 X/N centered, prev/next exactly the same height
+		// as the label, chevron glyph large enough to fill the button.
+
+		Button Chevron(string glyph)
+		{
+			var button = Ui.Button(glyph, small: true);
+			button.WidthRequest = 52;
+			button.HeightRequest = 44;
+			button.FontSize = 36;
+			button.Padding = new Thickness(0);
+			button.VerticalOptions = LayoutOptions.Center;
+			return button;
+		}
+
+		var prev = Chevron("‹");
 		prev.Clicked += (_, _) =>
 		{
 			_box = (_box - 1 + sav.BoxCount) % sav.BoxCount;
@@ -206,6 +248,10 @@ public sealed class BoxesView : ContentView
 			Refresh();
 		};
 		var boxLabel = Ui.Button($"盒子 {_box + 1} / {sav.BoxCount}", small: true);
+		boxLabel.HeightRequest = 44;
+		boxLabel.FontSize = 17;
+		boxLabel.Padding = new Thickness(14, 0);
+		boxLabel.VerticalOptions = LayoutOptions.Center;
 		boxLabel.Clicked += async (_, _) =>
 		{
 			var items = Enumerable.Range(0, sav.BoxCount)
@@ -219,32 +265,33 @@ public sealed class BoxesView : ContentView
 				return Task.CompletedTask;
 			}));
 		};
-		var next = Ui.Button("›", small: true);
+		var next = Chevron("›");
 		next.Clicked += (_, _) =>
 		{
 			_box = (_box + 1) % sav.BoxCount;
 			_selected = null;
 			Refresh();
 		};
-		var selectorButtons = new HorizontalStackLayout { Spacing = 6 };
+		var selectorButtons = new HorizontalStackLayout
+		{
+			Spacing = 6,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center,
+		};
 		selectorButtons.Add(prev);
 		selectorButtons.Add(boxLabel);
 		selectorButtons.Add(next);
-		selector.Add(selectorButtons, 1, 0);
-		var add = Ui.Button("＋ 新增", primary: true, small: true);
-		add.Clicked += async (_, _) => await Flows.AddPokemonAsync(_page);
-		selector.Add(add, 2, 0);
-		_layout.Add(selector);
+		_layout.Add(selectorButtons);
 
 		if (_moveSource is not null)
 		{
-			var hint = Ui.Label($"移动模式：点目标位置与{_moveSource.Describe()}交换，点原位置取消。", 13);
-			hint.TextColor = Ui.Blue;
-			hint.LineBreakMode = LineBreakMode.WordWrap;
-			_layout.Add(hint);
+			_moveHint = Ui.Label($"移动模式：点目标位置与{_moveSource.Describe()}交换，点原位置取消。", 13);
+			_moveHint.TextColor = Ui.Blue;
+			_moveHint.LineBreakMode = LineBreakMode.WordWrap;
+			_layout.Add(_moveHint);
 		}
 
-		// 6-column sprite grid
+		// 6-column sprite grid + drag overlay (floating sprite follows finger).
 		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
 		int rows = (int)Math.Ceiling(sav.BoxSlotCount / (double)columns);
 		var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
@@ -253,20 +300,56 @@ public sealed class BoxesView : ContentView
 		for (int r = 0; r < rows; r++)
 			grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
+		var overlay = new AbsoluteLayout { InputTransparent = true };
+		var host = new Grid();
+		host.Add(grid);
+		host.Add(overlay);
+
+		_controller = new SlotDragController
+		{
+			Container = host,
+			Overlay = overlay,
+			Targets = () => _cellList,
+			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
+			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
+				? BadgeIcons.BadgedSprite(pk, 56)
+				: new BoxView { WidthRequest = 56, HeightRequest = 56, Color = Colors.Transparent },
+			OnTap = slot => { _ = OnCellTapped(slot); },
+			OnDoubleTap = slot => { _ = OnCellDoubleTapped(slot); },
+			OnSwap = (source, target) =>
+			{
+				try { SaveSession.SwapSlots(source, target); }
+				catch (Exception ex) { _ = _page.DisplayAlert("移动失败", ex.Message, "好"); }
+				_selected = target;
+				_moveSource = null;
+				Refresh();
+			},
+			RestoreVisual = ApplyCellStroke,
+			OnLift = () =>
+			{
+				_moveSource = null;
+				if (_moveHint is not null)
+					_moveHint.IsVisible = false;
+				ScrollLock.SetEnabled(_scroll, false);
+			},
+			OnDragEnd = () => ScrollLock.SetEnabled(_scroll, true),
+		};
+
 		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
 		{
 			var slotRef = new SlotRef(false, _box, slot);
 			var pk = SaveSession.SafeGetSlot(slotRef);
 			var cell = Cell(slotRef, pk);
+			_cellList.Add((slotRef, cell));
 			grid.Add(cell, slot % columns, slot / columns);
 		}
-		_layout.Add(grid);
+		_layout.Add(host);
 
-		// Detail card
-		if (_selected is { } selected && SaveSession.SafeGetSlot(selected) is { } selectedPk)
-			_layout.Add(DetailCard(selected, selectedPk));
-		else
-			_layout.Add(Ui.Label("点一只宝可梦查看，点空格新增。", 13, color: Ui.Sub));
+		// Detail card (host kept so selection can update without a full
+		// rebuild, which would break double-tap recognition).
+		_detailHost = new ContentView();
+		_layout.Add(_detailHost);
+		UpdateDetail();
 	}
 
 	private Border Cell(SlotRef slotRef, PKM? pk)
@@ -282,41 +365,73 @@ public sealed class BoxesView : ContentView
 		}
 		else
 		{
+			var spriteArea = new Grid { HeightRequest = 62 };
 			var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, 52);
 			sprite.HorizontalOptions = LayoutOptions.Center;
-			stack.Add(sprite);
-			var bottom = new Grid
-			{
-				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
-			};
-			bottom.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub), 0, 0);
-			if (pk.IsShiny)
-			{
-				var star = Ui.Label("★", 12);
-				star.TextColor = Ui.Gold;
-				bottom.Add(star, 1, 0);
-			}
-			stack.Add(bottom);
+			sprite.VerticalOptions = LayoutOptions.Center;
+			spriteArea.Add(sprite);
+			BadgeIcons.AddBadges(spriteArea, pk);
+			stack.Add(spriteArea);
+			stack.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub));
 		}
 
 		var cell = new Border
 		{
 			Content = stack,
-			StrokeThickness = _selected == slotRef ? 2.5 : 1,
 			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
 			Padding = 2,
 			HeightRequest = 84,
 		};
 		cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
-		if (_selected == slotRef)
-			cell.Stroke = Ui.Blue;
-		else
-			cell.Themed(Border.StrokeProperty, Ui.Line);
-
-		var tap = new TapGestureRecognizer();
-		tap.Tapped += async (_, _) => await OnCellTapped(slotRef);
-		cell.GestureRecognizers.Add(tap);
+		ApplyCellStroke(cell, slotRef);
+		_controller?.Attach(cell, slotRef);
 		return cell;
+	}
+
+	private void ApplyCellStroke(Border cell, SlotRef slot)
+	{
+		if (_selected == slot)
+		{
+			cell.Stroke = Ui.Blue;
+			cell.StrokeThickness = 2.5;
+		}
+		else
+		{
+			cell.StrokeThickness = 1;
+			cell.Themed(Border.StrokeProperty, Ui.Line);
+		}
+	}
+
+	private void Select(SlotRef slot)
+	{
+		_selected = slot;
+		foreach (var (slotRef, cell) in _cellList)
+			ApplyCellStroke(cell, slotRef);
+		UpdateDetail();
+	}
+
+	private void UpdateDetail()
+	{
+		if (_detailHost is null)
+			return;
+		if (_selected is { } selected && SaveSession.SafeGetSlot(selected) is { } pk)
+			_detailHost.Content = DetailCard(selected, pk);
+		else
+		{
+			var hint = Ui.Label("点一只宝可梦查看，双击直接编辑，长按拖动交换位置；点空格新增。", 13, color: Ui.Sub);
+			hint.LineBreakMode = LineBreakMode.WordWrap;
+			_detailHost.Content = hint;
+		}
+	}
+
+	/// <summary>Guard against double-tap pushing the same page twice.</summary>
+	private bool TryBeginNavigation()
+	{
+		var now = DateTime.UtcNow;
+		if (now - _lastNavigation < TimeSpan.FromMilliseconds(700))
+			return false;
+		_lastNavigation = now;
+		return true;
 	}
 
 	private async Task OnCellTapped(SlotRef slotRef)
@@ -336,30 +451,72 @@ public sealed class BoxesView : ContentView
 
 		if (SaveSession.SafeGetSlot(slotRef) is null)
 		{
+			if (!TryBeginNavigation())
+				return;
 			await Flows.AddPokemonAsync(_page, slotRef);
 			return;
 		}
-		_selected = slotRef;
+		Select(slotRef);
 		Ui.Haptic();
-		Refresh();
+	}
+
+	private async Task OnCellDoubleTapped(SlotRef slotRef)
+	{
+		if (_moveSource is not null)
+			return;
+		if (SaveSession.SafeGetSlot(slotRef) is null)
+			return;
+		if (!TryBeginNavigation())
+			return;
+		Select(slotRef);
+		Ui.Haptic();
+		await Flows.EditSlotAsync(_page, slotRef);
 	}
 
 	private Border DetailCard(SlotRef slot, PKM pk)
 	{
-		var row = new HorizontalStackLayout { Spacing = 12 };
-		row.Add(Ui.PokemonSprite(pk.Species, pk.IsShiny, 64));
+		var header = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
+			},
+			ColumnSpacing = 12,
+		};
+		header.Add(BadgeIcons.BadgedSprite(pk, 64), 0, 0);
 		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ★闪光" : "")}", 19, bold: true));
+		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ✦闪光" : "")}{(pk.IsEgg ? " · 蛋" : "")}", 19, bold: true));
 		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.NatureName((int)pk.Nature)} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
-		row.Add(texts);
+		if (pk.IsNicknamed && !string.IsNullOrWhiteSpace(pk.Nickname))
+			texts.Add(Ui.Label($"昵称：{pk.Nickname}", 13, color: Ui.Sub));
+		header.Add(texts, 1, 0);
+		var toggle = Ui.Button(_detailExpanded ? "收起 ▴" : "展开 ▾", small: true);
+		toggle.VerticalOptions = LayoutOptions.Center;
+		toggle.Clicked += (_, _) =>
+		{
+			_detailExpanded = !_detailExpanded;
+			Ui.Haptic();
+			UpdateDetail();
+		};
+		header.Add(toggle, 2, 0);
 
-		var buttons = new HorizontalStackLayout { Spacing = 8 };
+		var stack = new VerticalStackLayout { Spacing = 10 };
+		stack.Add(header);
+		if (_detailExpanded)
+			stack.Add(DetailExpanded(slot, pk));
+
+		var buttons = new Grid { ColumnSpacing = 6 };
+		for (int i = 0; i < 5; i++)
+			buttons.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		int buttonIndex = 0;
 		void AddButton(string label, bool primary, Func<Task> action)
 		{
 			var button = Ui.Button(label, primary, small: true);
-			button.HorizontalOptions = LayoutOptions.FillAndExpand;
+			button.HorizontalOptions = LayoutOptions.Fill;
 			button.Clicked += async (_, _) => await action();
-			buttons.Add(button);
+			buttons.Add(button, buttonIndex++, 0);
 		}
 
 		AddButton("编辑", true, async () => await Flows.EditSlotAsync(_page, slot));
@@ -391,24 +548,211 @@ public sealed class BoxesView : ContentView
 			Refresh();
 		});
 		AddButton("导出", false, async () => await Flows.ExportPkAsync(_page, pk));
-
-		var stack = new VerticalStackLayout { Spacing = 10 };
-		stack.Add(row);
 		stack.Add(buttons);
 		return Ui.CardView(stack);
 	}
+
+	/// <summary>Expanded detail: language/ball/version/OT/IDs/item/gender-form/met/IV/EV/moves/legality.</summary>
+	private View DetailExpanded(SlotRef slot, PKM pk)
+	{
+		var stack = new VerticalStackLayout { Spacing = 8 };
+		var divider = new BoxView { HeightRequest = 1 };
+		divider.Themed(VisualElement.BackgroundColorProperty, Ui.Line);
+		stack.Add(divider);
+
+		var items = new List<View>
+		{
+			InfoItem("语言", LanguageAbbr(pk.Language)),
+			InfoItem("精灵球", SpriteValue(Ui.BallSprite(pk.Ball, 26), Names.Ball(pk.Ball))),
+			InfoItem("来源版本", Names.VersionName(pk.Version)),
+			InfoItem("原训练家 OT", string.IsNullOrWhiteSpace(pk.OriginalTrainerName) ? "—" : pk.OriginalTrainerName),
+			InfoItem("TID / SID", $"{pk.GetDisplayTID()} / {pk.GetDisplaySID()}"),
+			InfoItem("携带道具", pk.HeldItem > 0
+				? SpriteValue(Ui.ItemSprite(pk.HeldItem, 26), Names.Item(pk.HeldItem))
+				: TextValue("（无）")),
+			InfoItem("性别 / 形态", GenderForm(pk)),
+		};
+		if (VersionMarker(pk) is { } marker)
+			items.Add(InfoItem(marker.Caption, marker.Value));
+		int[] ivs = [pk.IV_HP, pk.IV_ATK, pk.IV_DEF, pk.IV_SPA, pk.IV_SPD, pk.IV_SPE];
+		int[] evs = [pk.EV_HP, pk.EV_ATK, pk.EV_DEF, pk.EV_SPA, pk.EV_SPD, pk.EV_SPE];
+		items.Add(InfoItem("个体值 HP/攻/防/特攻/特防/速", $"{string.Join("/", ivs)}（{ivs.Sum()}）"));
+		items.Add(InfoItem("努力值 HP/攻/防/特攻/特防/速", $"{string.Join("/", evs)}（{evs.Sum()}）"));
+
+		var grid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
+		grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		for (int i = 0; i < items.Count; i++)
+		{
+			if (i % 2 == 0)
+				grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			grid.Add(items[i], i % 2, i / 2);
+		}
+		stack.Add(grid);
+
+		stack.Add(InfoItem("相遇", MetText(pk)));
+		stack.Add(InfoItem("招式", MovesText(pk)));
+		stack.Add(LegalityItem(slot, pk));
+		return stack;
+	}
+
+	private static View InfoItem(string caption, string value)
+		=> InfoItem(caption, TextValue(value));
+
+	private static View InfoItem(string caption, View value)
+	{
+		var stack = new VerticalStackLayout { Spacing = 1 };
+		stack.Add(Ui.Label(caption, 11, color: Ui.Sub));
+		stack.Add(value);
+		return stack;
+	}
+
+	private static Label TextValue(string value)
+	{
+		var label = Ui.Label(value, 14);
+		label.LineBreakMode = LineBreakMode.WordWrap;
+		return label;
+	}
+
+	private static View SpriteValue(Image sprite, string text)
+	{
+		var row = new HorizontalStackLayout { Spacing = 6 };
+		sprite.VerticalOptions = LayoutOptions.Center;
+		row.Add(sprite);
+		var label = TextValue(text);
+		label.VerticalTextAlignment = TextAlignment.Center;
+		row.Add(label);
+		return row;
+	}
+
+	/// <summary>Language abbreviation only (CHS etc.), never the full name.</summary>
+	private static string LanguageAbbr(int language) => language switch
+	{
+		1 => "JPN",
+		2 => "ENG",
+		3 => "FRE",
+		4 => "ITA",
+		5 => "GER",
+		7 => "SPA",
+		8 => "KOR",
+		9 => "CHS",
+		10 => "CHT",
+		11 => "SPA", // Spanish (LATAM)
+		_ => "—",
+	};
+
+	private static string GenderForm(PKM pk)
+	{
+		var gender = pk.Gender switch { 0 => "♂ 雄性", 1 => "♀ 雌性", _ => "无性别" };
+		return pk.Form > 0 ? $"{gender} · {Names.FormName(pk.Species, pk.Form, pk.Context)}" : gender;
+	}
+
+	/// <summary>Per-version marker row, shown automatically for the matching game.</summary>
+	private static (string Caption, View Value)? VersionMarker(PKM pk)
+	{
+		if (pk.Context is EntityContext.Gen8a or EntityContext.Gen9a
+			&& pk is IAlphaReadOnly { IsAlpha: true })
+			return ("头目", TextValue("头目宝可梦"));
+		if (pk.Context == EntityContext.Gen8 && pk is IDynamaxLevel dyna)
+		{
+			bool gmax = pk is IGigantamaxReadOnly { CanGigantamax: true };
+			if (dyna.DynamaxLevel > 0 || gmax)
+				return ("极巨化", TextValue($"极巨化等级 {dyna.DynamaxLevel}{(gmax ? " · 超极巨化" : "")}"));
+		}
+		if (pk.Context == EntityContext.Gen9 && pk is ITeraType tera)
+		{
+			int type = (byte)tera.TeraType;
+			var name = type == TeraTypeUtil.Stellar ? "星晶" : Names.TypeName(type);
+			if (BadgeIcons.Gem(type) is { } gem)
+			{
+				var image = BadgeIcons.BadgeImage(gem);
+				image.HorizontalOptions = LayoutOptions.Start;
+				image.VerticalOptions = LayoutOptions.Center;
+				return ("太晶属性", SpriteValue(image, name));
+			}
+			return ("太晶属性", TextValue(name));
+		}
+		return null;
+	}
+
+	private static string MetText(PKM pk)
+	{
+		var parts = new List<string> { $"{Names.LocationName(pk, false)} · Lv.{pk.MetLevel}" };
+		if (pk.MetDate is { } metDate)
+			parts.Add(metDate.ToString("yyyy-MM-dd"));
+		if (pk.FatefulEncounter)
+			parts.Add("命运的相遇");
+		var text = string.Join(" · ", parts);
+		if (pk.IsEgg || pk.EggLocation > 0)
+		{
+			text += $"\n蛋：{Names.LocationName(pk, true)}";
+			if (pk.EggMetDate is { } eggDate)
+				text += $" · {eggDate:yyyy-MM-dd}";
+		}
+		return text;
+	}
+
+	private static string MovesText(PKM pk)
+	{
+		(ushort Move, int Pp)[] moves =
+		[
+			(pk.Move1, pk.Move1_PP), (pk.Move2, pk.Move2_PP),
+			(pk.Move3, pk.Move3_PP), (pk.Move4, pk.Move4_PP),
+		];
+		var parts = moves.Where(m => m.Move != 0)
+			.Select(m => $"{Names.Move(m.Move)}（PP {m.Pp}）")
+			.ToList();
+		return parts.Count == 0 ? "（无）" : string.Join(" / ", parts);
+	}
+
+	private View LegalityItem(SlotRef slot, PKM pk)
+	{
+		// Computed lazily: only when the card is expanded.
+		var issues = Names.LegalityIssues(pk, SaveSession.Save, slot.IsParty);
+		var stack = new VerticalStackLayout { Spacing = 1 };
+		stack.Add(Ui.Label("合法性", 11, color: Ui.Sub));
+		if (issues.Count == 0)
+		{
+			var ok = Ui.Label("✓ 合法", 14, bold: true);
+			ok.TextColor = Ui.Green;
+			stack.Add(ok);
+		}
+		else
+		{
+			var head = Ui.Label($"✗ 非法（{issues.Count} 项）", 14, bold: true);
+			head.TextColor = Ui.Accent;
+			stack.Add(head);
+			foreach (var issue in issues.Take(6))
+			{
+				var line = Ui.Label("· " + issue, 12, color: Ui.Sub);
+				line.LineBreakMode = LineBreakMode.WordWrap;
+				stack.Add(line);
+			}
+			if (issues.Count > 6)
+				stack.Add(Ui.Label($"…还有 {issues.Count - 6} 项，点「编辑」查看全部。", 12, color: Ui.Sub));
+		}
+		return stack;
+	}
 }
 
-/// <summary>队伍： party list with edit / write-to-box / move / delete.</summary>
+/// <summary>
+/// 队伍： party list with edit / write-to-box / move / delete.
+/// Double-tap a row to edit; long-press drag to swap party positions.
+/// </summary>
 public sealed class PartyView : ContentView
 {
 	private readonly Page _page;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private readonly ScrollView _scroll;
+	private readonly List<(SlotRef Slot, Border Cell)> _rowList = [];
+	private SlotDragController? _controller;
+	private DateTime _lastNavigation = DateTime.MinValue;
 
 	public PartyView(Page page)
 	{
 		_page = page;
-		Content = new ScrollView { Content = _layout };
+		_scroll = new ScrollView { Content = _layout };
+		Content = _scroll;
 		Refresh();
 	}
 
@@ -416,8 +760,9 @@ public sealed class PartyView : ContentView
 	{
 		var sav = SaveSession.EnsureLoaded();
 		_layout.Children.Clear();
+		_rowList.Clear();
 		_layout.Add(Ui.Label("队伍", 26, bold: true));
-		_layout.Add(Ui.Label("点一只查看或编辑", 13, color: Ui.Sub));
+		_layout.Add(Ui.Label("双击直接编辑，长按拖动交换位置", 13, color: Ui.Sub));
 
 		if (!sav.HasParty)
 		{
@@ -425,12 +770,73 @@ public sealed class PartyView : ContentView
 			return;
 		}
 
+		var partyList = new VerticalStackLayout { Spacing = 8 };
+		var overlay = new AbsoluteLayout { InputTransparent = true };
+		var host = new Grid();
+		host.Add(partyList);
+		host.Add(overlay);
+
+		_controller = new SlotDragController
+		{
+			Container = host,
+			Overlay = overlay,
+			Targets = () => _rowList,
+			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
+			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
+				? BadgeIcons.BadgedSprite(pk, 56)
+				: new BoxView { WidthRequest = 56, HeightRequest = 56, Color = Colors.Transparent },
+			OnTap = slot =>
+			{
+				if (SaveSession.SafeGetSlot(slot) is null)
+					_ = PickBoxSlotAsync(slot, swap: false);
+			},
+			OnDoubleTap = slot =>
+			{
+				if (SaveSession.SafeGetSlot(slot) is not null)
+					_ = OpenEditAsync(slot);
+			},
+			OnSwap = (source, target) =>
+			{
+				try { SaveSession.SwapSlots(source, target); }
+				catch (Exception ex) { _ = _page.DisplayAlert("移动失败", ex.Message, "好"); }
+				Refresh();
+			},
+			RestoreVisual = (cell, _) =>
+			{
+				cell.StrokeThickness = 1;
+				cell.Themed(Border.StrokeProperty, Ui.Line);
+			},
+			OnLift = () => ScrollLock.SetEnabled(_scroll, false),
+			OnDragEnd = () => ScrollLock.SetEnabled(_scroll, true),
+		};
+
 		for (int i = 0; i < 6; i++)
 		{
 			var slot = new SlotRef(true, 0, i);
 			var pk = i < Math.Clamp(sav.PartyCount, 0, 6) ? SaveSession.SafeGetSlot(slot) : null;
-			_layout.Add(PartyRow(slot, pk));
+			var row = PartyRow(slot, pk);
+			_rowList.Add((slot, row));
+			partyList.Add(row);
 		}
+		_layout.Add(host);
+	}
+
+	/// <summary>Guard against double-tap pushing the same page twice.</summary>
+	private bool TryBeginNavigation()
+	{
+		var now = DateTime.UtcNow;
+		if (now - _lastNavigation < TimeSpan.FromMilliseconds(700))
+			return false;
+		_lastNavigation = now;
+		return true;
+	}
+
+	private async Task OpenEditAsync(SlotRef slot)
+	{
+		if (!TryBeginNavigation())
+			return;
+		Ui.Haptic();
+		await Flows.EditSlotAsync(_page, slot);
 	}
 
 	private Border PartyRow(SlotRef slot, PKM? pk)
@@ -439,17 +845,15 @@ public sealed class PartyView : ContentView
 		{
 			var empty = Ui.Label("＋ 空位（从盒子移入）", 15, color: Ui.Sub);
 			var card = Ui.CardView(empty);
-			var tap = new TapGestureRecognizer();
-			tap.Tapped += async (_, _) => await PickBoxSlotAsync(slot, swap: false);
-			card.GestureRecognizers.Add(tap);
+			_controller?.Attach(card, slot);
 			return card;
 		}
 
 		var row = new HorizontalStackLayout { Spacing = 12 };
-		row.Add(Ui.PokemonSprite(pk.Species, pk.IsShiny, 60));
+		row.Add(BadgeIcons.BadgedSprite(pk, 60));
 		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ★" : "")}", 17, bold: true));
-		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
+		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ✦" : "")}", 17, bold: true));
+		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.NatureName((int)pk.Nature)} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
 		row.Add(texts);
 		row.Add(new Microsoft.Maui.Controls.BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand });
 		var chevron = Ui.Label("›", 22, color: Ui.Sub);
@@ -458,15 +862,24 @@ public sealed class PartyView : ContentView
 
 		var stack = new VerticalStackLayout { Spacing = 8 };
 		stack.Add(row);
-		var buttons = new HorizontalStackLayout { Spacing = 8 };
+		var buttons = new Grid { ColumnSpacing = 6 };
+		for (int i = 0; i < 4; i++)
+			buttons.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		int buttonIndex = 0;
 		void AddButton(string label, bool primary, Func<Task> action)
 		{
 			var button = Ui.Button(label, primary, small: true);
-			button.HorizontalOptions = LayoutOptions.FillAndExpand;
-			button.Clicked += async (_, _) => await action();
-			buttons.Add(button);
+			button.HorizontalOptions = LayoutOptions.Fill;
+			button.Clicked += async (_, _) =>
+			{
+				// A drag ending over a button must not also click it.
+				if (_controller?.SuppressActions == true)
+					return;
+				await action();
+			};
+			buttons.Add(button, buttonIndex++, 0);
 		}
-		AddButton("编辑", true, async () => await Flows.EditSlotAsync(_page, slot));
+		AddButton("编辑", true, async () => await OpenEditAsync(slot));
 		AddButton("写入盒子", false, async () =>
 		{
 			await _page.Navigation.PushAsync(new SlotPickerPage("写入到…", 0, async target =>
@@ -486,11 +899,15 @@ public sealed class PartyView : ContentView
 			Refresh();
 		});
 		stack.Add(buttons);
-		return Ui.CardView(stack);
+		var partyCard = Ui.CardView(stack);
+		_controller?.Attach(partyCard, slot);
+		return partyCard;
 	}
 
 	private async Task PickBoxSlotAsync(SlotRef partySlot, bool swap)
 	{
+		if (!TryBeginNavigation())
+			return;
 		var sav = SaveSession.EnsureLoaded();
 		var items = new List<PickerItem>();
 		for (int box = 0; box < sav.BoxCount; box++)
@@ -652,5 +1069,427 @@ public sealed class SettingsView : ContentView
 		entry.Unfocused += (_, _) => set(entry.Text ?? "");
 		entry.Completed += (_, _) => set(entry.Text ?? "");
 		return Ui.Row(label, entry);
+	}
+}
+
+/// <summary>Haptic feedback for gestures (MAUI HapticFeedback, as in Ui.Haptic).</summary>
+internal static class TouchFeedback
+{
+	public static void Click() => Ui.Haptic();
+
+	public static void Lift()
+	{
+		try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); }
+		catch { /* simulator / unsupported */ }
+	}
+}
+
+/// <summary>Disable ScrollView scrolling while a drag is in progress (iOS).</summary>
+internal static class ScrollLock
+{
+	public static void SetEnabled(ScrollView scroll, bool enabled)
+	{
+#if IOS
+		if (scroll.Handler?.PlatformView is UIScrollView platform)
+			platform.ScrollEnabled = enabled;
+#endif
+	}
+}
+
+/// <summary>
+/// Uniform-size corner badges for box/party/detail sprites.
+/// Shiny: pink sparkle top-left. Top-right: original PKHeX icons, shown
+/// automatically per game — alpha （头目， Arceus/Z-A, IsAlpha only),
+/// dynamax (SwSh, DynamaxLevel &gt; 0 or Gigantamax), tera type gem (SV).
+/// Icons are small PNGs embedded as base64 so the change stays text-only:
+/// alpha_alt.png / dyna.png (20px, nearest-upscaled to 60px) and
+/// gem_00..17 + gem_99 stellar (60px, downscaled to 48px, palette-quantized)
+/// from PKHeX.Drawing.PokeSprite / PKHeX.Drawing.Misc resources.
+/// </summary>
+internal static class BadgeIcons
+{
+	/// <summary>Every badge renders at exactly this size (pt), everywhere.</summary>
+	public const double Size = 18;
+
+	private static ImageSource? _alpha;
+	private static ImageSource? _dyna;
+	private static readonly ImageSource?[] _gems = new ImageSource?[19];
+
+	public static ImageSource Alpha => _alpha ??= Decode(AlphaBase64);
+	public static ImageSource Dyna => _dyna ??= Decode(DynaBase64);
+
+	/// <summary>Tera gem for a type byte (0-17, 99 = stellar). Null if invalid.</summary>
+	public static ImageSource? Gem(int teraType)
+	{
+		int index = teraType == TeraTypeUtil.Stellar ? 18 : teraType;
+		if (index < 0 || index > 18)
+			return null;
+		return _gems[index] ??= Decode(GemBase64[index]);
+	}
+
+	private static ImageSource Decode(string base64)
+	{
+		var bytes = Convert.FromBase64String(base64);
+		return ImageSource.FromStream(() => new MemoryStream(bytes));
+	}
+
+	public static Image BadgeImage(ImageSource source) => new()
+	{
+		Source = source,
+		WidthRequest = Size,
+		HeightRequest = Size,
+		Aspect = Aspect.AspectFit,
+		HorizontalOptions = LayoutOptions.End,
+		VerticalOptions = LayoutOptions.Start,
+		InputTransparent = true,
+	};
+
+	/// <summary>Top-right badge for this Pokémon's game, or null.</summary>
+	public static ImageSource? TopRight(PKM pk)
+	{
+		if (pk.Context is EntityContext.Gen8a or EntityContext.Gen9a
+			&& pk is IAlphaReadOnly { IsAlpha: true })
+			return Alpha;
+		if (pk.Context == EntityContext.Gen8
+			&& (pk is IGigantamaxReadOnly { CanGigantamax: true }
+				|| pk is IDynamaxLevel { DynamaxLevel: > 0 }))
+			return Dyna;
+		if (pk.Context == EntityContext.Gen9 && pk is ITeraType tera)
+			return Gem((byte)tera.TeraType);
+		return null;
+	}
+
+	/// <summary>Add shiny (top-left) + per-version (top-right) badges to a sprite grid.</summary>
+	public static void AddBadges(Grid grid, PKM pk)
+	{
+		if (pk.IsShiny)
+		{
+			var sparkle = new Label
+			{
+				Text = "✦",
+				FontSize = 16,
+				FontAttributes = FontAttributes.Bold,
+				TextColor = Color.FromArgb("#FF5FA2"),
+				WidthRequest = Size,
+				HeightRequest = Size,
+				HorizontalTextAlignment = TextAlignment.Center,
+				VerticalTextAlignment = TextAlignment.Center,
+				HorizontalOptions = LayoutOptions.Start,
+				VerticalOptions = LayoutOptions.Start,
+				InputTransparent = true,
+			};
+			grid.Add(sparkle);
+		}
+		if (TopRight(pk) is { } badge)
+			grid.Add(BadgeImage(badge));
+	}
+
+	/// <summary>Sprite with corner badges, in a square grid of the given size.</summary>
+	public static Grid BadgedSprite(PKM pk, double size)
+	{
+		var grid = new Grid { WidthRequest = size, HeightRequest = size };
+		var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, size);
+		sprite.HorizontalOptions = LayoutOptions.Center;
+		sprite.VerticalOptions = LayoutOptions.Center;
+		grid.Add(sprite);
+		AddBadges(grid, pk);
+		return grid;
+	}
+
+	private const string AlphaBase64 = "iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAAEm0lEQVR42u2aS2hTWRjH7yMPk9TWph3UEcEWwYL4SkdXhQ50IxXqZhY2VMRS3YhutC7UbV2YFhniRlHcqBVcRRxXFqqOMGOd+tqICMFi+jKm1bR53dwcV+d/vsCJNdQy4D139U/uuSffOed3v/s/342urfDBGFvPdSEeHyXfo423ufl3rnVdn1rJeAzNYYfjBuxa6R/Ix+NPuJ4+d66J6xJBev3AwBNySbNaYTXgFUaaMbaWfOwgGfWWrL2dyQxznejvFxin09L+ZwcHm2TXmn5/d4V4wuTjCIlnRq2wQvo7DiuR+Ivr5PBwK/DL5YC34fWOIxtHIgfQ5v17Mbs+n7R/2mYmGj1A0P0bOp8PoU0k0st1fXf3f6Sr39QKK6S/IzOnbt/eyfXi3bsCv2IRaPm3bTvEdebRI7QxK2BcNut+P3T28WPo+a1b/8T3r1+bXC/cu4c27o0bd8pirpSxFdI/+6FXOlGyrDNcT/b3DyBjx+MCe11+ueEid4quV7ufFDEUi/KgSRt3EzyL9mskchYxuN3n1QqrLE3NwPz8Pq6Ls7PihGmK2SKaolg1xmW86kveGsy2xdckthKJWdM0hbRCmjHm4To9MrKDoCJmKBBYEsUf9wyR96mTW6lIYsu+fLlDNhZd1wsKaadm6V3ww8+fg13dEPPCCgWBlsfzvwRNYyiR2BZIzDUdHbvIJf8qpB2JtJ3N/oHsNzEhECJbvFXbt0MXnj0TeLvdS3rsqpM09dUEY+/u3dC5V69ExiaVEzoWhbRjkS4mkyjKWYmENBMGjx5NIZNv2lTH9dzNm3ADJjUnRpVzWiqJeBYXoevCYRjo1Xv3fub6w7FjQWA8OSmQJmNRXtqxSGdfvGhBps3lxKyQIpvB2D9c1/f0DBPsr8MA3LnjkiGqueS7UUYqGzQz1x48iBMN4fBh3G4zM92kfadI2TnpWBTSzvXSmYyLbK9EkcOyhNmYmNjDtWfdun2k/TuuAy0tKF5/ikZ/Qdb98kVgTH7WrEOy1xqOH//ItT8U6iJbPNxK6adPL+ICEht9yc7IWBTSjkVar60VfNg2zDEtmi0+eNAIhCzrErk8Ar8dCl2GbmtDrTgdi+kypH1tbYxgfJmcmiJeGr/1cWiokcQpkCZao2NRSDvoKNvH2ZnMINfJaPQkjMToqHQb6N68GdqzYQOwtFMp9Ft480aTVU7K7bMwJ94W4ReMhgZGfDL6tN6+FTGTLO1rb4dee+LEEJ4Cfv8phbQjkS7DzLYvwDxcvQq80/fvG7KHflkNmaBreL3yNmVmmlQ28nnpVrH82SIeLjWdnWjU2NcHjA3TPK1WWCGtVSKO7UfGfvjwBlC/cqUG9NHXMWQ7uawX4tms6GbNGuG3jxxZQPWjvb2H+O2YWmGFtFYtceIv/db0NBBKXbuGYnFubEyT+fBKFQ+N/peDvBlctQc7US3Y2ztGtqX7CcZTaoXVgJeB9DdQR5EtMz4O0/I5FhPbyVRKXvEIBsWurqsricpJa+tpgu51tcJqwFVWPJZ1bxDkGGPo1wgEgGVpbq5GhrRRXw8j4duy5cKPxlgh7aTjK7TLwGpaf60SAAAAAElFTkSuQmCC";
+	private const string DynaBase64 = "iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAADTUlEQVR42u1aXUhUQRTeXXfdxR9WrVxdjchEAyVTM/8qC8vIlJBeIjIli7IQokjQTNDMBwntwcqIgiR6VCILy4cCxdUSWVyShNTSTHMtWzF1dfX29p0JrtBiWuH5nr5z78yZGc43Z8/MXoWCwWAwGAwGY4WgXOyFVPNwLYzW1h3gXV3N6Gxu+erMYFKTyRWGSkWTSI6ddcpPROIaGBERO8ETElrg88yxMbm+qtUWYRVLWk5CGZkkm+7ufHoh9YGnpRXDaWWpTdZPeNxRGpmGVlpMj2Tb5xXoYTQ2lgrbIQg8LKwCfupqmznCLGknIeXkesOoa3gA7nCkgRv9izBAT2c5+ho21stKeqQvA21CogrxYni4DFyjbgA/fCgLfe9Wj3OEecFLkPSiUg+Jvgejv/cEuF5vBrfbN8h21mo/gttsW8E3Bd/HRN915HCEecErKOlf5B2dVA3D3HkOfH7BIdvBRaUGj9yGvsqOl3kcYV7wvyBpSfKAsSWxEtzSeUp26IioO7QFWi5QbaKc4gjzgv9W4eHm6yUc30zgXvoqKjB0aUItPU/FxvgrKlS809HkvXkv/CsUGmHScxxhXrA81EuSsbsvHRVn7I1UYMxtpufTlIH3pWSCT0/phGPgNSo8gq7Dv9X6BDK2DaVzhHnBy3HjERBKMh4ZeU4yno8RWlEW1bgiuyoCAreDu2o0QqVCl3JW6yUh29cJNyo2IcM/FqTezxHmBTuZpaX8EpLxrduCjB2CjIW6V6lyE248ruLxB8ubRbZJEgxPzw5wf38J/HU7FTAenkdobqUH4L+ieJwjzFn6dyRtCH4KY3Q4VciuQk27QFnXa91n8LO5kRisvHBU1v+kg4qQlNTT4O2mG0IxQ7clShfair5+z/D4S+9BjjBLejEZB4bS3yifBo9TIaElael0k6TohWE6BmovY4BvA/VOFTbGEKq3bd8LKDRqP3D7jCf47AzJO2B9LcYd6sniCK96SUsxe87DGBy4Au7mXgNuMLwAj4t9C0dVZWPLOVHpYjF9c2JqC6NfjdH94BMTJ8GNxhLMzdxykyW9aiQthcdTxvPxSQbfFd+ERmVFP/6HxUjZ2fRZlKV/Nx1FdW0saQaDwWAwGAzGH8ZPUEXxuFurk4wAAAAASUVORK5CYII=";
+	// Index 0-17 = type, 18 = stellar (tera type 99).
+	private static readonly string[] GemBase64 =
+	[
+		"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",
+	];
+}
+
+/// <summary>
+/// Tap / double-tap / long-press-drag-swap gestures for a set of slots
+/// (box grid cells or party rows). MAUI has no built-in long-press, so it
+/// is timer-based: PointerPressed starts a 450ms timer, early movement
+/// (scroll intent) cancels it, PanGestureRecognizer tracks the drag.
+/// While dragging, a floating sprite follows the finger, the hovered
+/// target slot is highlighted, and haptics fire on lift, on every
+/// hover-target change, and on drop. Cell bounds and pointer positions
+/// are both in Container coordinates (the grid/list sits at its origin).
+/// </summary>
+internal sealed class SlotDragController
+{
+	public required View Container { get; init; }
+	public required AbsoluteLayout Overlay { get; init; }
+	public required Func<IReadOnlyList<(SlotRef Slot, Border Cell)>> Targets { get; init; }
+	public required Func<SlotRef, bool> CanDrag { get; init; }
+	public required Func<SlotRef, View> FloatingContent { get; init; }
+	public required Action<SlotRef> OnTap { get; init; }
+	public required Action<SlotRef> OnDoubleTap { get; init; }
+	public required Action<SlotRef, SlotRef> OnSwap { get; init; }
+	public required Action<Border, SlotRef> RestoreVisual { get; init; }
+	public Action? OnLift { get; init; }
+	public Action? OnDragEnd { get; init; }
+
+	private const int LongPressMs = 450;
+	private const double MoveCancelThreshold = 14;
+	private const double FloatingSize = 56;
+
+	private SlotRef? _pressSlot;
+	private Border? _pressCell;
+	private Point _pressPoint;
+	private Point _currentPoint;
+	private bool _pressed;
+	private bool _pressMoved;
+	private bool _panRunning;
+	private bool _dragging;
+	private SlotRef? _hover;
+	private View? _floating;
+	private CancellationTokenSource? _timer;
+	private DateTime _suppressTapUntil = DateTime.MinValue;
+
+	/// <summary>True while dragging and briefly after drop (ignore taps/clicks).</summary>
+	public bool SuppressActions => _dragging || DateTime.UtcNow < _suppressTapUntil;
+
+	public void Attach(Border cell, SlotRef slot)
+	{
+		var tap = new TapGestureRecognizer { NumberOfTapsRequired = 1 };
+		tap.Tapped += (_, _) =>
+		{
+			if (!SuppressActions)
+				OnTap(slot);
+		};
+		cell.GestureRecognizers.Add(tap);
+
+		var doubleTap = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
+		doubleTap.Tapped += (_, _) =>
+		{
+			if (!SuppressActions)
+				OnDoubleTap(slot);
+		};
+		cell.GestureRecognizers.Add(doubleTap);
+
+		var pointer = new PointerGestureRecognizer();
+		pointer.PointerPressed += (_, e) => OnPressed(cell, slot, e);
+		pointer.PointerReleased += (_, _) => OnReleased(slot);
+		cell.GestureRecognizers.Add(pointer);
+
+		var pan = new PanGestureRecognizer();
+		pan.PanUpdated += (_, e) => OnPan(slot, e);
+		cell.GestureRecognizers.Add(pan);
+	}
+
+	private void OnPressed(Border cell, SlotRef slot, PointerEventArgs e)
+	{
+		if (_dragging)
+			return;
+		_pressSlot = slot;
+		_pressCell = cell;
+		_pressed = true;
+		_pressMoved = false;
+		_panRunning = false;
+		_pressPoint = e.GetPosition(Container)
+			?? new Point(cell.X + cell.Width / 2, cell.Y + cell.Height / 2);
+		_currentPoint = _pressPoint;
+		_timer?.Cancel();
+		var cts = new CancellationTokenSource();
+		_timer = cts;
+		_ = LongPressTimerAsync(slot, cts.Token);
+	}
+
+	private async Task LongPressTimerAsync(SlotRef slot, CancellationToken token)
+	{
+		try { await Task.Delay(LongPressMs, token); }
+		catch (TaskCanceledException) { return; }
+		MainThread.BeginInvokeOnMainThread(() =>
+		{
+			if (token.IsCancellationRequested)
+				return;
+			if (_pressed && !_pressMoved && !_dragging && _pressSlot == slot && CanDrag(slot))
+				Lift(slot);
+		});
+	}
+
+	private void OnReleased(SlotRef slot)
+	{
+		if (_pressSlot != slot)
+			return;
+		_pressed = false;
+		_timer?.Cancel();
+		// Lifted but released without moving: pan never ran, end here.
+		if (_dragging && !_panRunning)
+			EndDrag(commit: true);
+	}
+
+	private void OnPan(SlotRef slot, PanUpdatedEventArgs e)
+	{
+		if (_pressSlot != slot)
+			return;
+		switch (e.StatusType)
+		{
+			case GestureStatus.Started:
+				_panRunning = true;
+				UpdatePoint(e);
+				break;
+			case GestureStatus.Running:
+				UpdatePoint(e);
+				break;
+			case GestureStatus.Completed:
+				_panRunning = false;
+				if (_dragging)
+					EndDrag(commit: true);
+				break;
+			case GestureStatus.Canceled:
+				_panRunning = false;
+				if (_dragging)
+					EndDrag(commit: false);
+				break;
+		}
+	}
+
+	private void UpdatePoint(PanUpdatedEventArgs e)
+	{
+		_currentPoint = new Point(_pressPoint.X + e.TotalX, _pressPoint.Y + e.TotalY);
+		if (!_dragging)
+		{
+			// Movement before the long-press fires = scroll intent; cancel lift.
+			if (Math.Sqrt(e.TotalX * e.TotalX + e.TotalY * e.TotalY) > MoveCancelThreshold)
+			{
+				_pressMoved = true;
+				_timer?.Cancel();
+			}
+			return;
+		}
+		PositionFloating();
+		var target = HitTest(_currentPoint);
+		if (target != _hover)
+		{
+			RestoreHover();
+			_hover = target;
+			HighlightHover();
+			if (target is not null)
+				TouchFeedback.Click();
+		}
+	}
+
+	private void Lift(SlotRef slot)
+	{
+		_dragging = true;
+		_hover = slot;
+		TouchFeedback.Lift();
+		OnLift?.Invoke();
+		if (_pressCell is not null)
+			_pressCell.Opacity = 0.35;
+		_floating = FloatingContent(slot);
+		_floating.Opacity = 0.9;
+		_floating.InputTransparent = true;
+		Overlay.Add(_floating);
+		PositionFloating();
+		HighlightHover();
+	}
+
+	private void PositionFloating()
+	{
+		if (_floating is null)
+			return;
+		AbsoluteLayout.SetLayoutBounds(_floating, new Rect(
+			_currentPoint.X - FloatingSize / 2,
+			_currentPoint.Y - FloatingSize / 2,
+			FloatingSize, FloatingSize));
+	}
+
+	private SlotRef? HitTest(Point point)
+	{
+		var targets = Targets();
+		if (targets.Count == 0)
+			return null;
+		foreach (var (slot, cell) in targets)
+		{
+			if (point.X >= cell.X && point.X <= cell.X + cell.Width
+				&& point.Y >= cell.Y && point.Y <= cell.Y + cell.Height)
+				return slot;
+		}
+		// In a gap between cells but still over the grid/list: nearest center.
+		double minX = targets.Min(t => t.Cell.X);
+		double minY = targets.Min(t => t.Cell.Y);
+		double maxX = targets.Max(t => t.Cell.X + t.Cell.Width);
+		double maxY = targets.Max(t => t.Cell.Y + t.Cell.Height);
+		if (point.X < minX || point.X > maxX || point.Y < minY || point.Y > maxY)
+			return null;
+		return targets
+			.OrderBy(t =>
+			{
+				double dx = t.Cell.X + t.Cell.Width / 2 - point.X;
+				double dy = t.Cell.Y + t.Cell.Height / 2 - point.Y;
+				return dx * dx + dy * dy;
+			})
+			.First().Slot;
+	}
+
+	private Border? FindCell(SlotRef slot)
+		=> Targets().FirstOrDefault(t => t.Slot == slot).Cell;
+
+	private void HighlightHover()
+	{
+		if (_hover is { } hover && FindCell(hover) is { } cell)
+		{
+			cell.Stroke = Ui.Accent;
+			cell.StrokeThickness = 3;
+		}
+	}
+
+	private void RestoreHover()
+	{
+		if (_hover is { } hover && FindCell(hover) is { } cell)
+			RestoreVisual(cell, hover);
+	}
+
+	private void EndDrag(bool commit)
+	{
+		var source = _pressSlot;
+		var hover = _hover;
+		_dragging = false;
+		_pressed = false;
+		_timer?.Cancel();
+		// The tap recognizer fires on release; swallow it after a drag.
+		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
+		if (_floating is not null)
+		{
+			Overlay.Remove(_floating);
+			_floating = null;
+		}
+		if (_pressCell is not null)
+		{
+			_pressCell.Opacity = 1;
+			if (source is { } s)
+				RestoreVisual(_pressCell, s);
+		}
+		if (hover is { } h && h != source && FindCell(h) is { } hoverCell)
+			RestoreVisual(hoverCell, h);
+		_hover = null;
+		_pressSlot = null;
+		_pressCell = null;
+		OnDragEnd?.Invoke();
+		if (commit && source is { } from && hover is { } to && from != to)
+		{
+			TouchFeedback.Click();
+			OnSwap(from, to);
+		}
 	}
 }
