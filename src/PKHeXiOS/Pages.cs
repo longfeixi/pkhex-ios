@@ -260,6 +260,22 @@ public sealed class DatabaseView : ContentView
 		var layout = Ui.PageLayout();
 		layout.Add(Ui.Label("数据库", 26, bold: true));
 		layout.Add(_tabs);
+		// 查询条件 prominent at the very top (above search + results):
+		// full-width primary button so it can't be missed.
+		_filterButton = Ui.Button("⚙ 查询条件：任意 ›", primary: true);
+		_filterButton.HorizontalOptions = LayoutOptions.Fill;
+		_filterButton.HeightRequest = 52;
+		_filterButton.FontSize = 17;
+		_filterButton.Clicked += async (_, _) =>
+		{
+			await _page.Navigation.PushAsync(new DbFilterPage(_tab == 0, _filters, async filters =>
+			{
+				_filters = filters;
+				RefreshFilterButton();
+				await SearchAsync();
+			}));
+		};
+		layout.Add(_filterButton);
 		var searchRow = new Grid
 		{
 			ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
@@ -271,18 +287,6 @@ public sealed class DatabaseView : ContentView
 		searchRow.Add(searchButton, 1, 0);
 		layout.Add(searchRow);
 		layout.Add(_suggestions);
-		_filterButton = Ui.Button("查询条件：任意", small: true);
-		_filterButton.HorizontalOptions = LayoutOptions.Fill;
-		_filterButton.Clicked += async (_, _) =>
-		{
-			await _page.Navigation.PushAsync(new DbFilterPage(_tab == 0, _filters, async filters =>
-			{
-				_filters = filters;
-				RefreshFilterButton();
-				await SearchAsync();
-			}));
-		};
-		layout.Add(_filterButton);
 		layout.Add(_list);
 		Content = new ScrollView { Content = layout };
 		RefreshTabs();
@@ -291,7 +295,7 @@ public sealed class DatabaseView : ContentView
 	}
 
 	private void RefreshFilterButton()
-		=> _filterButton.Text = $"查询条件：{_filters.Describe()}";
+		=> _filterButton.Text = $"⚙ 查询条件：{_filters.Describe()} ›";
 
 	private void RefreshTabs()
 	{
