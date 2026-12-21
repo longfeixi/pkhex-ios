@@ -16,8 +16,8 @@
 		<ApplicationId>com.xkl.pkhexios</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>0.2.2</ApplicationDisplayVersion>
-		<ApplicationVersion>4</ApplicationVersion>
+		<ApplicationDisplayVersion>0.2.3</ApplicationDisplayVersion>
+		<ApplicationVersion>5</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
 
