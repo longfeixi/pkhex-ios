@@ -649,14 +649,36 @@ public sealed class DbFilterPage : ContentPage
 	}
 }
 
-/// <summary>背包： pouches with matching item icons, counts, add/delete.</summary>
+/// <summary>
+/// 背包： pouches with matching item icons, counts, add/delete, plus the
+/// Z-A 甜甜圈 section (auto-shown only for SAV9ZA).
+///
+/// Performance: the old version built up to 200 rows (each with sprite +
+/// entry + buttons) synchronously on open and rebuilt ALL of them on
+/// every quantity edit — opening lagged, and editing a count froze
+/// (RefreshList clearing the list re-fired Entry.Unfocused, which
+/// re-entered SetCount/RefreshList). Now: construction is deferred to
+/// Loaded, rows render in lazy batches of <see cref="PageSize"/> with a
+/// 加载更多 footer, search is debounced, sprites share in-flight loads
+/// (Ui cache), and quantity edits update the row in place.
+/// </summary>
 public sealed class BagView : ContentView
 {
+	private const int PageSize = 40;
+
 	private readonly Page _page;
 	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
 	private readonly HorizontalStackLayout _pouchChips = new() { Spacing = 8, Padding = new Thickness(0, 4) };
 	private readonly Entry _search;
+	private readonly Button _addAllButton;
 	private InventoryType _pouch = InventoryType.Items;
+	private bool _showDonuts;
+	private int _donutIndex;
+	private bool _initialized;
+	private List<int> _filteredSlots = [];
+	private int _shownCount;
+	private View? _footer;
+	private CancellationTokenSource? _searchCts;
 
 	private static readonly Dictionary<InventoryType, string> PouchNames = new()
 	{
@@ -681,7 +703,7 @@ public sealed class BagView : ContentView
 	{
 		_page = page;
 		_search = Ui.Entry("", "搜索道具");
-		_search.TextChanged += (_, _) => RefreshList();
+		_search.TextChanged += (_, _) => DebouncedSearch();
 
 		var layout = Ui.PageLayout();
 		var header = new Grid
@@ -693,52 +715,108 @@ public sealed class BagView : ContentView
 		add.Clicked += async (_, _) => await AddItemAsync();
 		header.Add(add, 1, 0);
 		layout.Add(header);
+
+		_addAllButton = Ui.Button("一键添加所有道具", small: true);
+		_addAllButton.Clicked += async (_, _) => await AddAllItemsAsync();
+		layout.Add(_addAllButton);
+
 		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _pouchChips });
 		layout.Add(_search);
+		_list.Add(Ui.Label("加载中…", 14, color: Ui.Sub));
 		layout.Add(_list);
 		layout.Add(Ui.Label("点数量可直接输入 · 双击删除", 13, color: Ui.Sub));
 		Content = new ScrollView { Content = layout };
+
+		// Defer pouch parsing + row building until the tab is on screen,
+		// so switching to 背包 paints the header immediately.
+		Loaded += (_, _) => EnsureInitialized();
+	}
+
+	private PlayerBag Bag => SaveSession.EnsureLoaded().Inventory;
+	private bool IsZA => SaveSession.Save is SAV9ZA;
+
+	private void EnsureInitialized()
+	{
+		if (_initialized)
+			return;
+		_initialized = true;
 		RefreshPouches();
 		RefreshList();
 	}
 
-	private PlayerBag Bag => SaveSession.EnsureLoaded().Inventory;
+	private void DebouncedSearch()
+	{
+		_searchCts?.Cancel();
+		var cts = _searchCts = new CancellationTokenSource();
+		_ = Task.Run(async () =>
+		{
+			try
+			{
+				await Task.Delay(250, cts.Token);
+				MainThread.BeginInvokeOnMainThread(() =>
+				{
+					if (!cts.IsCancellationRequested)
+						RefreshList();
+				});
+			}
+			catch (TaskCanceledException) { }
+		});
+	}
 
 	private void RefreshPouches()
 	{
 		_pouchChips.Children.Clear();
 		IReadOnlyList<InventoryPouch> pouches;
 		try { pouches = Bag.Pouches; }
-		catch { return; } // e.g. PLA blank template inventory throws
+		catch { pouches = []; } // e.g. PLA blank template inventory throws
 		if (pouches.Count > 0 && pouches.All(p => p.Type != _pouch))
 			_pouch = pouches[0].Type;
 		foreach (var pouch in pouches)
 		{
 			var type = pouch.Type;
-			var chip = Ui.Chip(PouchNames.GetValueOrDefault(type, type.ToString()), type == _pouch);
+			var chip = Ui.Chip(PouchNames.GetValueOrDefault(type, type.ToString()),
+				!_showDonuts && type == _pouch);
 			chip.Clicked += (_, _) =>
 			{
+				_showDonuts = false;
 				_pouch = type;
 				RefreshPouches();
 				RefreshList();
 			};
 			_pouchChips.Add(chip);
 		}
+		// 甜甜圈： Z-A only, auto-shown (no version selector).
+		if (IsZA)
+		{
+			var donutChip = Ui.Chip("甜甜圈", _showDonuts);
+			donutChip.Clicked += (_, _) =>
+			{
+				_showDonuts = true;
+				RefreshPouches();
+				RefreshList();
+			};
+			_pouchChips.Add(donutChip);
+		}
 	}
 
 	private void Persist()
 	{
-		try
-		{
-			Bag.CopyTo(SaveSession.EnsureLoaded());
-			SaveSession.Edited = true;
-		}
+		SaveSession.Edited = true;
+		try { Bag.CopyTo(SaveSession.EnsureLoaded()); }
 		catch { /* pouch edits already mutate backing data in most gens */ }
 	}
 
 	private void RefreshList()
 	{
+		_search.IsVisible = !_showDonuts;
 		_list.Children.Clear();
+		_footer = null;
+		if (_showDonuts && SaveSession.Save is SAV9ZA za)
+		{
+			BuildDonutSection(za);
+			return;
+		}
+
 		InventoryPouch pouch;
 		try { pouch = Bag.GetPouch(_pouch); }
 		catch
@@ -748,20 +826,50 @@ public sealed class BagView : ContentView
 		}
 
 		var query = (_search.Text ?? "").Trim();
-		int shown = 0;
-		for (int i = 0; i < pouch.Items.Length && shown < 200; i++)
+		_filteredSlots = [];
+		for (int i = 0; i < pouch.Items.Length; i++)
 		{
 			var item = pouch.Items[i];
 			if (item.Index == 0 || item.Count <= 0)
 				continue;
-			var name = Names.Item(item.Index);
-			if (query.Length > 0 && !name.Contains(query, StringComparison.OrdinalIgnoreCase))
+			if (query.Length > 0
+				&& !Names.Item(item.Index).Contains(query, StringComparison.OrdinalIgnoreCase))
 				continue;
-			shown++;
-			_list.Add(ItemRow(pouch, i));
+			_filteredSlots.Add(i);
 		}
-		if (shown == 0)
-			_list.Add(Ui.Label("这个口袋是空的，点「添加道具」添加。", 14, color: Ui.Sub));
+
+		if (_filteredSlots.Count == 0)
+		{
+			_list.Add(Ui.Label(query.Length > 0
+				? "没有匹配的道具。"
+				: "这个口袋是空的，点「添加道具」添加。", 14, color: Ui.Sub));
+			return;
+		}
+
+		_shownCount = 0;
+		AppendRows(pouch);
+	}
+
+	/// <summary>Render the next batch of rows; footer offers 加载更多.</summary>
+	private void AppendRows(InventoryPouch pouch)
+	{
+		if (_footer is not null)
+		{
+			_list.Children.Remove(_footer);
+			_footer = null;
+		}
+		int target = Math.Min(_shownCount + PageSize, _filteredSlots.Count);
+		for (int i = _shownCount; i < target; i++)
+			_list.Add(ItemRow(pouch, _filteredSlots[i]));
+		_shownCount = target;
+
+		if (_shownCount < _filteredSlots.Count)
+		{
+			var more = Ui.Button($"加载更多（已显示 {_shownCount} / {_filteredSlots.Count}）", small: true);
+			more.Clicked += (_, _) => AppendRows(pouch);
+			_footer = more;
+			_list.Add(more);
+		}
 	}
 
 	private Border ItemRow(InventoryPouch pouch, int slotIndex)
@@ -780,47 +888,91 @@ public sealed class BagView : ContentView
 		countEntry.HorizontalTextAlignment = TextAlignment.Center;
 		var plus = Ui.Button("＋", small: true);
 
+		Border? card = null;
+		bool applying = false;
+
+		// In-place update only. Rebuilding the list here used to freeze
+		// the page: clearing children unfocuses the entry, whose
+		// Unfocused handler re-entered this code recursively.
 		void SetCount(int count)
 		{
-			count = Math.Clamp(count, 0, Math.Max(pouch.MaxCount, 1));
-			item.Count = count;
-			if (count == 0)
-				item.Clear();
-			Persist();
-			RefreshList();
+			if (applying)
+				return;
+			applying = true;
+			try
+			{
+				int max;
+				try { max = Math.Max(Bag.GetMaxCount(pouch.Type, item.Index), 1); }
+				catch { max = Math.Max(pouch.MaxCount, 1); }
+				count = Math.Clamp(count, 0, max);
+				if (count == 0)
+				{
+					item.Clear();
+					Persist();
+					if (card is not null)
+						_list.Children.Remove(card);
+					return;
+				}
+				item.Count = count;
+				Persist();
+				if (countEntry.Text != count.ToString())
+					countEntry.Text = count.ToString();
+			}
+			catch
+			{
+				// Restore the displayed value so UI and data stay in sync.
+				try { countEntry.Text = item.Count.ToString(); } catch { }
+			}
+			finally
+			{
+				applying = false;
+			}
 		}
 
-		minus.Clicked += (_, _) => SetCount(item.Count - 1);
-		plus.Clicked += (_, _) => SetCount(item.Count + 1);
+		minus.Clicked += (_, _) => { Ui.Haptic(); SetCount(item.Count - 1); };
+		plus.Clicked += (_, _) => { Ui.Haptic(); SetCount(item.Count + 1); };
 		countEntry.Completed += (_, _) =>
 		{
 			if (int.TryParse(countEntry.Text, out var v))
 				SetCount(v);
+			else
+				countEntry.Text = item.Count.ToString();
 		};
 		countEntry.Unfocused += (_, _) =>
 		{
+			if (applying)
+				return;
 			if (int.TryParse(countEntry.Text, out var v) && v != item.Count)
 				SetCount(v);
+			else if (!int.TryParse(countEntry.Text, out _))
+				countEntry.Text = item.Count.ToString();
 		};
 
 		row.Add(minus);
 		row.Add(countEntry);
 		row.Add(plus);
 
-		var card = Ui.CardView(row, 10);
-		var longPress = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
-		longPress.Tapped += async (_, _) =>
+		card = Ui.CardView(row, 10);
+		var doubleTap = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
+		doubleTap.Tapped += async (_, _) =>
 		{
 			bool delete = await _page.DisplayAlert("删除道具", $"删除 {Names.Item(item.Index)} ×{item.Count}？", "删除", "取消");
 			if (delete)
 				SetCount(0);
 		};
-		card.GestureRecognizers.Add(longPress);
+		card.GestureRecognizers.Add(doubleTap);
 		return card;
 	}
 
 	private async Task AddItemAsync()
 	{
+		EnsureInitialized();
+		if (_showDonuts)
+		{
+			_showDonuts = false;
+			RefreshPouches();
+			RefreshList();
+		}
 		InventoryPouch pouch;
 		try { pouch = Bag.GetPouch(_pouch); }
 		catch { return; }
@@ -842,7 +994,10 @@ public sealed class BagView : ContentView
 			var existing = pouch.Items.FirstOrDefault(it => it.Index == picked.Id && it.Count > 0);
 			if (existing is not null)
 			{
-				existing.Count = Math.Min(existing.Count + 1, Math.Max(pouch.MaxCount, 1));
+				int max;
+				try { max = Math.Max(Bag.GetMaxCount(pouch.Type, picked.Id), 1); }
+				catch { max = Math.Max(pouch.MaxCount, 1); }
+				existing.Count = Math.Min(existing.Count + 1, max);
 			}
 			else
 			{
@@ -858,5 +1013,243 @@ public sealed class BagView : ContentView
 			Persist();
 			RefreshList();
 		}));
+	}
+
+	private async Task AddAllItemsAsync()
+	{
+		EnsureInitialized();
+		Ui.Haptic();
+		bool go = await _page.DisplayAlert("一键添加所有道具",
+			"将所有口袋填入该口袋可合法持有的全部道具，数量拉满（重要道具等按规则上限）。口袋装不下时只填能装下的部分。继续吗？",
+			"添加", "取消");
+		if (!go)
+			return;
+
+		_addAllButton.IsEnabled = false;
+		_addAllButton.Text = "添加中…";
+		_list.IsEnabled = false;
+		try
+		{
+			var bag = Bag;
+			var (pouches, filled, errors) = await Task.Run(() => Names.AddAllItems(bag));
+			Persist();
+			RefreshPouches();
+			RefreshList();
+			await _page.DisplayAlert("一键添加所有道具",
+				$"完成：{pouches} 个口袋共 {filled} 种道具已拉满。{(errors > 0 ? $"（{errors} 个口袋处理失败，已跳过）" : "")}",
+				"好");
+		}
+		catch (Exception ex)
+		{
+			await _page.DisplayAlert("添加失败", ex.Message, "好");
+		}
+		finally
+		{
+			_addAllButton.IsEnabled = true;
+			_addAllButton.Text = "一键添加所有道具";
+			_list.IsEnabled = true;
+		}
+	}
+
+	// ---- Z-A 甜甜圈 (moved from 体貌； save-level, Z-A only) ----
+
+	private void BuildDonutSection(SAV9ZA za)
+	{
+		try
+		{
+			BuildDonutSectionCore(za);
+		}
+		catch (Exception ex)
+		{
+			_list.Add(Ui.Label($"甜甜圈数据无法读取：{ex.Message}", 14, color: Ui.Sub));
+		}
+	}
+
+	private void BuildDonutSectionCore(SAV9ZA za)
+	{
+		int donutCount = 0;
+		for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+		{
+			if (za.Donuts.GetDonut(i).MillisecondsSince1970 != 0)
+				donutCount++;
+		}
+		_list.Add(Ui.Label("Z-A 甜甜圈（存档级，立即生效）", 18, bold: true));
+		_list.Add(Ui.Row("甜甜圈数量", Ui.Label($"{donutCount} / {DonutPocket9a.MaxCount}", 15)));
+
+		async Task ConfirmDonuts(string title, string message, Action action)
+		{
+			Ui.Haptic();
+			if (!await _page.DisplayAlert(title, message, "确定", "取消"))
+				return;
+			try
+			{
+				action();
+				SaveSession.Edited = true;
+				RefreshList();
+			}
+			catch (Exception ex)
+			{
+				await _page.DisplayAlert("操作失败", ex.Message, "好");
+			}
+		}
+
+		var donutButtons = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var shinyDonuts = Ui.Button("填满闪光甜甜圈", small: true);
+		shinyDonuts.Clicked += async (_, _) => await ConfirmDonuts("填满闪光甜甜圈",
+			"将甜甜圈口袋全部填为闪光模板（覆盖现有甜甜圈）。",
+			() => za.Donuts.SetAllAsShinyTemplate());
+		var randomDonuts = Ui.Button("随机 Lv3 甜甜圈", small: true);
+		randomDonuts.Clicked += async (_, _) => await ConfirmDonuts("随机 Lv3 甜甜圈",
+			"将甜甜圈口袋全部填为随机 Lv3 口味（覆盖现有甜甜圈）。",
+			() => za.Donuts.SetAllRandomLv3());
+		var clearDonuts = Ui.Button("清空甜甜圈", small: true);
+		clearDonuts.Clicked += async (_, _) => await ConfirmDonuts("清空甜甜圈",
+			"清空全部甜甜圈。",
+			() =>
+			{
+				for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+					za.Donuts.GetDonut(i).Clear();
+			});
+		donutButtons.Add(shinyDonuts, 0, 0);
+		donutButtons.Add(randomDonuts, 1, 0);
+		donutButtons.Add(clearDonuts, 2, 0);
+		_list.Add(donutButtons);
+
+		// ---- 定做 (custom donut data) ----
+		_donutIndex = Math.Clamp(_donutIndex, 0, DonutPocket9a.MaxCount - 1);
+		var donut = za.Donuts.GetDonut(_donutIndex);
+		_list.Add(Ui.Label("定做甜甜圈", 16, bold: true));
+		_list.Add(Ui.ValueRow("甜甜圈位置", $"第 {_donutIndex + 1} 个", async () =>
+		{
+			var items = new List<PickerItem>(DonutPocket9a.MaxCount);
+			for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+			{
+				var d = za.Donuts.GetDonut(i);
+				items.Add(new PickerItem(i, $"第 {i + 1} 个",
+					d.MillisecondsSince1970 == 0
+						? "空位"
+						: $"{d.Stars} 星 · {d.Calories} 千卡 · 口味 {d.FlavorCount} 种"));
+			}
+			await _page.Navigation.PushAsync(new PickerPage("选择甜甜圈位置", items, picked =>
+			{
+				_donutIndex = picked.Id;
+				RefreshList();
+				return Task.CompletedTask;
+			}, "搜索编号"));
+		}));
+
+		var summary = donut.MillisecondsSince1970 == 0
+			? "空位：选择口味/树果后即定做写入。"
+			: $"{donut.Stars} 星 · {donut.Calories} 千卡 · 等级提升 +{donut.LevelBoost}";
+		var summaryLabel = Ui.Label(summary, 13, color: Ui.Sub);
+		summaryLabel.LineBreakMode = LineBreakMode.WordWrap;
+		_list.Add(summaryLabel);
+
+		ulong[] CurrentFlavors() => [donut.Flavor0, donut.Flavor1, donut.Flavor2];
+		ushort[] CurrentBerries() =>
+			[donut.Berry1, donut.Berry2, donut.Berry3, donut.Berry4,
+			 donut.Berry5, donut.Berry6, donut.Berry7, donut.Berry8];
+
+		void Apply(ulong[] flavors, ushort[] berries, ushort berryName, ushort spriteIndex)
+		{
+			try
+			{
+				var target = za.Donuts.GetDonut(_donutIndex);
+				Names.ApplyCustomDonut(target, flavors, berries, berryName, spriteIndex);
+				SaveSession.Edited = true;
+				Ui.Haptic();
+				RefreshList();
+			}
+			catch (Exception ex)
+			{
+				_ = _page.DisplayAlert("定做失败", ex.Message, "好");
+			}
+		}
+
+		for (int slot = 0; slot < 3; slot++)
+		{
+			int captured = slot;
+			ulong hash = CurrentFlavors()[slot];
+			_list.Add(Ui.ValueRow($"口味 {slot + 1}",
+				Names.DonutFlavorName(Names.DonutFlavorIndex(hash)), async () =>
+			{
+				var items = new List<PickerItem> { new(-1, "（无）") };
+				for (int i = 0; i < DonutInfo.Flavors.Count; i++)
+					items.Add(new PickerItem(i, Names.DonutFlavorName(i), DonutInfo.Flavors[i].Name));
+				await _page.Navigation.PushAsync(new PickerPage($"选择口味 {captured + 1}", items, picked =>
+				{
+					var flavors = CurrentFlavors();
+					flavors[captured] = picked.Id < 0 ? 0 : DonutInfo.Flavors[picked.Id].Hash;
+					Apply(flavors, CurrentBerries(), donut.BerryName, donut.Donut);
+					return Task.CompletedTask;
+				}));
+			}));
+		}
+
+		List<PickerItem> BerryItems()
+		{
+			var items = new List<PickerItem> { new(0, "（无）") };
+			foreach (var berry in DonutInfo.Berries)
+			{
+				if (items.All(i => i.Id != berry.Item))
+					items.Add(new PickerItem(berry.Item, Names.Item(berry.Item), $"#{berry.Item}", ItemId: berry.Item));
+			}
+			return items;
+		}
+
+		_list.Add(Ui.ValueRow("名称树果", Names.Item(donut.BerryName), async () =>
+			await _page.Navigation.PushAsync(new PickerPage("选择名称树果", BerryItems(), picked =>
+			{
+				Apply(CurrentFlavors(), CurrentBerries(), (ushort)picked.Id, donut.Donut);
+				return Task.CompletedTask;
+			})),
+			leading: donut.BerryName > 0 ? Ui.ItemSprite(donut.BerryName, 32) : null));
+
+		for (int slot = 0; slot < 8; slot++)
+		{
+			int captured = slot;
+			ushort berry = CurrentBerries()[slot];
+			_list.Add(Ui.ValueRow($"树果 {slot + 1}", Names.Item(berry), async () =>
+				await _page.Navigation.PushAsync(new PickerPage($"选择树果 {captured + 1}", BerryItems(), picked =>
+				{
+					var berries = CurrentBerries();
+					berries[captured] = (ushort)picked.Id;
+					Apply(CurrentFlavors(), berries, donut.BerryName, donut.Donut);
+					return Task.CompletedTask;
+				})),
+				leading: berry > 0 ? Ui.ItemSprite(berry, 32) : null));
+		}
+
+		var donutNames = Names.Zh.donutName;
+		if (donutNames.Length > 0)
+		{
+			_list.Add(Ui.ValueRow("甜甜圈样式",
+				donut.Donut < donutNames.Length && !string.IsNullOrEmpty(donutNames[donut.Donut])
+					? donutNames[donut.Donut] : $"样式 #{donut.Donut}", async () =>
+			{
+				var items = Enumerable.Range(0, donutNames.Length)
+					.Select(i => new PickerItem(i,
+						string.IsNullOrEmpty(donutNames[i]) ? $"样式 #{i}" : donutNames[i], $"#{i}"))
+					.ToList();
+				await _page.Navigation.PushAsync(new PickerPage("选择甜甜圈样式", items, picked =>
+				{
+					Apply(CurrentFlavors(), CurrentBerries(), donut.BerryName, (ushort)picked.Id);
+					return Task.CompletedTask;
+				}));
+			}));
+		}
+
+		var note = Ui.Label("定做修改立即写入存档（星级/热量/等级提升按树果自动重算），导出存档后生效。", 12, color: Ui.Sub);
+		note.LineBreakMode = LineBreakMode.WordWrap;
+		_list.Add(note);
 	}
 }
