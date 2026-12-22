@@ -66,6 +66,7 @@ public static class Names
 			alpha.IsAlpha = true;
 		if (pk is IRibbonSetMark9 mark9)
 			mark9.RibbonMarkAlpha = true;
+		ApplyAlphaScalars(pk);
 		return true;
 	}
 
@@ -247,6 +248,136 @@ public static class Names
 				set++;
 		}
 		return set;
+	}
+
+	/// <summary>Alpha Pokémon are max size: height/weight/scale all 255.</summary>
+	public static void ApplyAlphaScalars(PKM pk)
+	{
+		if (pk is IScaledSize scaled)
+		{
+			scaled.HeightScalar = 255;
+			scaled.WeightScalar = 255;
+		}
+		if (pk is IScaledSize3 scale3)
+			scale3.Scale = 255;
+	}
+
+	public static bool IsEncounterMark(RibbonIndex mark)
+		=> mark is >= RibbonIndex.MarkLunchtime and <= RibbonIndex.MarkSlump;
+
+	/// <summary>
+	/// Why selecting <paramref name="adding"/> conflicts with the marks
+	/// already selected / obtainable, or null when fine. Encounter marks
+	/// （相遇证章 incl. 命运之证）: only ONE may exist. 巨大/微小之证 are
+	/// mutually exclusive. A mark outside the legal set is unobtainable
+	/// for this Pokémon (warning only, selection still allowed).
+	/// </summary>
+	public static string? MarkConflictWarning(
+		RibbonIndex adding, IReadOnlyCollection<RibbonIndex> selected,
+		IReadOnlyCollection<RibbonIndex> legal, bool blockOnly)
+	{
+		if (IsEncounterMark(adding)
+			&& selected.Any(m => m != adding && IsEncounterMark(m)))
+			return "相遇证章只能获得一个，已有其他相遇证章，不能同时选择。";
+		if (adding == RibbonIndex.MarkJumbo && selected.Contains(RibbonIndex.MarkMini))
+			return "巨大之证与微小之证不兼容，不能同时选择。";
+		if (adding == RibbonIndex.MarkMini && selected.Contains(RibbonIndex.MarkJumbo))
+			return "微小之证与巨大之证不兼容，不能同时选择。";
+		if (!blockOnly && !legal.Contains(adding))
+			return "这个证章对当前宝可梦不可合法获得，选上会不合法。";
+		return null;
+	}
+
+	/// <summary>
+	/// Z-A 加强招式： set every legally-obtainable plus-move flag
+	/// (natural + TM, seed-of-mastery level bypass like PKHeX's own
+	/// CommonEdits) so current moves pass the plus-flag legality check.
+	/// Returns flags now set, 0 for non-ZA formats.
+	/// </summary>
+	public static int ApplyLegalPlusFlags(PKM pk)
+	{
+		if (pk is not IPlusRecord plus || pk.PersonalInfo is not IPermitPlus permit)
+			return 0;
+		try
+		{
+			plus.SetPlusFlags(pk, permit, PlusRecordApplicatorOption.LegalSeedTM);
+		}
+		catch { return 0; }
+		int count = 0;
+		for (int i = 0; i < permit.PlusCountUsed; i++)
+			if (plus.GetMovePlusFlag(i))
+				count++;
+		return count;
+	}
+
+	/// <summary>Plus flag for one move (Z-A moves page toggle).</summary>
+	public static bool GetPlusFlag(PKM pk, ushort move)
+	{
+		if (move == 0 || pk is not IPlusRecord plus || pk.PersonalInfo is not IPermitPlus permit)
+			return false;
+		int index = permit.PlusMoveIndexes.IndexOf(move);
+		return index >= 0 && plus.GetMovePlusFlag(index);
+	}
+
+	public static bool SetPlusFlag(PKM pk, ushort move, bool value)
+	{
+		if (move == 0 || pk is not IPlusRecord plus || pk.PersonalInfo is not IPermitPlus permit)
+			return false;
+		int index = permit.PlusMoveIndexes.IndexOf(move);
+		if (index < 0)
+			return false;
+		plus.SetMovePlusFlag(index, value);
+		return true;
+	}
+
+	/// <summary>
+	/// 一键回忆招式 (non-ZA): unlock everything relearnable in-game —
+	/// TR record flags (SwSh/SV), move-shop purchased+mastered flags
+	/// (Arceus), and suggested relearn slots (Gen6+). Returns a
+	/// user-facing summary.
+	/// </summary>
+	public static string UnlockAllRelearn(PKM pk)
+	{
+		if (pk.Context == EntityContext.Gen9a)
+			return "Z-A 用加强招式，没有回忆系统。";
+		var parts = new List<string>();
+		try
+		{
+			if (pk is IMoveShop8Mastery shop)
+			{
+				shop.SetMoveShopFlagsAll(pk);
+				parts.Add("招式教学全部解锁");
+			}
+			else if (pk is ITechRecord record)
+			{
+				var la = new LegalityAnalysis(pk);
+				record.SetRecordFlagsAll(la.Info.EvoChainsAllGens.Get(pk.Context));
+				int count = 0;
+				for (int i = 0; i < record.Permit.RecordCountUsed; i++)
+					if (record.GetMoveRecordFlag(i))
+						count++;
+				parts.Add($"已解锁 {count} 个可回忆招式");
+			}
+		}
+		catch { /* fall through to relearn slots */ }
+		if (pk.Format >= 6)
+		{
+			try
+			{
+				var la = new LegalityAnalysis(pk);
+				Span<ushort> relearn = stackalloc ushort[4];
+				la.GetSuggestedRelearnMovesFromEncounter(relearn);
+				pk.RelearnMove1 = relearn[0];
+				pk.RelearnMove2 = relearn[1];
+				pk.RelearnMove3 = relearn[2];
+				pk.RelearnMove4 = relearn[3];
+				parts.Add("遗传/回忆招式已填入");
+			}
+			catch { }
+		}
+		return parts.Count > 0
+			? string.Join("，", parts) + "，可在游戏内回忆学过的招式。"
+			: "这个版本没有可解锁的回忆招式系统。";
 	}
 
 	/// <summary>
