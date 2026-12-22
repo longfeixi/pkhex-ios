@@ -3,8 +3,10 @@ using PKHeX.Core;
 namespace PKHeXiOS;
 
 /// <summary>
-/// Pokémon editor with pkhex.cn-style tabs:
-/// 主界面 / 相遇 / 数值 / 招式 / 体貌 / 训练家 / 证章.
+/// Pokémon editor with desktop-PKHeX-style tabs (v0.3.0):
+/// 主界面 / 相遇 / 数值 / 招式 / 体貌 / 初训家·杂项.
+/// 体貌 carries 标记/体型/奖章/证章/回忆/华丽大赛 like the desktop
+/// Cosmetic tab; 初训家·杂项 carries OT/HT/HOME/加密常数.
 /// Edits a clone; 取消 discards, save button writes via callback.
 /// </summary>
 public sealed class EditPage : ContentPage
@@ -29,7 +31,7 @@ public sealed class EditPage : ContentPage
 	private bool _hyperExpanded;
 	private string? _legalizeNote;
 
-	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "训练家", "证章"];
+	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "初训家·杂项"];
 	private static readonly string[] StatNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 
 	public EditPage(PKM pk, string saveLabel, Func<PKM, Task<bool>> onSave, bool isParty = false)
@@ -212,8 +214,7 @@ public sealed class EditPage : ContentPage
 			case 2: BuildStats(); break;
 			case 3: BuildMoves(); break;
 			case 4: BuildCosmetic(); break;
-			case 5: BuildTrainer(); break;
-			case 6: BuildMarks(); break;
+			case 5: BuildOtMisc(); break;
 		}
 	}
 
@@ -231,12 +232,29 @@ public sealed class EditPage : ContentPage
 		return Ui.Row(label, entry);
 	}
 
+	/// <summary>
+	/// Numeric row that clamps on unfocus/enter AND rewrites the entry
+	/// text to the clamped value (typing 50000 in a 0-255 scalar field
+	/// stored 255 but kept displaying 50000 before this fix).
+	/// Unparseable input resets to the last good value.
+	/// </summary>
 	private Border NumRow(string label, int value, int min, int max, Action<int> set)
-		=> TextRow(label, value.ToString(), text =>
+	{
+		int lastGood = Math.Clamp(value, min, max);
+		var entry = Ui.Entry(lastGood.ToString(), label, Keyboard.Numeric);
+		entry.WidthRequest = 190;
+		entry.HorizontalTextAlignment = TextAlignment.End;
+		void Commit()
 		{
-			if (int.TryParse(text, out var v))
-				set(Math.Clamp(v, min, max));
-		}, Keyboard.Numeric);
+			if (int.TryParse(entry.Text, out var v))
+				lastGood = Math.Clamp(v, min, max);
+			set(lastGood);
+			entry.Text = lastGood.ToString();
+		}
+		entry.Unfocused += (_, _) => Commit();
+		entry.Completed += (_, _) => Commit();
+		return Ui.Row(label, entry);
+	}
 
 	/// <summary>
 	/// 等级 / 经验值 rows with realtime two-way sync: typing a level
@@ -991,10 +1009,141 @@ public sealed class EditPage : ContentPage
 		}
 	}
 
+	// PLA 奋斗等级 (Ganbaru values, stored 0..10-bias) / LGPE 觉醒值
+	// (Awakening values 0-200), display order H/A/B/C/D/S like IV/EV.
+	private int GetGV(int i) => _pk is IGanbaru g ? i switch
+	{
+		0 => g.GV_HP, 1 => g.GV_ATK, 2 => g.GV_DEF,
+		3 => g.GV_SPA, 4 => g.GV_SPD, _ => g.GV_SPE,
+	} : 0;
+	private void SetGV(int i, int v)
+	{
+		if (_pk is not IGanbaru g)
+			return;
+		byte b = (byte)Math.Clamp(v, 0, 10);
+		switch (i)
+		{
+			case 0: g.GV_HP = b; break;
+			case 1: g.GV_ATK = b; break;
+			case 2: g.GV_DEF = b; break;
+			case 3: g.GV_SPA = b; break;
+			case 4: g.GV_SPD = b; break;
+			case 5: g.GV_SPE = b; break;
+		}
+	}
+	private int GetAV(int i) => _pk is IAwakened a ? i switch
+	{
+		0 => a.AV_HP, 1 => a.AV_ATK, 2 => a.AV_DEF,
+		3 => a.AV_SPA, 4 => a.AV_SPD, _ => a.AV_SPE,
+	} : 0;
+	private void SetAV(int i, int v)
+	{
+		if (_pk is not IAwakened a)
+			return;
+		byte b = (byte)Math.Clamp(v, 0, AwakeningUtil.AwakeningMax);
+		switch (i)
+		{
+			case 0: a.AV_HP = b; break;
+			case 1: a.AV_ATK = b; break;
+			case 2: a.AV_DEF = b; break;
+			case 3: a.AV_SPA = b; break;
+			case 4: a.AV_SPD = b; break;
+			case 5: a.AV_SPE = b; break;
+		}
+	}
+
+	/// <summary>
+	/// 一键 6V. When the encounter/gift fixed some IVs below 31 (fixed-IV
+	/// mystery gift, GO transfer, PID-correlated encounter...), forcing 31
+	/// would make it illegal, so those stats get 极限特训 (hyper training)
+	/// instead and their natural IVs stay untouched; unfixed stats are set
+	/// to 31 normally. Detection: (1) fixed-IV gift template values, else
+	/// (2) clone probe - set all 31 on a clone and see whether IV legality
+	/// errors appear that were not there before. Returns a user message
+	/// when hyper training was used, else null.
+	/// </summary>
+	private string? ApplySixV(int ivMax)
+	{
+		var ivs = GetIVs();
+		bool[] fixedStat = new bool[6];
+		if (_pk is IHyperTrain ht)
+		{
+			try
+			{
+				var la = new LegalityAnalysis(_pk);
+				if (la.EncounterMatch is MysteryGift gift && gift.HasFixedIVs)
+				{
+					Span<int> giftIvs = stackalloc int[6];
+					gift.GetIVs(giftIvs);
+					// Gift IV order is H/A/B/S/C/D; display is H/A/B/C/D/S.
+					int[] displayToGift = [0, 1, 2, 4, 5, 3];
+					for (int i = 0; i < 6; i++)
+					{
+						int v = giftIvs[displayToGift[i]];
+						// >31 = random / flawless-count flag, not fixed.
+						fixedStat[i] = v is >= 0 and <= 31;
+					}
+				}
+				if (!fixedStat.Any(f => f))
+				{
+					static int IvErrors(PKM pk)
+					{
+						try
+						{
+							return new LegalityAnalysis(pk).Results
+								.Count(r => !r.Valid && r.Identifier == CheckIdentifier.IVs);
+						}
+						catch { return 0; }
+					}
+					var clone = _pk.Clone();
+					clone.IV_HP = clone.IV_ATK = clone.IV_DEF
+						= clone.IV_SPA = clone.IV_SPD = clone.IV_SPE = ivMax;
+					if (IvErrors(clone) > IvErrors(_pk))
+						fixedStat = [true, true, true, true, true, true];
+				}
+			}
+			catch { /* detection failed: plain 6V below */ }
+
+			bool anyFixedBelowMax = fixedStat
+				.Where((f, i) => f && ivs[i] < ivMax).Any();
+			if (anyFixedBelowMax)
+			{
+				int trained = 0;
+				for (int i = 0; i < 6; i++)
+				{
+					bool train = fixedStat[i] && ivs[i] < ivMax;
+					switch (i)
+					{
+						case 0: ht.HT_HP = train; break;
+						case 1: ht.HT_ATK = train; break;
+						case 2: ht.HT_DEF = train; break;
+						case 3: ht.HT_SPA = train; break;
+						case 4: ht.HT_SPD = train; break;
+						case 5: ht.HT_SPE = train; break;
+					}
+					if (train)
+						trained++;
+					else if (!fixedStat[i])
+						SetIV(i, ivMax);
+				}
+				return $"这只宝可梦的个体值由配信/相遇固定，不能直接改成 31，已对 {trained} 项使用极限特训（黄色条），效果等同 6V 且保持合法。";
+			}
+			// Plain 6V: natural 31s cannot stay hyper-trained.
+			ht.HT_HP = ht.HT_ATK = ht.HT_DEF = ht.HT_SPA = ht.HT_SPD = ht.HT_SPE = false;
+		}
+		for (int i = 0; i < 6; i++)
+			SetIV(i, ivMax);
+		return null;
+	}
+
 	private void BuildStats()
 	{
 		int ivMax = _pk.Format <= 2 ? 15 : 31;
 		int evMax = _pk.Format <= 2 ? 65535 : 252;
+		// PLA has no EVs (奋斗等级 instead), LGPE has 觉醒值 instead.
+		bool isPla = _pk is IGanbaru;
+		bool isLgpe = _pk is IAwakened;
+		string effortLabel = isPla ? "奋斗等级" : isLgpe ? "觉醒值" : "努力值";
 		_content.Spacing = 6;
 
 		// Nature +/- (internal order ATK/DEF/SPE/SPA/SPD -> display H/A/B/C/D/S)
@@ -1054,7 +1203,7 @@ public sealed class EditPage : ContentPage
 		};
 
 		var head = StatGrid();
-		foreach (var (text, col) in new[] { ("", 0), ("种族值", 1), ("个体值", 2), ("努力值", 4), ("能力值", 6) })
+		foreach (var (text, col) in new[] { ("", 0), ("种族值", 1), ("个体值", 2), (effortLabel, 4), ("能力值", 6) })
 		{
 			var label = Ui.Label(text, 12, bold: true, color: Ui.Sub);
 			label.HorizontalTextAlignment = col == 6 ? TextAlignment.End : TextAlignment.Start;
@@ -1090,9 +1239,13 @@ public sealed class EditPage : ContentPage
 			sumBase.Text = baseStats.Sum().ToString();
 			sumIv.Text = GetIVs().Sum().ToString();
 			int evSum = GetEVs().Sum();
-			sumEv.Text = evSum.ToString();
+			sumEv.Text = isPla
+				? Enumerable.Range(0, 6).Sum(i => Math.Min(10, GetGV(i) + GanbaruExtensions.GetBias(GetIVs()[i]))).ToString()
+				: isLgpe
+					? Enumerable.Range(0, 6).Sum(GetAV).ToString()
+					: evSum.ToString();
 			sumStat.Text = statSum.ToString();
-			if (_pk.Format > 2)
+			if (_pk.Format > 2 && !isPla && !isLgpe)
 				evTotal.Text = $"{evSum} / 510（剩余 {Math.Max(0, 510 - evSum)}）";
 		}
 
@@ -1139,14 +1292,41 @@ public sealed class EditPage : ContentPage
 
 			var evValue = Ui.Label(evs[i].ToString(), 13, color: Ui.Sub);
 			evValue.VerticalTextAlignment = TextAlignment.Center;
-			var evBar = new ValueBar(0, evMax, evs[i], Ui.Green, height: 18);
-			evBar.VerticalOptions = LayoutOptions.Center;
-			if (_pk.Format > 2)
+			ValueBar evBar;
+			if (isPla)
 			{
-				// Total cap 510 while dragging: stop at the remaining amount.
-				evBar.DynamicMax = () => Names.EvCapForStat(GetEVs(), index, evMax);
+				// Bar shows the effective effort level (stored GV + IV
+				// bias, max 10) like the game; dragging stores
+				// GV = level - bias, clamped to the legal stored max.
+				int bias = GanbaruExtensions.GetBias(ivs[i]);
+				int level = Math.Min(10, GetGV(i) + bias);
+				evValue.Text = level.ToString();
+				evBar = new ValueBar(0, 10, level, Ui.Green, height: 18);
+				evBar.ValueChanged += v =>
+				{
+					int b = GanbaruExtensions.GetBias(GetIVs()[index]);
+					SetGV(index, Math.Clamp(v - b, 0, 10 - b));
+					evValue.Text = Math.Min(10, GetGV(index) + b).ToString();
+					RefreshComputed();
+				};
 			}
-			evBar.ValueChanged += v => { SetEV(index, v); evValue.Text = v.ToString(); RefreshComputed(); };
+			else if (isLgpe)
+			{
+				evValue.Text = GetAV(i).ToString();
+				evBar = new ValueBar(0, AwakeningUtil.AwakeningMax, GetAV(i), Ui.Green, height: 18);
+				evBar.ValueChanged += v => { SetAV(index, v); evValue.Text = v.ToString(); RefreshComputed(); };
+			}
+			else
+			{
+				evBar = new ValueBar(0, evMax, evs[i], Ui.Green, height: 18);
+				if (_pk.Format > 2)
+				{
+					// Total cap 510 while dragging: stop at the remaining amount.
+					evBar.DynamicMax = () => Names.EvCapForStat(GetEVs(), index, evMax);
+				}
+				evBar.ValueChanged += v => { SetEV(index, v); evValue.Text = v.ToString(); RefreshComputed(); };
+			}
+			evBar.VerticalOptions = LayoutOptions.Center;
 			row.Add(evBar, 4, 0);
 			row.Add(evValue, 5, 0);
 
@@ -1168,8 +1348,12 @@ public sealed class EditPage : ContentPage
 		sumRow.Add(sumStat, 6, 0);
 		_content.Add(sumRow);
 
-		if (_pk.Format > 2)
+		if (_pk.Format > 2 && !isPla && !isLgpe)
 			_content.Add(Ui.Row("努力值总和", evTotal));
+		if (isPla)
+			_content.Add(Ui.Label("奋斗等级含个体值加成，最高 10；拖动条即可调整。", 12, color: Ui.Sub));
+		if (isLgpe)
+			_content.Add(Ui.Label("觉醒值每项最高 200，直接加到能力值上。", 12, color: Ui.Sub));
 
 		// Characteristic + IV potential summary (compact, one line)
 		try
@@ -1307,24 +1491,66 @@ public sealed class EditPage : ContentPage
 			ColumnSpacing = 10,
 		};
 		var sixV = Ui.Button("一键 6V");
-		sixV.Clicked += (_, _) =>
+		sixV.Clicked += async (_, _) =>
 		{
 			Ui.Haptic();
-			for (int i = 0; i < 6; i++)
-				SetIV(i, ivMax);
+			string? note = ApplySixV(ivMax);
 			Rebuild();
+			if (note is not null)
+				await DisplayAlert("一键 6V", note, "好");
 		};
-		var clearEv = Ui.Button("努力值清零");
+		var clearEv = Ui.Button(isPla ? "奋斗等级清零" : isLgpe ? "觉醒值清零" : "努力值清零");
 		clearEv.Clicked += (_, _) =>
 		{
 			Ui.Haptic();
 			for (int i = 0; i < 6; i++)
-				SetEV(i, 0);
+			{
+				if (isPla) SetGV(i, 0);
+				else if (isLgpe) SetAV(i, 0);
+				else SetEV(i, 0);
+			}
 			Rebuild();
 		};
 		buttons.Add(sixV, 0, 0);
 		buttons.Add(clearEv, 1, 0);
 		_content.Add(buttons);
+
+		if (isPla && _pk is IGanbaru ganbaru)
+		{
+			var maxGv = Ui.Button("奋斗等级全满");
+			maxGv.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				ganbaru.SetSuggestedGanbaruValues(_pk);
+				Rebuild();
+			};
+			_content.Add(maxGv);
+		}
+		if (isLgpe && _pk is IAwakened awakened)
+		{
+			var avButtons = new Grid
+			{
+				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
+				ColumnSpacing = 10,
+			};
+			var maxAv = Ui.Button("觉醒力量（全满）");
+			maxAv.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				awakened.AwakeningMaximize();
+				Rebuild();
+			};
+			var randomAv = Ui.Button("随机觉醒值");
+			randomAv.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				awakened.AwakeningSetRandom();
+				Rebuild();
+			};
+			avButtons.Add(maxAv, 0, 0);
+			avButtons.Add(randomAv, 1, 0);
+			_content.Add(avButtons);
+		}
 
 		RefreshComputed();
 	}
@@ -1716,14 +1942,46 @@ public sealed class EditPage : ContentPage
 		BuildRows("");
 		search.TextChanged += (_, e) => BuildRows(e.NewTextValue?.Trim() ?? "");
 
+		// Desktop-style footer: 获得全部 (legal ones) / 全部清除 / 完成.
+		var footer = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var getAll = Ui.Button("获得全部", small: true);
+		getAll.Clicked += (_, _) =>
+		{
+			Ui.Haptic();
+			foreach (var entry in entries)
+				entry.Set(entry.Legal);
+			BuildRows(search.Text?.Trim() ?? "");
+			RefreshCount();
+		};
+		var clearAll = Ui.Button("全部清除", small: true);
+		clearAll.Clicked += (_, _) =>
+		{
+			Ui.Haptic();
+			foreach (var entry in entries)
+				entry.Set(false);
+			BuildRows(search.Text?.Trim() ?? "");
+			RefreshCount();
+		};
 		var done = Ui.Button("完成", primary: true, small: true);
 		done.Clicked += (_, _) => HideOverlay();
+		footer.Add(getAll, 0, 0);
+		footer.Add(clearAll, 1, 0);
+		footer.Add(done, 2, 0);
 		var panelStack = new VerticalStackLayout { Spacing = 8 };
 		panelStack.Add(header);
 		panelStack.Add(countLabel);
 		panelStack.Add(search);
 		panelStack.Add(new ScrollView { Content = list, HeightRequest = 400 });
-		panelStack.Add(done);
+		panelStack.Add(footer);
 		var panel = Ui.CardView(panelStack, 12);
 
 		double pageWidth = Width > 0 ? Width : 390;
@@ -1740,45 +1998,350 @@ public sealed class EditPage : ContentPage
 	private EntityContext SaveContext => SaveSession.Save?.Version.Context ?? _pk.Context;
 	private bool InContext(EntityContext context) => SaveContext == context || _pk.Context == context;
 
+	/// <summary>
+	/// 体貌 (desktop Cosmetic): 标记 shapes + origin mark, 体型 scalars with
+	/// actual size + size class, 奖章 editor, 证章， 训练家回忆， 华丽大赛，
+	/// plus per-game rows (PLA/Z-A 头目/王， LGPE 心情/干劲/CP).
+	/// </summary>
 	private void BuildCosmetic()
 	{
-		// 体貌 = body size （体型/scalars) only. 头目/极巨化/太晶化 are
-		// icon-only badges on the box/party grid (no toggle/option rows
-		// anywhere); 证章 has its own tab after 训练家, HOME追踪码/训练家回忆
-		// live in the 训练家 tab;
-		// 甜甜圈 lives in 背包； 时装/缎带 rows are gone from here.
-		bool any = false;
-		_content.Add(Ui.Label("体型", 16, bold: true));
+		BuildMarkingsSection();
 
+		_content.Add(Ui.Label("体型", 16, bold: true));
+		bool any = false;
 		if (_pk is IScaledSize scaled)
 		{
 			any = true;
-			_content.Add(NumRow("身高标量 (0–255)", scaled.HeightScalar, 0, 255, v => scaled.HeightScalar = (byte)v));
-			_content.Add(NumRow("体重标量 (0–255)", scaled.WeightScalar, 0, 255, v => scaled.WeightScalar = (byte)v));
+			_content.Add(NumRow("身高标量 (0–255)", scaled.HeightScalar, 0, 255,
+				v => { if (v != scaled.HeightScalar) { scaled.HeightScalar = (byte)v; Rebuild(); } }));
+			_content.Add(NumRow("体重标量 (0–255)", scaled.WeightScalar, 0, 255,
+				v => { if (v != scaled.WeightScalar) { scaled.WeightScalar = (byte)v; Rebuild(); } }));
 		}
 		if (_pk is IScaledSize3 scale3)
 		{
 			any = true;
-			_content.Add(NumRow("体型标量 (0–255)", scale3.Scale, 0, 255, v => scale3.Scale = (byte)v));
+			_content.Add(NumRow("体型标量 (0–255)", scale3.Scale, 0, 255,
+				v => { if (v != scale3.Scale) { scale3.Scale = (byte)v; Rebuild(); } }));
 		}
-		if (_pk is IScaledSizeValue sized)
+		if (any)
 		{
-			try
+			// Size class (XXXS..XXXL) from the height/scale scalar, using
+			// PKHeX.Core's own thresholds; actual height/weight when the
+			// format can calculate them.
+			byte scalar = _pk is IScaledSize s ? s.HeightScalar
+				: _pk is IScaledSize3 s3 ? s3.Scale : (byte)0;
+			string sizeClass = PokeSizeDetailedUtil.GetSizeRating(scalar).ToString();
+			string actual = "";
+			if (_pk is IScaledSizeValue sized)
 			{
-				var note = Ui.Label(
-					$"实际身高约 {sized.CalcHeightAbsolute:0.00} m · 实际体重约 {sized.CalcWeightAbsolute:0.0} kg（按标量计算）",
-					13, color: Ui.Sub);
-				note.LineBreakMode = LineBreakMode.WordWrap;
-				_content.Add(note);
+				try
+				{
+					actual = $" · 实际身高约 {sized.CalcHeightAbsolute:0.00} m"
+						+ $" · 实际体重约 {sized.CalcWeightAbsolute:0.0} kg";
+				}
+				catch { }
 			}
-			catch { }
+			var note = Ui.Label($"体型等级 {sizeClass}{actual}", 13, color: Ui.Sub);
+			note.LineBreakMode = LineBreakMode.WordWrap;
+			_content.Add(note);
+		}
+		else
+		{
+			_content.Add(Ui.Label("这个世代没有体型标量字段。", 14, color: Ui.Sub));
 		}
 
-		if (!any)
-			_content.Add(Ui.Label("这个世代没有体型标量字段。", 14, color: Ui.Sub));
+		if (_pk is IAlpha alpha)
+			_content.Add(SwitchRow("头目", alpha.IsAlpha, v =>
+			{
+				alpha.IsAlpha = v;
+				if (v)
+					Names.ApplyAlphaScalars(_pk);
+				Rebuild();
+			}));
+		if (_pk is INoble noble)
+			_content.Add(SwitchRow("王", noble.IsNoble, v => noble.IsNoble = v));
+
+		if (_pk is PB7 pb7)
+		{
+			_content.Add(Ui.Label("心情 / 干劲 / CP", 16, bold: true));
+			_content.Add(NumRow("心情 (0–255)", pb7.Mood, 0, 255, v => pb7.Mood = (byte)v));
+			_content.Add(NumRow("干劲 (0–255)", pb7.Spirit, 0, 255, v => pb7.Spirit = (byte)v));
+			_content.Add(NumRow("CP", pb7.Stat_CP, 0, 10000, v => pb7.Stat_CP = v));
+			var resetCp = Ui.Button("按当前数值重算 CP", small: true);
+			resetCp.Clicked += (_, _) => { Ui.Haptic(); pb7.ResetCP(); Rebuild(); };
+			_content.Add(resetCp);
+		}
+
+		BuildRibbonsSection();
+		BuildMarksSection();
+
+		if (_pk is ITrainerMemories memories)
+			BuildMemories(memories);
+
+		if (_pk is IContestStats contest)
+		{
+			_content.Add(Ui.Label("华丽大赛数值", 16, bold: true));
+			_content.Add(NumRow("帅气", contest.ContestCool, 0, 255, v => contest.ContestCool = (byte)v));
+			_content.Add(NumRow("美丽", contest.ContestBeauty, 0, 255, v => contest.ContestBeauty = (byte)v));
+			_content.Add(NumRow("可爱", contest.ContestCute, 0, 255, v => contest.ContestCute = (byte)v));
+			_content.Add(NumRow("聪明", contest.ContestSmart, 0, 255, v => contest.ContestSmart = (byte)v));
+			_content.Add(NumRow("强壮", contest.ContestTough, 0, 255, v => contest.ContestTough = (byte)v));
+			_content.Add(NumRow("光泽", contest.ContestSheen, 0, 255, v => contest.ContestSheen = (byte)v));
+		}
 	}
 
-	// ---- 证章 (own tab after 训练家) ----
+	/// <summary>
+	/// 标记 (box markings ○△□♡☆◇) + 来源标记. Gen7+ markings cycle
+	/// 无 -> 蓝 -> 粉 -> 无 on tap (desktop behavior, incl. GO-origin
+	/// Pokémon which carry the same 6 shapes); Gen3 has 4 shapes,
+	/// Gen4-6 has 6 on/off shapes.
+	/// </summary>
+	private void BuildMarkingsSection()
+	{
+		string[] shapes = ["○ 圆形", "△ 三角形", "□ 方形", "♡ 心形", "☆ 星形", "◇ 菱形"];
+		_content.Add(Ui.Label("标记", 16, bold: true));
+
+		string origin = OriginMarkUtil.GetOriginMark(_pk) switch
+		{
+			OriginMark.GO => "Pokémon GO",
+			OriginMark.GameBoy => "初代（GB）",
+			OriginMark.GameBoyAdvance => "第3世代（GBA）",
+			OriginMark.LetsGo => "去吧！皮卡丘/伊布",
+			OriginMark.Gen6Pentagon => "第6世代",
+			OriginMark.Gen7Clover => "第7世代",
+			OriginMark.Gen8Galar => "剑/盾",
+			OriginMark.Gen8Trio => "晶灿钻石/明亮珍珠",
+			OriginMark.Gen8Arc => "传说 阿尔宙斯",
+			OriginMark.Gen9Paldea => "朱/紫",
+			OriginMark.Gen9ZA => "传说 Z-A",
+			_ => "无（早期世代）",
+		};
+		_content.Add(Ui.Row("来源标记", Ui.Label(origin, 15)));
+
+		if (_pk is IAppliedMarkings7 m7)
+		{
+			var grid = new Grid { ColumnSpacing = 6 };
+			for (int i = 0; i < 6; i++)
+				grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+			for (int i = 0; i < 6; i++)
+			{
+				int index = i;
+				var color = m7.GetMarking(index);
+				var button = Ui.Button(shapes[i], small: true);
+				button.BackgroundColor = color switch
+				{
+					MarkingColor.Blue => Ui.Blue,
+					MarkingColor.Pink => Color.FromArgb("#FF7EB6"),
+					_ => button.BackgroundColor,
+				};
+				if (color != MarkingColor.None)
+					button.TextColor = Colors.White;
+				button.Clicked += (_, _) =>
+				{
+					Ui.Haptic();
+					m7.SetMarking(index, m7.GetMarking(index) switch
+					{
+						MarkingColor.None => MarkingColor.Blue,
+						MarkingColor.Blue => MarkingColor.Pink,
+						_ => MarkingColor.None,
+					});
+					Rebuild();
+				};
+				grid.Add(button, i, 0);
+			}
+			_content.Add(grid);
+			_content.Add(Ui.Label("点按切换：无 → 蓝色 → 粉色 → 无。", 12, color: Ui.Sub));
+		}
+		else if (_pk is IAppliedMarkings<bool> mb)
+		{
+			int count = Math.Clamp(mb.MarkingCount, 0, 6);
+			var grid = new Grid { ColumnSpacing = 6 };
+			for (int i = 0; i < count; i++)
+				grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+			for (int i = 0; i < count; i++)
+			{
+				int index = i;
+				bool on = mb.GetMarking(index);
+				var button = Ui.Button(shapes[i], small: true);
+				if (on)
+				{
+					button.BackgroundColor = Ui.Blue;
+					button.TextColor = Colors.White;
+				}
+				button.Clicked += (_, _) =>
+				{
+					Ui.Haptic();
+					mb.SetMarking(index, !mb.GetMarking(index));
+					Rebuild();
+				};
+				grid.Add(button, i, 0);
+			}
+			_content.Add(grid);
+		}
+		else
+		{
+			_content.Add(Ui.Label("这个世代没有标记字段。", 14, color: Ui.Sub));
+		}
+	}
+
+	/// <summary>奖章 row: 已获得 N 个 + floating all-generations editor.</summary>
+	private void BuildRibbonsSection()
+	{
+		var entries = Names.RibbonEntries(_pk);
+		_content.Add(Ui.Label("奖章", 16, bold: true));
+		if (entries.Count == 0)
+		{
+			_content.Add(Ui.Label("这个世代没有奖章字段。", 14, color: Ui.Sub));
+			return;
+		}
+		int owned = entries.Count(e => e.Get(_pk));
+		var row = Ui.ValueRow("奖章", $"已获得 {owned} 个 ›", () =>
+		{
+			Ui.Haptic();
+			ShowRibbonEditor(entries);
+			return Task.CompletedTask;
+		});
+		_content.Add(row);
+	}
+
+	/// <summary>
+	/// All-generations ribbon editor: icon + name one-to-one, green =
+	/// legally obtainable for this Pokémon (RibbonVerifier probe, so
+	/// transferred/GO ribbons are green), red = illegal. Footer
+	/// 获得全部（合法）/ 全部清除 / 完成. Marks are edited separately
+	/// below and untouched here.
+	/// </summary>
+	private void ShowRibbonEditor(List<Names.RibbonEntry> entries)
+	{
+		var legal = Names.LegalRibbons(_pk, entries);
+		var countLabel = Ui.Label("", 14, color: Ui.Sub);
+		void RefreshCount() => countLabel.Text =
+			$"已获得 {entries.Count(e => e.Get(_pk))} / {entries.Count}（绿色底合法可获得，红色底不合法）";
+		RefreshCount();
+		var warning = Ui.Label("", 14);
+		warning.TextColor = Colors.OrangeRed;
+		warning.LineBreakMode = LineBreakMode.WordWrap;
+		warning.IsVisible = false;
+		var list = new VerticalStackLayout { Spacing = 2 };
+
+		void BuildRows()
+		{
+			list.Children.Clear();
+			string? group = null;
+			foreach (var entry in entries)
+			{
+				if (entry.Group != group)
+				{
+					group = entry.Group;
+					list.Add(Ui.Label(group, 14, bold: true, color: Ui.Sub));
+				}
+				var captured = entry;
+				bool isLegal = legal.Contains(captured.Property);
+				bool on = captured.Get(_pk);
+				var check = Ui.Label(on ? "✓" : "", 16, bold: true);
+				check.TextColor = isLegal ? Ui.Green : Ui.Accent;
+				check.WidthRequest = 24;
+				check.HorizontalTextAlignment = TextAlignment.Center;
+				check.VerticalTextAlignment = TextAlignment.Center;
+				var icon = new Image
+				{
+					WidthRequest = 28,
+					HeightRequest = 28,
+					Aspect = Aspect.AspectFit,
+					VerticalOptions = LayoutOptions.Center,
+					Opacity = on ? 1 : 0.45,
+				};
+				if (RibbonIcons.Base64.TryGetValue(captured.IconKey, out var b64))
+				{
+					var bytes = Convert.FromBase64String(b64);
+					icon.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+				}
+				string name = Names.RibbonName(captured.Property);
+				if (captured.IsCount)
+					name += $"（最高 {captured.MaxCount}）";
+				var label = Ui.Label(name, 15, bold: on);
+				label.VerticalTextAlignment = TextAlignment.Center;
+				var itemRow = new HorizontalStackLayout
+				{
+					Spacing = 4,
+					Padding = new Thickness(6, 6),
+				};
+				itemRow.Themed(VisualElement.BackgroundColorProperty,
+					isLegal ? Ui.LegalBg : Ui.IllegalBg);
+				itemRow.Add(check);
+				itemRow.Add(icon);
+				itemRow.Add(label);
+				var tap = new TapGestureRecognizer();
+				tap.Tapped += (_, _) =>
+				{
+					bool now = !captured.Get(_pk);
+					captured.Set(_pk, now);
+					check.Text = now ? "✓" : "";
+					label.FontAttributes = now ? FontAttributes.Bold : FontAttributes.None;
+					icon.Opacity = now ? 1 : 0.45;
+					warning.Text = now && !isLegal
+						? "⚠ 这个奖章对当前宝可梦不可合法获得，选上会不合法。"
+						: "";
+					warning.IsVisible = warning.Text.Length > 0;
+					RefreshCount();
+					Ui.Haptic();
+				};
+				itemRow.GestureRecognizers.Add(tap);
+				list.Add(itemRow);
+			}
+		}
+		BuildRows();
+
+		var footer = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var getAll = Ui.Button("获得全部", small: true);
+		getAll.Clicked += (_, _) =>
+		{
+			Ui.Haptic();
+			foreach (var entry in entries)
+				entry.Set(_pk, legal.Contains(entry.Property));
+			warning.IsVisible = false;
+			BuildRows();
+			RefreshCount();
+		};
+		var clearAll = Ui.Button("全部清除", small: true);
+		clearAll.Clicked += (_, _) =>
+		{
+			Ui.Haptic();
+			foreach (var entry in entries)
+				entry.Set(_pk, false);
+			warning.IsVisible = false;
+			BuildRows();
+			RefreshCount();
+		};
+		var done = Ui.Button("完成", primary: true, small: true);
+		done.Clicked += (_, _) => HideOverlay();
+		footer.Add(getAll, 0, 0);
+		footer.Add(clearAll, 1, 0);
+		footer.Add(done, 2, 0);
+
+		var header = Ui.Label("奖章（全部世代，点选切换）", 16, bold: true);
+		var panelStack = new VerticalStackLayout { Spacing = 8 };
+		panelStack.Add(header);
+		panelStack.Add(countLabel);
+		panelStack.Add(warning);
+		panelStack.Add(new ScrollView { Content = list, HeightRequest = 420 });
+		panelStack.Add(footer);
+		var panel = Ui.CardView(panelStack, 12);
+		double pageWidth = Width > 0 ? Width : 390;
+		double width = pageWidth - 32;
+		ShowOverlay(panel, 16, 90, width, onClose: Rebuild);
+	}
+
+	// ---- 证章 entries (Gen8 + Gen9 mark sets) ----
 
 	private sealed record MarkEntry(string Label, RibbonIndex Index, Func<bool> Get, Action<bool> Set);
 
@@ -2213,9 +2776,9 @@ public sealed class EditPage : ContentPage
 		}
 	}
 
-	// ---- 训练家 ----
+	// ---- 初训家·杂项 ----
 
-	private void BuildTrainer()
+	private void BuildOtMisc()
 	{
 		// ---- 初训练家 OT ----
 		_content.Add(Ui.Label("初训练家 OT", 16, bold: true));
@@ -2281,32 +2844,34 @@ public sealed class EditPage : ContentPage
 		if (_pk is IHomeTrack home)
 			_content.Add(HomeTrackerRow(home));
 
-		if (_pk is ITrainerMemories memories)
-			BuildMemories(memories);
-
-		if (_pk is IContestStats contest)
+		// 加密常数 (Encryption Constant), desktop OT/Misc field.
+		_content.Add(Ui.Label("杂项", 16, bold: true));
+		var ecRow = new HorizontalStackLayout { Spacing = 8 };
+		var ecLabel = Ui.Label(_pk.EncryptionConstant.ToString("X8"), 15);
+		ecLabel.VerticalTextAlignment = TextAlignment.Center;
+		ecRow.Add(ecLabel);
+		var ecReroll = Ui.Button("重新生成", small: true);
+		ecReroll.Clicked += (_, _) =>
 		{
-			_content.Add(Ui.Label("华丽大赛数值", 16, bold: true));
-			_content.Add(NumRow("帅气", contest.ContestCool, 0, 255, v => contest.ContestCool = (byte)v));
-			_content.Add(NumRow("美丽", contest.ContestBeauty, 0, 255, v => contest.ContestBeauty = (byte)v));
-			_content.Add(NumRow("可爱", contest.ContestCute, 0, 255, v => contest.ContestCute = (byte)v));
-			_content.Add(NumRow("聪明", contest.ContestSmart, 0, 255, v => contest.ContestSmart = (byte)v));
-			_content.Add(NumRow("强壮", contest.ContestTough, 0, 255, v => contest.ContestTough = (byte)v));
-			_content.Add(NumRow("光泽", contest.ContestSheen, 0, 255, v => contest.ContestSheen = (byte)v));
-		}
+			Ui.Haptic();
+			_pk.EncryptionConstant = (uint)Random.Shared.NextInt64(0, uint.MaxValue);
+			Rebuild();
+		};
+		ecRow.Add(ecReroll);
+		_content.Add(Ui.Row("加密常数", ecRow));
 	}
 
-	// ---- 证章 ----
+	// ---- 证章 (section inside 体貌, desktop-style) ----
 
-	private void BuildMarks()
+	private void BuildMarksSection()
 	{
 		var marks = MarkEntries();
+		_content.Add(Ui.Label("证章", 16, bold: true));
 		if (marks.Count == 0)
 		{
 			_content.Add(Ui.Label("这个世代没有证章。", 14, color: Ui.Sub));
 			return;
 		}
-		_content.Add(Ui.Label("证章", 16, bold: true));
 		var note = Ui.Label("绿色底为合法可获得，红色底为不合法。", 13, color: Ui.Sub);
 		note.LineBreakMode = LineBreakMode.WordWrap;
 		_content.Add(note);
