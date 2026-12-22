@@ -879,6 +879,8 @@ public sealed class EditPage : ContentPage
 			}
 		}
 		catch { }
+		// Z-A: current moves need their 加强招式 (plus) flags or legality fails.
+		Names.ApplyLegalPlusFlags(pk);
 		pk.HealPP();
 	}
 
@@ -1392,12 +1394,14 @@ public sealed class EditPage : ContentPage
 		var chevron = Ui.Label("›", 18, color: Ui.Sub);
 		chevron.VerticalTextAlignment = TextAlignment.Center;
 
+		bool showPlus = !relearn && _pk is IPlusRecord;
 		var grid = new Grid
 		{
 			ColumnDefinitions =
 			{
 				new ColumnDefinition(GridLength.Auto),
 				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
 				new ColumnDefinition(GridLength.Auto),
 				new ColumnDefinition(GridLength.Auto),
 			},
@@ -1407,15 +1411,35 @@ public sealed class EditPage : ContentPage
 		grid.Add(nameLabel, 1, 0);
 
 		Border card = null!;
+		if (showPlus)
+		{
+			// Z-A 加强招式 toggle for this slot's move.
+			bool plusOn = Names.GetPlusFlag(_pk, move);
+			var plusButton = Ui.Button(plusOn ? "加强 ✓" : "加强", small: true);
+			plusButton.IsEnabled = move != 0;
+			if (plusOn)
+			{
+				plusButton.BackgroundColor = Ui.Green;
+				plusButton.TextColor = Colors.White;
+			}
+			plusButton.VerticalOptions = LayoutOptions.Center;
+			plusButton.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				Names.SetPlusFlag(_pk, move, !Names.GetPlusFlag(_pk, move));
+				Rebuild();
+			};
+			grid.Add(plusButton, 2, 0);
+		}
 		if (!relearn)
 		{
 			var ppButton = Ui.Button($"PP {GetPP(index)}/{GetMaxPP(index)} ▾", small: true);
 			ppButton.IsEnabled = move != 0;
 			ppButton.VerticalOptions = LayoutOptions.Center;
 			ppButton.Clicked += (_, _) => ShowPPDropdown(index, card);
-			grid.Add(ppButton, 2, 0);
+			grid.Add(ppButton, 3, 0);
 		}
-		grid.Add(chevron, 3, 0);
+		grid.Add(chevron, 4, 0);
 		card = Ui.CardView(grid, 12);
 
 		// Tap targets for picking the move: label + name + chevron only, so the
@@ -1522,6 +1546,31 @@ public sealed class EditPage : ContentPage
 			}
 		};
 		_content.Add(suggest);
+
+		if (_pk is IPlusRecord)
+		{
+			var plusAll = Ui.Button("一键加强招式");
+			plusAll.Clicked += async (_, _) =>
+			{
+				Ui.Haptic();
+				int count = Names.ApplyLegalPlusFlags(_pk);
+				Rebuild();
+				await DisplayAlert("一键加强招式", $"已设置 {count} 个加强招式标志。", "好");
+			};
+			_content.Add(plusAll);
+		}
+		else
+		{
+			var relearnAll = Ui.Button("一键回忆招式");
+			relearnAll.Clicked += async (_, _) =>
+			{
+				Ui.Haptic();
+				string message = Names.UnlockAllRelearn(_pk);
+				Rebuild();
+				await DisplayAlert("一键回忆招式", message, "好");
+			};
+			_content.Add(relearnAll);
+		}
 
 		if (_pk.Format >= 6)
 		{
@@ -1668,35 +1717,80 @@ public sealed class EditPage : ContentPage
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += (_, _) =>
 		{
-			// Legally obtainable marks shown green (MarkRules vs encounter).
+			// Legally obtainable marks: green BACKGROUND fill + mark icon.
 			var legal = Names.LegalMarks(_pk);
-			var list = new VerticalStackLayout { Spacing = 0 };
+			var warning = Ui.Label("", 14);
+			warning.TextColor = Colors.OrangeRed;
+			warning.LineBreakMode = LineBreakMode.WordWrap;
+			warning.IsVisible = false;
+			void Warn(string? text)
+			{
+				warning.Text = text ?? "";
+				warning.IsVisible = text is not null;
+			}
+			var list = new VerticalStackLayout { Spacing = 2 };
 			foreach (var mark in marks)
 			{
 				var captured = mark;
+				bool isLegal = legal.Contains(captured.Index);
 				var check = Ui.Label(captured.Get() ? "✓" : "", 16, bold: true);
-				check.TextColor = Ui.Green;
-				check.WidthRequest = 28;
+				check.TextColor = isLegal ? Colors.White : Ui.Green;
+				check.WidthRequest = 24;
 				check.HorizontalTextAlignment = TextAlignment.Center;
 				check.VerticalTextAlignment = TextAlignment.Center;
-				bool isLegal = legal.Contains(captured.Index);
+				var icon = new Image
+				{
+					WidthRequest = 28,
+					HeightRequest = 28,
+					Aspect = Aspect.AspectFit,
+					VerticalOptions = LayoutOptions.Center,
+				};
+				string iconKey = captured.Index.ToString()
+					.Replace("Mark", "").ToLowerInvariant();
+				if (MarkIcons.Base64.TryGetValue(iconKey, out var b64))
+				{
+					var bytes = Convert.FromBase64String(b64);
+					icon.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+				}
 				var label = Ui.Label(
 					isLegal ? captured.Label + "（合法）" : captured.Label,
 					15, bold: captured.Get());
 				if (isLegal)
-					label.TextColor = Ui.Green;
+					label.TextColor = Colors.White;
 				label.VerticalTextAlignment = TextAlignment.Center;
 				var itemRow = new HorizontalStackLayout
 				{
 					Spacing = 4,
-					Padding = new Thickness(6, 9),
+					Padding = new Thickness(6, 7),
+					BackgroundColor = isLegal ? Ui.Green : Colors.Transparent,
 				};
 				itemRow.Add(check);
+				itemRow.Add(icon);
 				itemRow.Add(label);
 				var itemTap = new TapGestureRecognizer();
 				itemTap.Tapped += (_, _) =>
 				{
 					bool now = !captured.Get();
+					if (now)
+					{
+						var selected = marks.Where(m => m.Get())
+							.Select(m => m.Index).ToList();
+						string? block = Names.MarkConflictWarning(
+							captured.Index, selected, legal, blockOnly: true);
+						if (block is not null)
+						{
+							Warn("⚠ " + block);
+							Ui.Haptic();
+							return;
+						}
+						Warn(Names.MarkConflictWarning(
+							captured.Index, selected, legal, blockOnly: false)
+							is string w ? "⚠ " + w : null);
+					}
+					else
+					{
+						Warn(null);
+					}
 					captured.Set(now);
 					check.Text = now ? "✓" : "";
 					label.FontAttributes = now ? FontAttributes.Bold : FontAttributes.None;
@@ -1706,19 +1800,20 @@ public sealed class EditPage : ContentPage
 				itemRow.GestureRecognizers.Add(itemTap);
 				list.Add(itemRow);
 			}
-			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个；绿色为合法可获得）", 15, bold: true);
+			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个；绿色底为合法可获得，相遇证章只能选一个）", 15, bold: true);
+			header.LineBreakMode = LineBreakMode.WordWrap;
 			var done = Ui.Button("完成", primary: true, small: true);
 			done.Clicked += (_, _) => HideOverlay();
 			var panelStack = new VerticalStackLayout { Spacing = 8 };
 			panelStack.Add(header);
+			panelStack.Add(warning);
 			panelStack.Add(new ScrollView { Content = list, HeightRequest = 330 });
 			panelStack.Add(done);
 			var panel = Ui.CardView(panelStack, 12);
 
 			double pageWidth = Width > 0 ? Width : 390;
 			double width = pageWidth - 32;
-			var (x, y) = AnchorBelow(row, width, 430);
-			// Rebuild on close so the row count reflects the picks.
+			var (x, y) = AnchorBelow(row, width, 460);
 			ShowOverlay(panel, x, y, width, onClose: Rebuild);
 		};
 		row.GestureRecognizers.Add(tap);
