@@ -432,6 +432,7 @@ public sealed class DatabaseView : ContentView
 				{
 					var pk = captured.ConvertToPKM(SaveSession.EnsureLoaded());
 					Names.ApplyEncounterAlpha(pk, captured);
+					Names.ApplyLegalPlusFlags(pk);
 					await Flows.EditNewAsync(_page, pk);
 				}
 				catch (Exception ex)
@@ -468,6 +469,7 @@ public sealed class DatabaseView : ContentView
 				{
 					var pk = captured.ConvertToPKM(SaveSession.EnsureLoaded());
 					Names.ApplyEncounterAlpha(pk, captured);
+					Names.ApplyLegalPlusFlags(pk);
 					await Flows.EditNewAsync(_page, pk);
 				}
 				catch (Exception ex)
