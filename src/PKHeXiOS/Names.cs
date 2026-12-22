@@ -43,6 +43,63 @@ public static class Names
 	/// </summary>
 	public static bool IsSquareShiny(PKM pk) => pk.IsShiny && pk.ShinyXor == 0;
 
+	/// <summary>
+	/// Alpha （头目） encounter: only Legends: Arceus (Gen8a) and
+	/// Legends: Z-A (Gen9a) have alpha Pokémon. Other generations'
+	/// encounters are never alpha, whatever flags they carry.
+	/// </summary>
+	public static bool IsAlphaEncounter(IEncounterTemplate enc)
+		=> enc.Context is EntityContext.Gen8a or EntityContext.Gen9a
+			&& enc is IAlphaReadOnly { IsAlpha: true };
+
+	/// <summary>
+	/// Make a generated Pokémon alpha when its encounter is alpha:
+	/// native IsAlpha on PA8/PA9, plus the 头目之证 mark on formats
+	/// that carry it (e.g. an alpha encounter generated into SV,
+	/// where the mark is how alpha origin is represented).
+	/// </summary>
+	public static bool ApplyEncounterAlpha(PKM pk, IEncounterTemplate enc)
+	{
+		if (!IsAlphaEncounter(enc))
+			return false;
+		if (pk is IAlpha alpha)
+			alpha.IsAlpha = true;
+		if (pk is IRibbonSetMark9 mark9)
+			mark9.RibbonMarkAlpha = true;
+		return true;
+	}
+
+	/// <summary>Top-right corner badge kinds (box/party/detail sprites).</summary>
+	public enum CornerBadgeKind { None, Alpha, Dynamax, Tera }
+
+	/// <summary>
+	/// Corner badge follows the CURRENT game (the opened save), not
+	/// the Pokémon's origin: an alpha from Arceus/Z-A shows the alpha
+	/// icon there, but the tera-type gem once it is in Scarlet/Violet,
+	/// and the dynamax icon in Sword/Shield.
+	/// </summary>
+	public static CornerBadgeKind CornerBadge(EntityContext currentContext, PKM pk)
+	{
+		switch (currentContext)
+		{
+			case EntityContext.Gen8a:
+			case EntityContext.Gen9a:
+				return pk is IAlphaReadOnly { IsAlpha: true }
+					|| pk is IRibbonSetMark9 { RibbonMarkAlpha: true }
+					? CornerBadgeKind.Alpha
+					: CornerBadgeKind.None;
+			case EntityContext.Gen8:
+				return pk is IGigantamaxReadOnly { CanGigantamax: true }
+					|| pk is IDynamaxLevel { DynamaxLevel: > 0 }
+					? CornerBadgeKind.Dynamax
+					: CornerBadgeKind.None;
+			case EntityContext.Gen9:
+				return CornerBadgeKind.Tera;
+			default:
+				return CornerBadgeKind.None;
+		}
+	}
+
 	/// <summary>Fill fraction (0..1) for a value bar; 31/31 IV must be 1.</summary>
 	public static double BarFillRatio(int value, int min, int max)
 		=> max <= min ? 0 : Math.Clamp((double)(value - min) / (max - min), 0, 1);
@@ -616,7 +673,9 @@ public static class Names
 		int location = enc is ILocation loc ? loc.Location : -1;
 		// Ignore moveset differences: slot tables repeat the same
 		// version/location/level with many move variants.
-		return $"{enc.GetType().Name}|{enc.Species}|{enc.Form}|{enc.Version}|{location}|{enc.LevelMin}-{enc.LevelMax}|{enc.Shiny}|{enc.IsEgg}";
+		// Alpha is part of the key: an alpha and a non-alpha encounter at
+		// the same location/level are distinct results and both must show.
+		return $"{enc.GetType().Name}|{enc.Species}|{enc.Form}|{enc.Version}|{location}|{enc.LevelMin}-{enc.LevelMax}|{enc.Shiny}|{enc.IsEgg}|{(IsAlphaEncounter(enc) ? "alpha" : "")}";
 	}
 
 	/// <summary>
@@ -696,6 +755,7 @@ public static class Names
 			.OrderBy(e => e.Generation)
 			.ThenBy(e => e.Version.ToString())
 			.ThenBy(e => e.LevelMin)
+			.ThenBy(e => IsAlphaEncounter(e))
 			.ToList();
 	}
 
@@ -826,6 +886,9 @@ public static class Names
 			if (enc.IsEgg)
 				lines.Add("蛋");
 		}
+		if (IsAlphaEncounter(enc)
+			&& !lines.Any(l => l.Contains("头目") || l.Contains("Alpha")))
+			lines.Insert(0, "头目宝可梦");
 		if (ShinyLabel(enc.Shiny) is { Length: > 0 } shinyLabel
 			&& !lines.Any(l => l.Contains("闪光")))
 			lines.Add(shinyLabel);
