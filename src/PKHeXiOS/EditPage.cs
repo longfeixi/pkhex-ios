@@ -1252,11 +1252,22 @@ public sealed class EditPage : ContentPage
 			// switches over the buttons below on device.
 			var htBody = new VerticalStackLayout { Spacing = 6 };
 			string[] htNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
+			var hyperTrainable = Names.HyperTrainableStats(_pk);
 			for (int i = 0; i < 6; i++)
 			{
 				int index = i;
 				bool current = HyperTrained(i);
-				var sw = new Switch { IsToggled = current, OnColor = Ui.Accent };
+				// Natural IV already 31 = maxed, cannot hyper-train:
+				// switch disabled/greyed (unless already trained, so it
+				// can still be cancelled).
+				bool canTrain = current || hyperTrainable[i];
+				var sw = new Switch
+				{
+					IsToggled = current,
+					OnColor = Ui.Accent,
+					IsEnabled = canTrain,
+					Opacity = canTrain ? 1 : 0.35,
+				};
 				sw.Toggled += (_, e) =>
 				{
 					switch (index)
@@ -1272,7 +1283,8 @@ public sealed class EditPage : ContentPage
 					// blue+editable; _hyperExpanded keeps this section open.
 					Rebuild();
 				};
-				htBody.Add(Ui.Row(htNames[i], sw));
+				htBody.Add(Ui.Row(canTrain ? htNames[i]
+					: $"{htNames[i]}（个体31，不可特训）", sw));
 			}
 			int htCount = new[] { ht.HT_HP, ht.HT_ATK, ht.HT_DEF, ht.HT_SPA, ht.HT_SPD, ht.HT_SPE }.Count(v => v);
 			string htSummary = htCount == 0 ? "未使用" : $"已特训 {htCount} 项";
@@ -1547,8 +1559,19 @@ public sealed class EditPage : ContentPage
 		};
 		_content.Add(suggest);
 
+		var recordButtons = new Grid
+		{
+			ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
+			ColumnSpacing = 10,
+		};
 		if (_pk is IPlusRecord)
 		{
+			var plusPick = Ui.Button("加强招式自选");
+			plusPick.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				ShowMoveRecordList("加强招式记录器", Names.PlusRecordEntries(_pk), plusPick);
+			};
 			var plusAll = Ui.Button("一键加强招式");
 			plusAll.Clicked += async (_, _) =>
 			{
@@ -1557,10 +1580,23 @@ public sealed class EditPage : ContentPage
 				Rebuild();
 				await DisplayAlert("一键加强招式", $"已设置 {count} 个加强招式标志。", "好");
 			};
-			_content.Add(plusAll);
+			recordButtons.Add(plusPick, 0, 0);
+			recordButtons.Add(plusAll, 1, 0);
 		}
 		else
 		{
+			var relearnPick = Ui.Button("回忆招式自选");
+			relearnPick.Clicked += async (_, _) =>
+			{
+				Ui.Haptic();
+				var entries = Names.RelearnRecordEntries(_pk);
+				if (entries.Count == 0)
+				{
+					await DisplayAlert("回忆招式自选", "这个版本没有可自选的回忆招式记录。", "好");
+					return;
+				}
+				ShowMoveRecordList("回忆招式记录器", entries, relearnPick);
+			};
 			var relearnAll = Ui.Button("一键回忆招式");
 			relearnAll.Clicked += async (_, _) =>
 			{
@@ -1569,8 +1605,10 @@ public sealed class EditPage : ContentPage
 				Rebuild();
 				await DisplayAlert("一键回忆招式", message, "好");
 			};
-			_content.Add(relearnAll);
+			recordButtons.Add(relearnPick, 0, 0);
+			recordButtons.Add(relearnAll, 1, 0);
 		}
+		_content.Add(recordButtons);
 
 		if (_pk.Format >= 6)
 		{
@@ -1578,6 +1616,120 @@ public sealed class EditPage : ContentPage
 			for (int i = 0; i < 4; i++)
 				_content.Add(MoveRow(i, relearn: true));
 		}
+	}
+
+	// Standard type colors for the move-record type chips.
+	private static readonly string[] TypeColors =
+	[
+		"#A8A77A", "#EE8130", "#6390F0", "#F7D02C", "#7AC74C", "#96D9D6",
+		"#C22E28", "#A33EA1", "#E2BF65", "#A98FF3", "#F95587", "#A6B91A",
+		"#B6A136", "#735797", "#6F35FC", "#705746", "#B7B7CE", "#D685AD",
+	];
+
+	/// <summary>
+	/// 加强/回忆招式记录器 self-select list (pkhex.cn style): checkbox,
+	/// index, type chip, move name; green tint = learnable/legal,
+	/// red tint = not. Search filters by name/index. Tapping a row
+	/// toggles its flag immediately.
+	/// </summary>
+	private void ShowMoveRecordList(string title,
+		List<Names.MoveRecordEntry> entries, View anchor)
+	{
+		var countLabel = Ui.Label("", 14, color: Ui.Sub);
+		void RefreshCount() =>
+			countLabel.Text = $"已选 {entries.Count(e => e.Get())} / {entries.Count}（绿色可学，红色不可学）";
+		RefreshCount();
+		var header = Ui.Label(title, 16, bold: true);
+		var search = Ui.Entry("", "搜索招式名 / 编号");
+		var list = new VerticalStackLayout { Spacing = 2 };
+
+		void BuildRows(string filter)
+		{
+			list.Children.Clear();
+			foreach (var entry in entries)
+			{
+				string moveName = Names.Move(entry.Move);
+				if (filter.Length > 0
+					&& !moveName.Contains(filter, StringComparison.OrdinalIgnoreCase)
+					&& !entry.Index.ToString("000").Contains(filter))
+					continue;
+				var captured = entry;
+				var check = Ui.Label(captured.Get() ? "☑" : "☐", 18, bold: true);
+				check.TextColor = captured.Legal ? Ui.Green : Ui.Accent;
+				check.WidthRequest = 30;
+				check.HorizontalTextAlignment = TextAlignment.Center;
+				check.VerticalTextAlignment = TextAlignment.Center;
+
+				var indexLabel = Ui.Label(captured.Index.ToString("000"), 13, color: Ui.Sub);
+				indexLabel.WidthRequest = 36;
+				indexLabel.VerticalTextAlignment = TextAlignment.Center;
+
+				int type = 0;
+				try { type = MoveInfo.GetType(captured.Move, _pk.Context); } catch { }
+				var typeLabel = Ui.Label(Names.TypeName(type), 12, bold: true);
+				typeLabel.TextColor = Colors.White;
+				typeLabel.HorizontalTextAlignment = TextAlignment.Center;
+				typeLabel.VerticalTextAlignment = TextAlignment.Center;
+				var typeChip = new Border
+				{
+					Content = typeLabel,
+					WidthRequest = 44,
+					HeightRequest = 26,
+					Padding = 0,
+					StrokeThickness = 0,
+					StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 6 },
+					BackgroundColor = Color.FromArgb(
+						TypeColors[Math.Clamp(type, 0, TypeColors.Length - 1)]),
+					VerticalOptions = LayoutOptions.Center,
+				};
+
+				var name = Ui.Label(moveName, 15, bold: captured.Get());
+				name.VerticalTextAlignment = TextAlignment.Center;
+
+				var row = new HorizontalStackLayout
+				{
+					Spacing = 6,
+					Padding = new Thickness(6, 6),
+				};
+				row.Themed(VisualElement.BackgroundColorProperty,
+					captured.Legal ? Ui.LegalBg : Ui.IllegalBg);
+				row.Add(check);
+				row.Add(indexLabel);
+				row.Add(typeChip);
+				row.Add(name);
+				var tap = new TapGestureRecognizer();
+				tap.Tapped += (_, _) =>
+				{
+					bool now = !captured.Get();
+					captured.Set(now);
+					check.Text = now ? "☑" : "☐";
+					name.FontAttributes = now ? FontAttributes.Bold : FontAttributes.None;
+					RefreshCount();
+					Ui.Haptic();
+				};
+				row.GestureRecognizers.Add(tap);
+				list.Add(row);
+			}
+			if (list.Children.Count == 0)
+				list.Add(Ui.Label("没有符合的招式。", 14, color: Ui.Sub));
+		}
+		BuildRows("");
+		search.TextChanged += (_, e) => BuildRows(e.NewTextValue?.Trim() ?? "");
+
+		var done = Ui.Button("完成", primary: true, small: true);
+		done.Clicked += (_, _) => HideOverlay();
+		var panelStack = new VerticalStackLayout { Spacing = 8 };
+		panelStack.Add(header);
+		panelStack.Add(countLabel);
+		panelStack.Add(search);
+		panelStack.Add(new ScrollView { Content = list, HeightRequest = 400 });
+		panelStack.Add(done);
+		var panel = Ui.CardView(panelStack, 12);
+
+		double pageWidth = Width > 0 ? Width : 390;
+		double width = pageWidth - 32;
+		var (x, y) = AnchorBelow(anchor, width, 560);
+		ShowOverlay(panel, x, y, width, onClose: Rebuild);
 	}
 
 
@@ -1717,7 +1869,8 @@ public sealed class EditPage : ContentPage
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += (_, _) =>
 		{
-			// Legally obtainable marks: green BACKGROUND fill + mark icon.
+			// Every row tinted: legally obtainable = light green
+			// background, illegal/unobtainable = light red background.
 			var legal = Names.LegalMarks(_pk);
 			var warning = Ui.Label("", 14);
 			warning.TextColor = Colors.OrangeRed;
@@ -1734,7 +1887,7 @@ public sealed class EditPage : ContentPage
 				var captured = mark;
 				bool isLegal = legal.Contains(captured.Index);
 				var check = Ui.Label(captured.Get() ? "✓" : "", 16, bold: true);
-				check.TextColor = isLegal ? Colors.White : Ui.Green;
+				check.TextColor = isLegal ? Ui.Green : Ui.Accent;
 				check.WidthRequest = 24;
 				check.HorizontalTextAlignment = TextAlignment.Center;
 				check.VerticalTextAlignment = TextAlignment.Center;
@@ -1752,18 +1905,15 @@ public sealed class EditPage : ContentPage
 					var bytes = Convert.FromBase64String(b64);
 					icon.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
 				}
-				var label = Ui.Label(
-					isLegal ? captured.Label + "（合法）" : captured.Label,
-					15, bold: captured.Get());
-				if (isLegal)
-					label.TextColor = Colors.White;
+				var label = Ui.Label(captured.Label, 15, bold: captured.Get());
 				label.VerticalTextAlignment = TextAlignment.Center;
 				var itemRow = new HorizontalStackLayout
 				{
 					Spacing = 4,
 					Padding = new Thickness(6, 7),
-					BackgroundColor = isLegal ? Ui.Green : Colors.Transparent,
 				};
+				itemRow.Themed(VisualElement.BackgroundColorProperty,
+					isLegal ? Ui.LegalBg : Ui.IllegalBg);
 				itemRow.Add(check);
 				itemRow.Add(icon);
 				itemRow.Add(label);
@@ -1800,7 +1950,7 @@ public sealed class EditPage : ContentPage
 				itemRow.GestureRecognizers.Add(itemTap);
 				list.Add(itemRow);
 			}
-			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个；绿色底为合法可获得，相遇证章只能选一个）", 15, bold: true);
+			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个；绿色底合法可获得，红色底不合法，相遇证章只能选一个）", 15, bold: true);
 			header.LineBreakMode = LineBreakMode.WordWrap;
 			var done = Ui.Button("完成", primary: true, small: true);
 			done.Clicked += (_, _) => HideOverlay();
@@ -2157,7 +2307,7 @@ public sealed class EditPage : ContentPage
 			return;
 		}
 		_content.Add(Ui.Label("证章", 16, bold: true));
-		var note = Ui.Label("绿色为合法可获得的证章。", 13, color: Ui.Sub);
+		var note = Ui.Label("绿色底为合法可获得，红色底为不合法。", 13, color: Ui.Sub);
 		note.LineBreakMode = LineBreakMode.WordWrap;
 		_content.Add(note);
 		_content.Add(MarksRow(marks));
