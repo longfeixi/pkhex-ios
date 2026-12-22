@@ -246,6 +246,7 @@ public sealed class DatabaseView : ContentView
 	private Names.DbFilters _filters = new();
 	private CancellationTokenSource? _debounce;
 	private int _searchGeneration;
+	private bool _resetting;
 
 	public DatabaseView(Page page)
 	{
@@ -253,13 +254,33 @@ public sealed class DatabaseView : ContentView
 		_search = Ui.Entry("", "搜索宝可梦 / 地点 / 活动名");
 		_search.TextChanged += (_, _) =>
 		{
+			if (_resetting)
+				return;
 			RefreshSuggestions();
 			DebounceSearch();
 		};
 		_search.Completed += async (_, _) => await SearchAsync();
 
 		var layout = Ui.PageLayout();
-		layout.Add(Ui.Label("数据库", 26, bold: true));
+		// Title row + 手动重置： state is kept across bottom-tab switches
+		// (MainPage caches this view); only this button clears it.
+		var titleRow = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
+			},
+			ColumnSpacing = 8,
+		};
+		var title = Ui.Label("数据库", 26, bold: true);
+		title.VerticalTextAlignment = TextAlignment.Center;
+		titleRow.Add(title, 0, 0);
+		var reset = Ui.Button("手动重置", small: true);
+		reset.VerticalOptions = LayoutOptions.Center;
+		reset.Clicked += (_, _) => ResetState();
+		titleRow.Add(reset, 1, 0);
+		layout.Add(titleRow);
 		layout.Add(_tabs);
 		// 查询条件 prominent at the very top (above search + results):
 		// full-width primary button so it can't be missed.
@@ -290,6 +311,27 @@ public sealed class DatabaseView : ContentView
 		layout.Add(_suggestions);
 		layout.Add(_list);
 		Content = new ScrollView { Content = layout };
+		RefreshTabs();
+		RefreshFilterButton();
+		ShowHint();
+	}
+
+	/// <summary>
+	/// 手动重置： back to defaults (encounter tab, no filters, empty
+	/// search, no results). This is the ONLY way database state clears —
+	/// leaving/returning via the bottom nav keeps everything as-is.
+	/// </summary>
+	private void ResetState()
+	{
+		Ui.Haptic();
+		_debounce?.Cancel();
+		_searchGeneration++; // drop any in-flight search results
+		_tab = 0;
+		_filters = new Names.DbFilters();
+		_resetting = true;
+		_search.Text = "";
+		_resetting = false;
+		_suggestions.Children.Clear();
 		RefreshTabs();
 		RefreshFilterButton();
 		ShowHint();
