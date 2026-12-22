@@ -4,7 +4,7 @@ namespace PKHeXiOS;
 
 /// <summary>
 /// Pokémon editor with pkhex.cn-style tabs:
-/// 主界面 / 相遇 / 数值 / 招式 / 体貌 / 训练家.
+/// 主界面 / 相遇 / 数值 / 招式 / 体貌 / 训练家 / 证章.
 /// Edits a clone; 取消 discards, save button writes via callback.
 /// </summary>
 public sealed class EditPage : ContentPage
@@ -23,9 +23,13 @@ public sealed class EditPage : ContentPage
 	private Action? _overlayOnClose;
 	private int _tab;
 	private int _memoryTab;
+	// 王冠训练 expanded state lives outside the rebuilt content: toggling
+	// IsVisible on a stack inside the ScrollView left the section
+	// overlapping the buttons below (and switch toggles rebuild the tab).
+	private bool _hyperExpanded;
 	private string? _legalizeNote;
 
-	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "训练家"];
+	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "训练家", "证章"];
 	private static readonly string[] StatNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 
 	public EditPage(PKM pk, string saveLabel, Func<PKM, Task<bool>> onSave, bool isParty = false)
@@ -188,6 +192,8 @@ public sealed class EditPage : ContentPage
 		// Tab switch rebuilds everything anyway; skip the overlay's
 		// close callback (it would rebuild the old tab first).
 		HideOverlay(invokeOnClose: false);
+		if (tab != 2)
+			_hyperExpanded = false;
 		_tab = tab;
 		_tabBar.Children.Clear();
 		for (int i = 0; i < TabNames.Length; i++)
@@ -207,6 +213,7 @@ public sealed class EditPage : ContentPage
 			case 3: BuildMoves(); break;
 			case 4: BuildCosmetic(); break;
 			case 5: BuildTrainer(); break;
+			case 6: BuildMarks(); break;
 		}
 	}
 
@@ -230,6 +237,59 @@ public sealed class EditPage : ContentPage
 			if (int.TryParse(text, out var v))
 				set(Math.Clamp(v, min, max));
 		}, Keyboard.Numeric);
+
+	/// <summary>
+	/// 等级 / 经验值 rows with realtime two-way sync: typing a level
+	/// immediately rewrites 经验值 (and the header), typing 经验值
+	/// immediately rewrites 等级. CurrentLevel is derived from EXP in
+	/// PKHeX.Core, so each side just sets one and reads back the other.
+	/// The guard stops the programmatic rewrite of the other entry from
+	/// feeding back into the entry being typed in.
+	/// </summary>
+	private void AddLevelExpRows()
+	{
+		var levelEntry = Ui.Entry(_pk.CurrentLevel.ToString(), "等级", Keyboard.Numeric);
+		levelEntry.WidthRequest = 190;
+		levelEntry.HorizontalTextAlignment = TextAlignment.End;
+		var expEntry = Ui.Entry(_pk.EXP.ToString(), "经验值", Keyboard.Numeric);
+		expEntry.WidthRequest = 190;
+		expEntry.HorizontalTextAlignment = TextAlignment.End;
+
+		bool syncing = false;
+		levelEntry.TextChanged += (_, e) =>
+		{
+			if (syncing || !int.TryParse(e.NewTextValue, out var level))
+				return;
+			_pk.CurrentLevel = (byte)Math.Clamp(level, 1, 100);
+			syncing = true;
+			expEntry.Text = _pk.EXP.ToString();
+			syncing = false;
+			RefreshHeader();
+		};
+		expEntry.TextChanged += (_, e) =>
+		{
+			if (syncing || !uint.TryParse(e.NewTextValue, out var exp))
+				return;
+			_pk.EXP = Math.Min(exp, 2000000u);
+			syncing = true;
+			levelEntry.Text = _pk.CurrentLevel.ToString();
+			syncing = false;
+			RefreshHeader();
+		};
+		// Normalize both fields when editing ends (clamped values etc.).
+		void Normalize()
+		{
+			syncing = true;
+			levelEntry.Text = _pk.CurrentLevel.ToString();
+			expEntry.Text = _pk.EXP.ToString();
+			syncing = false;
+		}
+		levelEntry.Unfocused += (_, _) => Normalize();
+		expEntry.Unfocused += (_, _) => Normalize();
+
+		_content.Add(Ui.Row("等级", levelEntry));
+		_content.Add(Ui.Row("经验值", expEntry));
+	}
 
 	private Border SwitchRow(string label, bool value, Action<bool> set)
 	{
@@ -319,8 +379,7 @@ public sealed class EditPage : ContentPage
 				nick = nick[.._pk.MaxStringLengthNickname];
 			try { _pk.SetNickname(nick); } catch { _pk.Nickname = nick; }
 		}));
-		_content.Add(NumRow("等级", _pk.CurrentLevel, 1, 100, v => { _pk.CurrentLevel = (byte)v; RefreshHeader(); }));
-		_content.Add(NumRow("经验值", (int)Math.Min(_pk.EXP, int.MaxValue), 0, 2000000, v => _pk.EXP = (uint)v));
+		AddLevelExpRows();
 
 		_content.Add(Ui.ValueRow("性格", $"{Names.NatureName((int)_pk.Nature)}（{Names.NatureEffectLabel((int)_pk.Nature)}）", async () =>
 			await PickAsync("选择性格",
@@ -1052,20 +1111,25 @@ public sealed class EditPage : ContentPage
 			baseLabel.VerticalTextAlignment = TextAlignment.Center;
 			row.Add(baseLabel, 1, 0);
 
-			// Hyper-trained: gold full bar + 「原值→31 锻炼」, distinct
-			// from a natural 31 (blue bar, plain 31).
+			// Hyper-trained （极限特训）: yellow full bar, value fixed at
+			// 31 and locked against dragging until the training is
+			// cancelled below; a natural 31 is a blue bar. No extra
+			// text (it truncated in the narrow value column).
 			var ivValue = Ui.Label(
-				trained ? $"锻炼{ivs[i]}→31" : ivs[i].ToString(), trained ? 11 : 13, bold: true);
+				trained ? ivMax.ToString() : ivs[i].ToString(), 13, bold: true);
 			if (trained)
 				ivValue.TextColor = Ui.Gold;
 			ivValue.VerticalTextAlignment = TextAlignment.Center;
 			var ivBar = new ValueBar(0, ivMax, trained ? ivMax : ivs[i],
-				trained ? Ui.Gold : Ui.Blue, height: 18);
+				trained ? Ui.Gold : Ui.Blue, height: 18)
+			{
+				Editable = !trained,
+			};
 			ivBar.VerticalOptions = LayoutOptions.Center;
 			ivBar.ValueChanged += v =>
 			{
 				SetIV(index, v);
-				ivValue.Text = HyperTrained(index) ? $"锻炼{v}→31" : v.ToString();
+				ivValue.Text = v.ToString();
 				RefreshComputed();
 			};
 			row.Add(ivBar, 2, 0);
@@ -1180,8 +1244,11 @@ public sealed class EditPage : ContentPage
 
 		if (_pk is IHyperTrain ht)
 		{
-			// Collapsible 王冠训练： collapsed by default so the whole page fits.
-			var htBody = new VerticalStackLayout { Spacing = 6, IsVisible = false };
+			// Collapsible 王冠训练： collapsed by default so the whole page
+			// fits. Expand/collapse rebuilds the tab from _hyperExpanded
+			// instead of toggling IsVisible in place, which stacked the
+			// switches over the buttons below on device.
+			var htBody = new VerticalStackLayout { Spacing = 6 };
 			string[] htNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 			for (int i = 0; i < 6; i++)
 			{
@@ -1199,20 +1266,25 @@ public sealed class EditPage : ContentPage
 						case 4: ht.HT_SPD = e.Value; break;
 						case 5: ht.HT_SPE = e.Value; break;
 					}
-					// Rebuild so the IV bar turns gold / back to blue.
+					// Rebuild so the IV bar turns yellow+locked / back to
+					// blue+editable; _hyperExpanded keeps this section open.
 					Rebuild();
 				};
 				htBody.Add(Ui.Row(htNames[i], sw));
 			}
 			int htCount = new[] { ht.HT_HP, ht.HT_ATK, ht.HT_DEF, ht.HT_SPA, ht.HT_SPD, ht.HT_SPE }.Count(v => v);
+			string htSummary = htCount == 0 ? "未使用" : $"已特训 {htCount} 项";
 			var header = Ui.ValueRow("王冠训练（极限特训）",
-				htCount == 0 ? "未使用 ›" : $"已特训 {htCount} 项 ›", () =>
+				$"{htSummary} {(_hyperExpanded ? "⌄" : "›")}", () =>
 			{
-				htBody.IsVisible = !htBody.IsVisible;
+				Ui.Haptic();
+				_hyperExpanded = !_hyperExpanded;
+				Rebuild();
 				return Task.CompletedTask;
 			});
 			_content.Add(header);
-			_content.Add(htBody);
+			if (_hyperExpanded)
+				_content.Add(htBody);
 		}
 
 		var buttons = new Grid
@@ -1471,7 +1543,8 @@ public sealed class EditPage : ContentPage
 	{
 		// 体貌 = body size （体型/scalars) only. 头目/极巨化/太晶化 are
 		// icon-only badges on the box/party grid (no toggle/option rows
-		// anywhere); 证章/HOME追踪码/训练家回忆 live in the 训练家 tab;
+		// anywhere); 证章 has its own tab after 训练家, HOME追踪码/训练家回忆
+		// live in the 训练家 tab;
 		// 甜甜圈 lives in 背包； 时装/缎带 rows are gone from here.
 		bool any = false;
 		_content.Add(Ui.Label("体型", 16, bold: true));
@@ -1504,7 +1577,7 @@ public sealed class EditPage : ContentPage
 			_content.Add(Ui.Label("这个世代没有体型标量字段。", 14, color: Ui.Sub));
 	}
 
-	// ---- 证章 (训练家 tab) ----
+	// ---- 证章 (own tab after 训练家) ----
 
 	private sealed record MarkEntry(string Label, RibbonIndex Index, Func<bool> Get, Action<bool> Set);
 
@@ -1916,27 +1989,6 @@ public sealed class EditPage : ContentPage
 		_content.Add(NumRow("亲密度（初训练家）", _pk.OriginalTrainerFriendship, 0, 255,
 			v => _pk.OriginalTrainerFriendship = (byte)v));
 
-		// ---- 证章 (parallel to the trainer sections) ----
-		var marks = MarkEntries();
-		if (marks.Count > 0)
-		{
-			_content.Add(Ui.Label("证章", 16, bold: true));
-			_content.Add(MarksRow(marks));
-			var legalMarks = Ui.Button("一键合法证章", primary: true);
-			legalMarks.Clicked += async (_, _) =>
-			{
-				Ui.Haptic();
-				int set = Names.ApplyLegalMarks(_pk);
-				Rebuild();
-				await DisplayAlert("一键合法证章",
-					set > 0
-						? $"已设置 {set} 个合法证章（相遇证章只能保留一个），不合法的已清除。"
-						: "这只宝可梦没有可合法获得的证章，不合法的已清除。",
-					"好");
-			};
-			_content.Add(legalMarks);
-		}
-
 		// ---- 持有人 HT (Gen6+ formats store handler data) ----
 		if (_pk.Format >= 6)
 		{
@@ -1997,5 +2049,35 @@ public sealed class EditPage : ContentPage
 			_content.Add(NumRow("强壮", contest.ContestTough, 0, 255, v => contest.ContestTough = (byte)v));
 			_content.Add(NumRow("光泽", contest.ContestSheen, 0, 255, v => contest.ContestSheen = (byte)v));
 		}
+	}
+
+	// ---- 证章 ----
+
+	private void BuildMarks()
+	{
+		var marks = MarkEntries();
+		if (marks.Count == 0)
+		{
+			_content.Add(Ui.Label("这个世代没有证章。", 14, color: Ui.Sub));
+			return;
+		}
+		_content.Add(Ui.Label("证章", 16, bold: true));
+		var note = Ui.Label("绿色为合法可获得的证章。", 13, color: Ui.Sub);
+		note.LineBreakMode = LineBreakMode.WordWrap;
+		_content.Add(note);
+		_content.Add(MarksRow(marks));
+		var legalMarks = Ui.Button("一键合法证章", primary: true);
+		legalMarks.Clicked += async (_, _) =>
+		{
+			Ui.Haptic();
+			int set = Names.ApplyLegalMarks(_pk);
+			Rebuild();
+			await DisplayAlert("一键合法证章",
+				set > 0
+					? $"已设置 {set} 个合法证章（相遇证章只能保留一个），不合法的已清除。"
+					: "这只宝可梦没有可合法获得的证章，不合法的已清除。",
+				"好");
+		};
+		_content.Add(legalMarks);
 	}
 }
