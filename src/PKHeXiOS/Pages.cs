@@ -76,12 +76,22 @@ public static class Flows
 		}
 	}
 
+	/// <summary>
+	/// 保存PKM： export a single Pokémon as a .pk* file via the share
+	/// sheet. Callable from the editor / box / party / save pages.
+	/// </summary>
 	public static async Task ExportPkAsync(Page page, PKM pk)
 	{
 		try
 		{
 			var bytes = SaveSession.ExportPkBytes(pk);
+			// pk.FileName embeds nickname/OT text; strip anything that
+			// can't go in a file name so the share sheet always opens.
 			var name = pk.FileName;
+			foreach (var c in Path.GetInvalidFileNameChars())
+				name = name.Replace(c, '_');
+			if (string.IsNullOrWhiteSpace(name))
+				name = $"pokemon.{pk.Extension}";
 			var path = Path.Combine(FileSystem.CacheDirectory, name);
 			await File.WriteAllBytesAsync(path, bytes);
 			await Share.Default.RequestAsync(new ShareFileRequest
@@ -717,16 +727,33 @@ public sealed class DbFilterPage : ContentPage
 /// Loaded, rows render in lazy batches of <see cref="PageSize"/> with a
 /// 加载更多 footer, search is debounced, sprites share in-flight loads
 /// (Ui cache), and quantity edits update the row in place.
+///
+/// Persistence (root cause of "quantity edits / 一键添加 don't stick"):
+/// <c>SaveFile.Inventory</c> is <c>=> new PlayerBag…(this)</c> in every
+/// generation — EACH access parses a brand-new bag from the save bytes,
+/// and pouch/item edits only reach the save when that SAME instance is
+/// written back via <c>bag.CopyTo(sav)</c>. The old code mutated items
+/// from one instance, then Persist() evaluated <c>Bag</c> again and
+/// copied a fresh, unmutated instance over the save — a no-op that
+/// silently discarded every edit (visible as soon as MainPage rebuilt
+/// BagView on the next tab switch). Fix: cache ONE bag instance per
+/// loaded save, mutate + CopyTo that instance immediately on every
+/// edit, and re-read a fresh bag from the save whenever the tab is
+/// shown again (Loaded) or after bulk operations, so the list always
+/// shows exactly what is in the save.
 /// </summary>
 public sealed class BagView : ContentView
 {
 	private const int PageSize = 40;
+	/// <summary>一键添加所有道具 target quantity (clamped per pouch/item max).</summary>
+	private const int AddAllQuantity = 995;
 
 	private readonly Page _page;
 	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
 	private readonly HorizontalStackLayout _pouchChips = new() { Spacing = 8, Padding = new Thickness(0, 4) };
 	private readonly Entry _search;
 	private readonly Button _addAllButton;
+	private readonly Button _deleteAllButton;
 	private InventoryType _pouch = InventoryType.Items;
 	private bool _showDonuts;
 	private int _donutIndex;
@@ -735,6 +762,16 @@ public sealed class BagView : ContentView
 	private int _shownCount;
 	private View? _footer;
 	private CancellationTokenSource? _searchCts;
+	// The one bag instance whose edits Persist() writes back (see above).
+	private PlayerBag? _bag;
+	private SaveFile? _bagSave;
+	private bool _suppressSearch;
+	// True while RefreshList clears rows: the resulting Entry.Unfocused
+	// must not commit a half-typed value from a row being torn down.
+	private bool _suppressEntryCommit;
+	// Commit delegate of the quantity entry currently being edited, so
+	// leaving the tab (Unloaded) flushes it even if Unfocused never fires.
+	private Action? _pendingFlush;
 
 	private static readonly Dictionary<InventoryType, string> PouchNames = new()
 	{
@@ -759,7 +796,11 @@ public sealed class BagView : ContentView
 	{
 		_page = page;
 		_search = Ui.Entry("", "搜索道具");
-		_search.TextChanged += (_, _) => DebouncedSearch();
+		_search.TextChanged += (_, _) =>
+		{
+			if (!_suppressSearch)
+				DebouncedSearch();
+		};
 
 		var layout = Ui.PageLayout();
 		var header = new Grid
@@ -772,24 +813,67 @@ public sealed class BagView : ContentView
 		header.Add(add, 1, 0);
 		layout.Add(header);
 
+		var bulkButtons = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
 		_addAllButton = Ui.Button("一键添加所有道具", small: true);
 		_addAllButton.Clicked += async (_, _) => await AddAllItemsAsync();
-		layout.Add(_addAllButton);
+		bulkButtons.Add(_addAllButton, 0, 0);
+		_deleteAllButton = Ui.Button("一键删除道具", small: true);
+		_deleteAllButton.Clicked += async (_, _) => await DeleteAllItemsAsync();
+		bulkButtons.Add(_deleteAllButton, 1, 0);
+		layout.Add(bulkButtons);
 
 		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _pouchChips });
 		layout.Add(_search);
 		_list.Add(Ui.Label("加载中…", 14, color: Ui.Sub));
 		layout.Add(_list);
-		layout.Add(Ui.Label("点数量可直接输入 · 双击删除", 13, color: Ui.Sub));
+		layout.Add(Ui.Label("点数量可直接输入（超上限自动钳制）· 双击删除单个道具", 13, color: Ui.Sub));
 		Content = new ScrollView { Content = layout };
 
 		// Defer pouch parsing + row building until the tab is on screen,
-		// so switching to 背包 paints the header immediately.
-		Loaded += (_, _) => EnsureInitialized();
+		// so switching to 背包 paints the header immediately. Loaded
+		// fires again when a cached view returns to the tree, and then
+		// the list is rebuilt from the save (see RefreshFromSave).
+		Loaded += (_, _) => RefreshFromSave();
+		// Leaving the tab with a half-typed quantity: commit it now,
+		// Unfocused is not guaranteed to fire on view removal.
+		Unloaded += (_, _) => FlushPendingEdit();
 	}
 
-	private PlayerBag Bag => SaveSession.EnsureLoaded().Inventory;
+	/// <summary>
+	/// The cached bag for the currently loaded save. NEVER re-evaluate
+	/// <c>sav.Inventory</c> for edits: each access is a new instance
+	/// parsed from the save bytes (see class summary).
+	/// </summary>
+	private PlayerBag Bag
+	{
+		get
+		{
+			var sav = SaveSession.EnsureLoaded();
+			if (_bag is null || !ReferenceEquals(_bagSave, sav))
+			{
+				_bag = sav.Inventory;
+				_bagSave = sav;
+			}
+			return _bag;
+		}
+	}
+
 	private bool IsZA => SaveSession.Save is SAV9ZA;
+
+	/// <summary>Drop the cached bag so the next read re-parses the save.</summary>
+	private void InvalidateBag()
+	{
+		_bag = null;
+		_bagSave = null;
+	}
 
 	private void EnsureInitialized()
 	{
@@ -798,6 +882,36 @@ public sealed class BagView : ContentView
 		_initialized = true;
 		RefreshPouches();
 		RefreshList();
+	}
+
+	/// <summary>
+	/// Tab shown (first time or returning): flush any pending quantity
+	/// edit, then rebuild pouches + list from a fresh read of the save,
+	/// so what is displayed is exactly what will be exported.
+	/// </summary>
+	private void RefreshFromSave()
+	{
+		FlushPendingEdit();
+		InvalidateBag();
+		_initialized = true;
+		RefreshPouches();
+		RefreshList();
+	}
+
+	private void FlushPendingEdit()
+	{
+		var flush = _pendingFlush;
+		_pendingFlush = null;
+		flush?.Invoke();
+	}
+
+	private void ClearSearch()
+	{
+		if (string.IsNullOrEmpty(_search.Text))
+			return;
+		_suppressSearch = true;
+		_search.Text = "";
+		_suppressSearch = false;
 	}
 
 	private void DebouncedSearch()
@@ -855,17 +969,31 @@ public sealed class BagView : ContentView
 		}
 	}
 
+	/// <summary>
+	/// Write the cached (mutated) bag instance back into the save,
+	/// immediately. Throws on failure so callers can revert/alert
+	/// instead of showing an edit that never reached the save.
+	/// </summary>
 	private void Persist()
 	{
+		if (_bag is null)
+			return;
+		var sav = SaveSession.EnsureLoaded();
+		if (!ReferenceEquals(_bagSave, sav))
+			throw new InvalidOperationException("存档已切换，背包数据已过期，请重新打开背包页。");
+		_bag.CopyTo(sav);
 		SaveSession.Edited = true;
-		try { Bag.CopyTo(SaveSession.EnsureLoaded()); }
-		catch { /* pouch edits already mutate backing data in most gens */ }
 	}
 
 	private void RefreshList()
 	{
 		_search.IsVisible = !_showDonuts;
-		_list.Children.Clear();
+		// Tearing rows down unfocuses quantity entries; their Unfocused
+		// handlers must not commit into rows that are going away.
+		_suppressEntryCommit = true;
+		_pendingFlush = null;
+		try { _list.Children.Clear(); }
+		finally { _suppressEntryCommit = false; }
 		_footer = null;
 		if (_showDonuts && SaveSession.Save is SAV9ZA za)
 		{
@@ -898,10 +1026,13 @@ public sealed class BagView : ContentView
 		{
 			_list.Add(Ui.Label(query.Length > 0
 				? "没有匹配的道具。"
-				: "这个口袋是空的，点「添加道具」添加。", 14, color: Ui.Sub));
+				: "这个口袋是空的，点「添加道具」或「一键添加所有道具」添加。", 14, color: Ui.Sub));
 			return;
 		}
 
+		_list.Add(Ui.Label(query.Length > 0
+			? $"匹配 {_filteredSlots.Count} 种道具"
+			: $"本口袋共 {_filteredSlots.Count} 种道具", 13, color: Ui.Sub));
 		_shownCount = 0;
 		AppendRows(pouch);
 	}
@@ -946,20 +1077,29 @@ public sealed class BagView : ContentView
 
 		Border? card = null;
 		bool applying = false;
+		// The bag instance this row's item belongs to. If the cache was
+		// invalidated (bulk op / tab re-shown) this row is stale and
+		// must not write into the superseded instance.
+		var bag = _bag;
 
 		// In-place update only. Rebuilding the list here used to freeze
 		// the page: clearing children unfocuses the entry, whose
-		// Unfocused handler re-entered this code recursively.
+		// Unfocused handler re-entered this code recursively. The edit
+		// is written through to the save immediately (Persist copies
+		// the SAME bag instance back), and the entry text is always
+		// rewritten to the clamped, stored value.
 		void SetCount(int count)
 		{
-			if (applying)
+			if (applying || bag is null || !ReferenceEquals(bag, _bag))
 				return;
 			applying = true;
+			int oldIndex = item.Index;
+			int oldCount = item.Count;
 			try
 			{
 				int max;
-				try { max = Math.Max(Bag.GetMaxCount(pouch.Type, item.Index), 1); }
-				catch { max = Math.Max(pouch.MaxCount, 1); }
+				try { max = Math.Max(bag.GetMaxCount(pouch.Type, item.Index), 0); }
+				catch { max = Math.Max(pouch.MaxCount, 0); }
 				count = Math.Clamp(count, 0, max);
 				if (count == 0)
 				{
@@ -971,13 +1111,18 @@ public sealed class BagView : ContentView
 				}
 				item.Count = count;
 				Persist();
-				if (countEntry.Text != count.ToString())
-					countEntry.Text = count.ToString();
+				// Clamp display refresh: typing 50000 shows the stored
+				// max (e.g. 999 / 1), never the raw typed text.
+				countEntry.Text = item.Count.ToString();
 			}
-			catch
+			catch (Exception ex)
 			{
-				// Restore the displayed value so UI and data stay in sync.
-				try { countEntry.Text = item.Count.ToString(); } catch { }
+				// Write-back failed: revert item + display so the UI
+				// never shows an edit that is not in the save.
+				item.Index = oldIndex;
+				item.Count = oldCount;
+				try { countEntry.Text = oldCount.ToString(); } catch { }
+				_ = _page.DisplayAlert("数量保存失败", ex.Message, "好");
 			}
 			finally
 			{
@@ -985,23 +1130,39 @@ public sealed class BagView : ContentView
 			}
 		}
 
+		// Commit whatever is typed in the entry (Completed / Unfocused /
+		// tab-leaving flush). long.TryParse so huge input clamps to the
+		// pouch max instead of failing to parse and silently reverting.
+		Action? commitEntry = null;
+		commitEntry = () =>
+		{
+			try
+			{
+				if (long.TryParse((countEntry.Text ?? "").Trim(), out var v))
+					SetCount((int)Math.Clamp(v, 0, int.MaxValue));
+				else if (item.Index != 0)
+					countEntry.Text = item.Count.ToString();
+			}
+			finally
+			{
+				if (ReferenceEquals(_pendingFlush, commitEntry))
+					_pendingFlush = null;
+			}
+		};
+
 		minus.Clicked += (_, _) => { Ui.Haptic(); SetCount(item.Count - 1); };
 		plus.Clicked += (_, _) => { Ui.Haptic(); SetCount(item.Count + 1); };
-		countEntry.Completed += (_, _) =>
+		countEntry.Focused += (_, _) => _pendingFlush = commitEntry;
+		countEntry.TextChanged += (_, _) =>
 		{
-			if (int.TryParse(countEntry.Text, out var v))
-				SetCount(v);
-			else
-				countEntry.Text = item.Count.ToString();
+			if (!applying && countEntry.IsFocused)
+				_pendingFlush = commitEntry;
 		};
+		countEntry.Completed += (_, _) => commitEntry?.Invoke();
 		countEntry.Unfocused += (_, _) =>
 		{
-			if (applying)
-				return;
-			if (int.TryParse(countEntry.Text, out var v) && v != item.Count)
-				SetCount(v);
-			else if (!int.TryParse(countEntry.Text, out _))
-				countEntry.Text = item.Count.ToString();
+			if (!applying && !_suppressEntryCommit)
+				commitEntry?.Invoke();
 		};
 
 		row.Add(minus);
@@ -1046,27 +1207,43 @@ public sealed class BagView : ContentView
 
 		await _page.Navigation.PushAsync(new PickerPage("添加道具", items, async picked =>
 		{
-			// Merge into existing slot if present, else first empty slot.
-			var existing = pouch.Items.FirstOrDefault(it => it.Index == picked.Id && it.Count > 0);
-			if (existing is not null)
+			try
 			{
-				int max;
-				try { max = Math.Max(Bag.GetMaxCount(pouch.Type, picked.Id), 1); }
-				catch { max = Math.Max(pouch.MaxCount, 1); }
-				existing.Count = Math.Min(existing.Count + 1, max);
-			}
-			else
-			{
-				var empty = pouch.Items.FirstOrDefault(it => it.Index == 0 || it.Count <= 0);
-				if (empty is null)
+				// Merge into existing slot if present, else first empty slot.
+				// pouch belongs to the cached bag; Persist writes that
+				// same instance back (a fresh sav.Inventory would not).
+				var existing = pouch.Items.FirstOrDefault(it => it.Index == picked.Id && it.Count > 0);
+				if (existing is not null)
 				{
-					await _page.DisplayAlert("口袋已满", "没有空位了。", "好");
-					return;
+					int max;
+					try { max = Math.Max(Bag.GetMaxCount(pouch.Type, picked.Id), 1); }
+					catch { max = Math.Max(pouch.MaxCount, 1); }
+					existing.Count = Math.Min(existing.Count + 1, max);
 				}
-				empty.Index = picked.Id;
-				empty.SetNewDetails(1);
+				else
+				{
+					var empty = pouch.Items.FirstOrDefault(it => it.Index == 0 || it.Count <= 0);
+					if (empty is null)
+					{
+						await _page.DisplayAlert("口袋已满", "没有空位了。", "好");
+						return;
+					}
+					empty.Index = picked.Id;
+					empty.SetNewDetails(1);
+				}
+				Persist();
 			}
-			Persist();
+			catch (Exception ex)
+			{
+				await _page.DisplayAlert("添加失败", ex.Message, "好");
+			}
+			// Re-read from the save so the list shows what is actually
+			// stored (CopyTo may clean illegal slots in some gens), and
+			// clear any search filter that would hide the added item.
+			// Current pouch selection is kept.
+			ClearSearch();
+			InvalidateBag();
+			RefreshPouches();
 			RefreshList();
 		}));
 	}
@@ -1076,23 +1253,63 @@ public sealed class BagView : ContentView
 		EnsureInitialized();
 		Ui.Haptic();
 		bool go = await _page.DisplayAlert("一键添加所有道具",
-			"将所有口袋填入该口袋可合法持有的全部道具，数量拉满（重要道具等按规则上限）。口袋装不下时只填能装下的部分。继续吗？",
+			$"将所有口袋填入该口袋可合法持有的全部道具，数量 {AddAllQuantity}（上限不足 {AddAllQuantity} 的按上限，如重要道具/招式学习器/超级石为 1）。口袋装不下时只填能装下的部分。继续吗？",
 			"添加", "取消");
 		if (!go)
 			return;
 
 		_addAllButton.IsEnabled = false;
+		_deleteAllButton.IsEnabled = false;
 		_addAllButton.Text = "添加中…";
 		_list.IsEnabled = false;
 		try
 		{
+			FlushPendingEdit();
+			// Mutate the cached instance and Persist() that same
+			// instance. (Old bug: Persist copied a FRESH sav.Inventory
+			// over the save, discarding everything added here.)
 			var bag = Bag;
-			var (pouches, filled, errors) = await Task.Run(() => Names.AddAllItems(bag));
+			var (pouches, _, errors) = await Task.Run(() =>
+			{
+				// Names.AddAllItems fills via GiveAllItems(bag) at each
+				// item's max count; normalize afterwards to exactly
+				// min(995, GetMaxCount) per item.
+				var result = Names.AddAllItems(bag);
+				foreach (var pouch in bag.Pouches)
+				{
+					if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)
+						continue;
+					foreach (var item in pouch.Items)
+					{
+						if (item.Index == 0 || item.Count <= 0)
+							continue;
+						int max;
+						try { max = bag.GetMaxCount(pouch.Type, item.Index); }
+						catch { continue; }
+						int target = Math.Min(AddAllQuantity, max);
+						if (target <= 0)
+							item.Clear(); // e.g. Z-A Cherished Ring: max 0, never held
+						else
+							item.Count = target;
+					}
+				}
+				return result;
+			});
 			Persist();
+
+			// Show the result: leave the donut section, clear any
+			// search filter that would hide items, keep the current
+			// pouch selected, and rebuild from a fresh read of the
+			// save so the list (and the count below) is the truth.
+			_showDonuts = false;
+			ClearSearch();
+			InvalidateBag();
 			RefreshPouches();
 			RefreshList();
+			int total = 0;
+			try { total = Bag.Pouches.Sum(p => p.Count); } catch { }
 			await _page.DisplayAlert("一键添加所有道具",
-				$"完成：{pouches} 个口袋共 {filled} 种道具已拉满。{(errors > 0 ? $"（{errors} 个口袋处理失败，已跳过）" : "")}",
+				$"完成：{pouches} 个口袋共 {total} 种道具，数量 {AddAllQuantity}（上限不足的按上限）。{(errors > 0 ? $"（{errors} 个口袋处理失败，已跳过）" : "")}",
 				"好");
 		}
 		catch (Exception ex)
@@ -1102,7 +1319,62 @@ public sealed class BagView : ContentView
 		finally
 		{
 			_addAllButton.IsEnabled = true;
+			_deleteAllButton.IsEnabled = true;
 			_addAllButton.Text = "一键添加所有道具";
+			_list.IsEnabled = true;
+		}
+	}
+
+	private async Task DeleteAllItemsAsync()
+	{
+		EnsureInitialized();
+		Ui.Haptic();
+		bool go = await _page.DisplayAlert("一键删除道具",
+			"删除背包所有口袋的全部道具（包括重要道具、招式学习器、超级石；不含甜甜圈）。此操作无法撤销，继续吗？",
+			"全部删除", "取消");
+		if (!go)
+			return;
+
+		_addAllButton.IsEnabled = false;
+		_deleteAllButton.IsEnabled = false;
+		_deleteAllButton.Text = "删除中…";
+		_list.IsEnabled = false;
+		try
+		{
+			FlushPendingEdit();
+			var bag = Bag;
+			int removed = 0, errors = 0;
+			foreach (var pouch in bag.Pouches)
+			{
+				if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)
+					continue;
+				try
+				{
+					removed += pouch.Count;
+					pouch.RemoveAll();
+				}
+				catch { errors++; }
+			}
+			Persist();
+
+			_showDonuts = false;
+			ClearSearch();
+			InvalidateBag();
+			RefreshPouches();
+			RefreshList();
+			await _page.DisplayAlert("一键删除道具",
+				$"完成：已删除 {removed} 种道具。{(errors > 0 ? $"（{errors} 个口袋处理失败，已跳过）" : "")}",
+				"好");
+		}
+		catch (Exception ex)
+		{
+			await _page.DisplayAlert("删除失败", ex.Message, "好");
+		}
+		finally
+		{
+			_addAllButton.IsEnabled = true;
+			_deleteAllButton.IsEnabled = true;
+			_deleteAllButton.Text = "一键删除道具";
 			_list.IsEnabled = true;
 		}
 	}
