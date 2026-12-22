@@ -180,7 +180,7 @@ public static class Ui
 	private static readonly Dictionary<string, ImageSource?> SpriteCache = new();
 	private static readonly Dictionary<string, Task<ImageSource?>> SpriteInFlight = new();
 
-	public static Image SpriteImage(string? packagePath, double size)
+	public static Image SpriteImage(string? packagePath, double size, string? fallbackPath = null)
 	{
 		var image = new Image
 		{
@@ -189,17 +189,43 @@ public static class Ui
 			Aspect = Aspect.AspectFit,
 		};
 		if (packagePath is not null)
-			_ = LoadSpriteAsync(image, packagePath);
+			_ = LoadSpriteAsync(image, packagePath, fallbackPath);
 		return image;
 	}
 
 	public static Image PokemonSprite(ushort species, bool shiny, double size)
-		=> SpriteImage(species == 0 ? null : $"sprites/{species}{(shiny ? "s" : "")}.png", size);
+		=> PokemonSprite(species, shiny, size, 0);
+
+	/// <summary>
+	/// Form-aware sprite. CI currently downloads only {id}.png /
+	/// {id}s.png (PokeAPI, ids 1-1025) — there are NO form sprites in
+	/// the bundle, so e.g. Eternal Floette (670 form 5) cannot show its
+	/// real artwork yet. For that form we first try
+	/// sprites/670-5.png / 670-5s.png (works automatically if CI ever
+	/// adds form files) and fall back to the regular Floette sprite;
+	/// BadgeIcons overlays a 永恒之花 label so it is not mistaken for
+	/// the regular form.
+	/// </summary>
+	public static Image PokemonSprite(ushort species, bool shiny, double size, byte form)
+	{
+		if (species == 0)
+			return SpriteImage(null, size);
+		string suffix = shiny ? "s" : "";
+		string normal = $"sprites/{species}{suffix}.png";
+		if (species == 670 && form == 5)
+			return SpriteImage($"sprites/670-5{suffix}.png", size, normal);
+		return SpriteImage(normal, size);
+	}
 
 	public static Image ItemSprite(int itemId, double size = 36)
 	{
 		var slug = Names.ItemSlug(itemId);
-		return SpriteImage(slug is null ? null : $"items/{slug}.png", size);
+		// Mega stones （超进化石） must always show bottom-right like desktop;
+		// newer Z-A stones may lack a PokeAPI sprite, fall back to a
+		// generic mega-stone icon so the badge is never invisible.
+		string? fallback = slug is not null && (slug.Contains("ite") || slug.Contains("mega"))
+			? "items/charizardite-x.png" : "items/rare-candy.png";
+		return SpriteImage(slug is null ? fallback : $"items/{slug}.png", size, fallback);
 	}
 
 	public static Image BallSprite(int ball, double size = 32)
@@ -208,11 +234,13 @@ public static class Ui
 		return SpriteImage(slug is null ? null : $"items/{slug}.png", size);
 	}
 
-	private static async Task LoadSpriteAsync(Image image, string path)
+	private static async Task LoadSpriteAsync(Image image, string path, string? fallbackPath = null)
 	{
 		try
 		{
 			var source = await GetSpriteSourceAsync(path);
+			if (source is null && fallbackPath is not null)
+				source = await GetSpriteSourceAsync(fallbackPath);
 			if (source is not null)
 				MainThread.BeginInvokeOnMainThread(() => image.Source = source);
 		}
@@ -504,19 +532,32 @@ public sealed class PickerPage : ContentPage
 
 
 /// <summary>
-/// 写入目标选择： box selector + 6x5 slot grid showing occupants.
-/// Tap a slot to write there; occupied slots ask overwrite confirmation.
+/// 盒子位置选择（分页）： prev/next box paging exactly like the home
+/// box page (big chevrons, 盒子 X/N label, tap label to jump), one
+/// 6x5 slot grid per box — never one long list of every box.
+/// Default mode = write target (occupied slots confirm overwrite).
+/// Party swap/move-in passes confirmOverwrite: false plus a
+/// slotEnabled predicate (swap: occupied only); disabled slots are
+/// dimmed and not tappable.
 /// </summary>
 public sealed class SlotPickerPage : ContentPage
 {
 	private readonly Func<SlotRef, Task> _onPick;
+	private readonly Func<PKM?, bool>? _slotEnabled;
+	private readonly bool _confirmOverwrite;
+	private readonly string _hint;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
 	private int _box;
 
-	public SlotPickerPage(string title, int startBox, Func<SlotRef, Task> onPick)
+	public SlotPickerPage(string title, int startBox, Func<SlotRef, Task> onPick,
+		Func<PKM?, bool>? slotEnabled = null, bool confirmOverwrite = true,
+		string hint = "点一个位置写入；已有宝可梦的位置会先确认覆盖。用 ‹ › 翻盒子。")
 	{
 		Title = title;
 		_onPick = onPick;
+		_slotEnabled = slotEnabled;
+		_confirmOverwrite = confirmOverwrite;
+		_hint = hint;
 		_box = startBox;
 		Ui.ApplyPageTheme(this);
 		Content = new ScrollView { Content = _layout };
@@ -528,13 +569,45 @@ public sealed class SlotPickerPage : ContentPage
 		var sav = SaveSession.EnsureLoaded();
 		_box = Math.Clamp(_box, 0, Math.Max(0, sav.BoxCount - 1));
 		_layout.Children.Clear();
-		_layout.Add(Ui.Label("选择写入位置", 20, bold: true));
-		_layout.Add(Ui.Label("点一个位置写入；已有宝可梦的位置会先确认覆盖。", 13, color: Ui.Sub));
+		_layout.Add(Ui.Label(Title, 20, bold: true));
+		var hint = Ui.Label(_hint, 13, color: Ui.Sub);
+		hint.LineBreakMode = LineBreakMode.WordWrap;
+		_layout.Add(hint);
 
-		var selector = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.Center };
-		var prev = Ui.Button("‹ 上一盒", small: true);
-		prev.Clicked += (_, _) => { _box = (_box - 1 + sav.BoxCount) % sav.BoxCount; Refresh(); };
-		var label = Ui.Button($"盒子 {_box + 1} / {sav.BoxCount}", small: true);
+		// Same selector as the home box page: 52x44 chevrons, label same height.
+		Button Chevron(string glyph)
+		{
+			var button = Ui.Button(glyph, small: true);
+			button.WidthRequest = 52;
+			button.HeightRequest = 44;
+			button.FontSize = 36;
+			button.Padding = new Thickness(0);
+			button.VerticalOptions = LayoutOptions.Center;
+			return button;
+		}
+
+		var prev = Chevron("‹");
+		prev.Clicked += (_, _) =>
+		{
+			if (sav.BoxCount > 0)
+				_box = (_box - 1 + sav.BoxCount) % sav.BoxCount;
+			Ui.Haptic();
+			Refresh();
+		};
+		string boxName = "";
+		try
+		{
+			if (sav is IBoxDetailNameRead named)
+				boxName = named.GetBoxName(_box);
+		}
+		catch { /* default name only */ }
+		var label = Ui.Button(
+			string.IsNullOrWhiteSpace(boxName) ? $"盒子 {_box + 1} / {sav.BoxCount}" : $"盒子 {_box + 1} / {sav.BoxCount} · {boxName}",
+			small: true);
+		label.HeightRequest = 44;
+		label.FontSize = 16;
+		label.Padding = new Thickness(14, 0);
+		label.VerticalOptions = LayoutOptions.Center;
 		label.Clicked += async (_, _) =>
 		{
 			var items = Enumerable.Range(0, sav.BoxCount)
@@ -547,8 +620,20 @@ public sealed class SlotPickerPage : ContentPage
 				return Task.CompletedTask;
 			}));
 		};
-		var next = Ui.Button("下一盒 ›", small: true);
-		next.Clicked += (_, _) => { _box = (_box + 1) % sav.BoxCount; Refresh(); };
+		var next = Chevron("›");
+		next.Clicked += (_, _) =>
+		{
+			if (sav.BoxCount > 0)
+				_box = (_box + 1) % sav.BoxCount;
+			Ui.Haptic();
+			Refresh();
+		};
+		var selector = new HorizontalStackLayout
+		{
+			Spacing = 6,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center,
+		};
 		selector.Add(prev);
 		selector.Add(label);
 		selector.Add(next);
@@ -573,7 +658,8 @@ public sealed class SlotPickerPage : ContentPage
 
 	private Border Cell(SlotRef slotRef, PKM? pk)
 	{
-		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2) };
+		bool enabled = _slotEnabled?.Invoke(pk) ?? true;
+		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2), InputTransparent = true };
 		if (pk is null)
 		{
 			var plus = Ui.Label("+", 24, color: Ui.Sub);
@@ -587,7 +673,9 @@ public sealed class SlotPickerPage : ContentPage
 			var sprite = BadgeIcons.BadgedSprite(pk, 52);
 			sprite.HorizontalOptions = LayoutOptions.Center;
 			stack.Add(sprite);
-			stack.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub));
+			var level = Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub);
+			level.HorizontalTextAlignment = TextAlignment.Center;
+			stack.Add(level);
 		}
 
 		var cell = new Border
@@ -597,15 +685,18 @@ public sealed class SlotPickerPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = 2,
 			HeightRequest = 84,
+			Opacity = enabled ? 1 : 0.35,
 		};
 		cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
 		cell.Themed(Border.StrokeProperty, Ui.Line);
+		if (!enabled)
+			return cell;
 
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += async (_, _) =>
 		{
 			var occupant = SaveSession.SafeGetSlot(slotRef);
-			if (occupant is not null)
+			if (_confirmOverwrite && occupant is not null)
 			{
 				bool overwrite = await DisplayAlert("覆盖确认",
 					$"{slotRef.Describe()}已有{Names.Species(occupant.Species)}（Lv.{occupant.CurrentLevel}），覆盖写入吗？",
