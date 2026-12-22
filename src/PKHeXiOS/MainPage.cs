@@ -1,5 +1,7 @@
 using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Devices;
+using Microsoft.Maui.Storage;
 using PKHeX.Core;
 #if IOS
 using UIKit;
@@ -154,6 +156,10 @@ public sealed class BoxesView : ContentView
 	private DateTime _lastNavigation = DateTime.MinValue;
 	private readonly List<(SlotRef Slot, Border Cell)> _cellList = [];
 	private SlotDragController? _controller;
+	// Kept so a cross-box drag can swap the visible box in place
+	// (rebuilding the whole page would kill the in-flight drag).
+	private Grid? _grid;
+	private Button? _boxLabel;
 
 	public BoxesView(Page page)
 	{
@@ -266,7 +272,8 @@ public sealed class BoxesView : ContentView
 			_selected = null;
 			Refresh();
 		};
-		var boxLabel = Ui.Button($"盒子 {_box + 1} / {sav.BoxCount}", small: true);
+		var boxLabel = Ui.Button(BoxLabelText(sav), small: true);
+		_boxLabel = boxLabel;
 		boxLabel.HeightRequest = 44;
 		boxLabel.FontSize = 17;
 		boxLabel.Padding = new Thickness(14, 0);
@@ -302,6 +309,21 @@ public sealed class BoxesView : ContentView
 		selectorButtons.Add(next);
 		_layout.Add(selectorButtons);
 
+		var overview = Ui.Button("盒子一览", small: true);
+		overview.HorizontalOptions = LayoutOptions.Center;
+		overview.Padding = new Thickness(18, 6);
+		overview.Clicked += async (_, _) =>
+		{
+			Ui.Haptic();
+			await _page.Navigation.PushAsync(new BoxOverviewPage(_box, box =>
+			{
+				_box = box;
+				_selected = null;
+				Refresh();
+			}));
+		};
+		_layout.Add(overview);
+
 		if (_moveSource is not null)
 		{
 			_moveHint = Ui.Label($"移动模式：点目标位置与{_moveSource.Describe()}交换，点原位置取消。", 13);
@@ -323,6 +345,7 @@ public sealed class BoxesView : ContentView
 		var host = new Grid();
 		host.Add(grid);
 		host.Add(overlay);
+		_grid = grid;
 
 		_controller = new SlotDragController
 		{
@@ -352,16 +375,12 @@ public sealed class BoxesView : ContentView
 				ScrollLock.SetEnabled(_scroll, false);
 			},
 			OnDragEnd = () => ScrollLock.SetEnabled(_scroll, true),
+			// Drag to the left/right edge (or over the ‹ / › header
+			// buttons) and hold: switch box mid-drag, drop there.
+			OnEdgeHover = SwitchBoxDuringDrag,
 		};
 
-		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
-		{
-			var slotRef = new SlotRef(false, _box, slot);
-			var pk = SaveSession.SafeGetSlot(slotRef);
-			var cell = Cell(slotRef, pk);
-			_cellList.Add((slotRef, cell));
-			grid.Add(cell, slot % columns, slot / columns);
-		}
+		BuildCells(sav, columns);
 		_layout.Add(host);
 
 		// Detail card (host kept so selection can update without a full
@@ -371,9 +390,64 @@ public sealed class BoxesView : ContentView
 		UpdateDetail();
 	}
 
+	private string BoxLabelText(SaveFile sav)
+	{
+		string name = "";
+		try
+		{
+			if (sav is IBoxDetailNameRead named)
+				name = named.GetBoxName(_box);
+		}
+		catch { /* number only */ }
+		return string.IsNullOrWhiteSpace(name)
+			? $"盒子 {_box + 1} / {sav.BoxCount}"
+			: $"盒子 {_box + 1} / {sav.BoxCount} · {name}";
+	}
+
+	/// <summary>(Re)build the slot cells for the current box in place.</summary>
+	private void BuildCells(SaveFile sav, int columns)
+	{
+		if (_grid is null)
+			return;
+		_grid.Children.Clear();
+		_cellList.Clear();
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			var slotRef = new SlotRef(false, _box, slot);
+			var pk = SaveSession.SafeGetSlot(slotRef);
+			var cell = Cell(slotRef, pk);
+			_cellList.Add((slotRef, cell));
+			_grid.Add(cell, slot % columns, slot / columns);
+		}
+	}
+
+	/// <summary>
+	/// Edge-hover during a drag: switch the visible box WITHOUT a full
+	/// Refresh (the drag controller, floating sprite and source slot
+	/// must survive). Clamps at the first/last box (no wrap while
+	/// dragging). Returns false when already at the end.
+	/// </summary>
+	private bool SwitchBoxDuringDrag(int direction)
+	{
+		var sav = SaveSession.EnsureLoaded();
+		int next = _box + direction;
+		if (next < 0 || next >= sav.BoxCount)
+			return false;
+		_box = next;
+		_selected = null;
+		if (_boxLabel is not null)
+			_boxLabel.Text = BoxLabelText(sav);
+		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
+		BuildCells(sav, columns);
+		UpdateDetail();
+		return true;
+	}
+
 	private Border Cell(SlotRef slotRef, PKM? pk)
 	{
-		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2) };
+		// Content transparent so touches/scroll starting on the sprite
+		// reach the cell gestures and the ScrollView, not the labels.
+		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2), InputTransparent = true };
 		if (pk is null)
 		{
 			var plus = Ui.Label("+", 24, color: Ui.Sub);
@@ -385,7 +459,7 @@ public sealed class BoxesView : ContentView
 		else
 		{
 			var spriteArea = new Grid { HeightRequest = 62 };
-			var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, 52);
+			var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, 52, pk.Form);
 			sprite.HorizontalOptions = LayoutOptions.Center;
 			sprite.VerticalOptions = LayoutOptions.Center;
 			spriteArea.Add(sprite);
@@ -421,12 +495,15 @@ public sealed class BoxesView : ContentView
 		}
 	}
 
-	private void Select(SlotRef slot)
+	private void Select(SlotRef? slot)
 	{
 		_selected = slot;
 		foreach (var (slotRef, cell) in _cellList)
 			ApplyCellStroke(cell, slotRef);
 		UpdateDetail();
+		// Selecting must never leave the page unscrollable (a stale
+		// ScrollLock from an interrupted drag would do exactly that).
+		ScrollLock.SetEnabled(_scroll, true);
 	}
 
 	private void UpdateDetail()
@@ -475,7 +552,8 @@ public sealed class BoxesView : ContentView
 			await Flows.AddPokemonAsync(_page, slotRef);
 			return;
 		}
-		Select(slotRef);
+		// Tap once = select (blue frame), tap the same slot again = deselect.
+		Select(_selected == slotRef ? null : slotRef);
 		Ui.Haptic();
 	}
 
@@ -506,7 +584,7 @@ public sealed class BoxesView : ContentView
 		};
 		header.Add(BadgeIcons.BadgedSprite(pk, 64), 0, 0);
 		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ✦闪光" : "")}{(pk.IsEgg ? " · 蛋" : "")}", 19, bold: true));
+		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(BadgeIcons.IsEternalFloette(pk) ? " · 永恒之花" : "")}{(pk.IsShiny ? " ✦闪光" : "")}{(pk.IsEgg ? " · 蛋" : "")}", 19, bold: true));
 		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.NatureName((int)pk.Nature)} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
 		if (pk.IsNicknamed && !string.IsNullOrWhiteSpace(pk.Nickname))
 			texts.Add(Ui.Label($"昵称：{pk.Nickname}", 13, color: Ui.Sub));
@@ -521,7 +599,9 @@ public sealed class BoxesView : ContentView
 		};
 		header.Add(toggle, 2, 0);
 
-		var stack = new VerticalStackLayout { Spacing = 10 };
+		// Card text must not swallow scroll pans; buttons still work
+		// (CascadeInputTransparent=false keeps children interactive).
+		var stack = new VerticalStackLayout { Spacing = 10, InputTransparent = true, CascadeInputTransparent = false };
 		stack.Add(header);
 		if (_detailExpanded)
 			stack.Add(DetailExpanded(slot, pk));
@@ -771,6 +851,126 @@ public sealed class BoxesView : ContentView
 }
 
 /// <summary>
+/// 盒子一览 (HOME-style): green cubes, box number in the middle,
+/// Poké Ball on occupied boxes, occupancy count per box, mini
+/// preview of the current box on top. Tap a cube to jump to it.
+/// </summary>
+public sealed class BoxOverviewPage : ContentPage
+{
+	public BoxOverviewPage(int currentBox, Action<int> onJump)
+	{
+		Title = "盒子一览";
+		Ui.ApplyPageTheme(this);
+		var sav = SaveSession.EnsureLoaded();
+		var layout = Ui.PageLayout();
+		layout.Add(Ui.Label("盒子一览", 22, bold: true));
+		var hint = Ui.Label("点一个盒子跳转过去；有宝可梦的盒子带精灵球标记。", 13, color: Ui.Sub);
+		hint.LineBreakMode = LineBreakMode.WordWrap;
+		layout.Add(hint);
+
+		int CountInBox(int box)
+		{
+			int count = 0;
+			for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+			{
+				if (SaveSession.SafeGetSlot(new SlotRef(false, box, slot)) is not null)
+					count++;
+			}
+			return count;
+		}
+
+		// Current box: selected count + mini preview.
+		int current = Math.Clamp(currentBox, 0, Math.Max(0, sav.BoxCount - 1));
+		layout.Add(Ui.Label($"当前盒子 {current + 1} · {CountInBox(current)}/{sav.BoxSlotCount}", 15, bold: true));
+		int previewColumns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
+		var preview = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+		for (int c = 0; c < previewColumns; c++)
+			preview.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			if (slot % previewColumns == 0)
+				preview.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			var pk = SaveSession.SafeGetSlot(new SlotRef(false, current, slot));
+			View cell = pk is null
+				? new BoxView { HeightRequest = 40, Color = Colors.Transparent }
+				: BadgeIcons.BadgedSprite(pk, 40);
+			cell.HorizontalOptions = LayoutOptions.Center;
+			preview.Add(cell, slot % previewColumns, slot / previewColumns);
+		}
+		layout.Add(Ui.CardView(preview, 10));
+
+		// Green cubes.
+		const int columns = 5;
+		var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+		for (int c = 0; c < columns; c++)
+			grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		for (int box = 0; box < sav.BoxCount; box++)
+		{
+			if (box % columns == 0)
+				grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			int captured = box;
+			int count = CountInBox(box);
+			bool occupied = count > 0;
+			bool isCurrent = box == current;
+
+			var cubeContent = new Grid { InputTransparent = true };
+			var number = new Label
+			{
+				Text = (box + 1).ToString(),
+				FontSize = 22,
+				FontAttributes = FontAttributes.Bold,
+				TextColor = Colors.White,
+				HorizontalTextAlignment = TextAlignment.Center,
+				VerticalTextAlignment = TextAlignment.Center,
+			};
+			cubeContent.Add(number);
+			if (occupied)
+			{
+				var ball = Ui.BallSprite(4, 20);
+				ball.HorizontalOptions = LayoutOptions.End;
+				ball.VerticalOptions = LayoutOptions.Start;
+				ball.InputTransparent = true;
+				cubeContent.Add(ball);
+			}
+			var countLabel = new Label
+			{
+				Text = $"{count}/{sav.BoxSlotCount}",
+				FontSize = 11,
+				TextColor = Colors.White,
+				HorizontalTextAlignment = TextAlignment.Center,
+				VerticalOptions = LayoutOptions.End,
+			};
+			cubeContent.Add(countLabel);
+
+			var cube = new Border
+			{
+				Content = cubeContent,
+				HeightRequest = 68,
+				Padding = new Thickness(4),
+				StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+				StrokeThickness = isCurrent ? 3 : 1,
+				Stroke = isCurrent ? Ui.Accent : Color.FromArgb("#1E7A34"),
+				// HOME green cubes: occupied = rich green, empty = pale green.
+				BackgroundColor = occupied
+					? Color.FromArgb("#2E9E4F")
+					: Color.FromArgb("#9CCB86"),
+			};
+			var tap = new TapGestureRecognizer();
+			tap.Tapped += async (_, _) =>
+			{
+				Ui.Haptic();
+				await Navigation.PopAsync();
+				onJump(captured);
+			};
+			cube.GestureRecognizers.Add(tap);
+			grid.Add(cube, box % columns, box / columns);
+		}
+		layout.Add(grid);
+		Content = new ScrollView { Content = layout };
+	}
+}
+
+/// <summary>
 /// 队伍： party list with edit / write-to-box / move / delete.
 /// Double-tap a row to edit; long-press drag to swap party positions.
 /// </summary>
@@ -818,7 +1018,7 @@ public sealed class PartyView : ContentView
 			Targets = () => _rowList,
 			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
 			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
-				? BadgeIcons.BadgedSprite(pk, 56)
+				? BadgeIcons.BadgedSprite(pk, 56, isParty: true)
 				: new BoxView { WidthRequest = 56, HeightRequest = 56, Color = Colors.Transparent },
 			OnTap = slot =>
 			{
@@ -885,9 +1085,9 @@ public sealed class PartyView : ContentView
 		}
 
 		var row = new HorizontalStackLayout { Spacing = 12 };
-		row.Add(BadgeIcons.BadgedSprite(pk, 60));
+		row.Add(BadgeIcons.BadgedSprite(pk, 60, isParty: true));
 		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ✦" : "")}", 17, bold: true));
+		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(BadgeIcons.IsEternalFloette(pk) ? " · 永恒之花" : "")}{(pk.IsShiny ? " ✦" : "")}", 17, bold: true));
 		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.NatureName((int)pk.Nature)} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
 		row.Add(texts);
 		row.Add(new Microsoft.Maui.Controls.BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand });
@@ -897,13 +1097,17 @@ public sealed class PartyView : ContentView
 
 		var stack = new VerticalStackLayout { Spacing = 8 };
 		stack.Add(row);
+		// Weighted columns: 与盒子交换 gets the widest share so its
+		// final 换 is never truncated (equal quarters clipped it).
 		var buttons = new Grid { ColumnSpacing = 6 };
-		for (int i = 0; i < 4; i++)
-			buttons.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		foreach (double weight in new[] { 0.85, 1.25, 1.65, 0.85 })
+			buttons.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(weight, GridUnitType.Star)));
 		int buttonIndex = 0;
 		void AddButton(string label, bool primary, Func<Task> action)
 		{
 			var button = Ui.Button(label, primary, small: true);
+			button.FontSize = 13;
+			button.Padding = new Thickness(2, 7);
 			button.HorizontalOptions = LayoutOptions.Fill;
 			button.Clicked += async (_, _) =>
 			{
@@ -939,38 +1143,32 @@ public sealed class PartyView : ContentView
 		return partyCard;
 	}
 
+	/// <summary>
+	/// Party &lt;-&gt; box picker: paged by box like the home page
+	/// (SlotPickerPage prev/next), NOT one long list of every box.
+	/// Swap mode: only occupied slots are tappable. Move-in mode
+	/// (empty party slot): pick an occupied box slot to move in.
+	/// </summary>
 	private async Task PickBoxSlotAsync(SlotRef partySlot, bool swap)
 	{
 		if (!TryBeginNavigation())
 			return;
-		var sav = SaveSession.EnsureLoaded();
-		var items = new List<PickerItem>();
-		for (int box = 0; box < sav.BoxCount; box++)
-		{
-			for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		await _page.Navigation.PushAsync(new SlotPickerPage(
+			swap ? "选择盒子宝可梦交换" : "选择盒子宝可梦移入", 0,
+			boxSlot =>
 			{
-				var pk = SaveSession.SafeGetSlot(new SlotRef(false, box, slot));
-				if (pk is null && swap)
-					continue;
-				items.Add(new PickerItem(box * 100 + slot,
-					pk is null ? "（空位）" : Names.Species(pk.Species),
-					$"盒子 {box + 1} · 位置 {slot + 1}{(pk is null ? "" : $" · Lv.{pk.CurrentLevel}")}",
-					Species: pk?.Species ?? 0, Shiny: pk?.IsShiny ?? false));
-				if (items.Count >= 400)
-					break;
-			}
-			if (items.Count >= 400)
-				break;
-		}
-		await _page.Navigation.PushAsync(new PickerPage(swap ? "选择盒子宝可梦交换" : "选择盒子宝可梦移入", items, item =>
-		{
-			var boxSlot = new SlotRef(false, item.Id / 100, item.Id % 100);
-			try { SaveSession.SwapSlots(partySlot, boxSlot); }
-			catch { /* party compaction edge cases */ }
-			Refresh();
-			return Task.CompletedTask;
-		}));
+				try { SaveSession.SwapSlots(partySlot, boxSlot); }
+				catch (Exception ex) { _ = _page.DisplayAlert("交换失败", ex.Message, "好"); }
+				Refresh();
+				return Task.CompletedTask;
+			},
+			slotEnabled: pk => pk is not null,
+			confirmOverwrite: false,
+			hint: swap
+				? "用 ‹ › 翻盒子，点一只宝可梦与队伍交换（空位不可选）。"
+				: "用 ‹ › 翻盒子，点一只宝可梦移入队伍空位（空位不可选）。"));
 	}
+
 }
 
 /// <summary>设置： template version switching, defaults, trainer info, appearance.</summary>
@@ -979,6 +1177,8 @@ public sealed class SettingsView : ContentView
 	private readonly Page _page;
 	private readonly Action _onSaveChanged;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private int _layoutBox;
+	private bool _validatingAll;
 
 	public SettingsView(Page page, Action onSaveChanged)
 	{
@@ -1021,6 +1221,9 @@ public sealed class SettingsView : ContentView
 				Refresh();
 			}));
 		}));
+
+		// Save page （存档）: file menu + checks + dex + box layout.
+		AddSaveSection(sav);
 
 		// Defaults for new Pokémon
 		_layout.Add(Ui.Label("训练家信息（新建宝可梦默认）", 18, bold: true));
@@ -1074,6 +1277,8 @@ public sealed class SettingsView : ContentView
 			_layout.Add(Ui.ValueRow("金钱", "此版本模板不支持", () => Task.CompletedTask));
 		}
 
+		AddTrainerExtras(sav);
+
 		// Appearance
 		_layout.Add(Ui.Label("外观", 18, bold: true));
 		var appearance = new HorizontalStackLayout { Spacing = 8 };
@@ -1094,6 +1299,385 @@ public sealed class SettingsView : ContentView
 		_layout.Add(Ui.ValueRow("语言", "简体中文", () => Task.CompletedTask));
 
 		_layout.Add(Ui.Label($"PKHeX iOS v{AppInfo.Current.VersionString} · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
+	}
+
+
+	/// <summary>
+	/// 存档 section (desktop save-page functions, per-version guarded):
+	/// 读取存档 / 保存SAV / 保存PKM / 验证校验值 / 校验所有宝可梦 /
+	/// 保存BAK / 图鉴完成度 / 盒子布局（改名+壁纸）.
+	/// </summary>
+	private void AddSaveSection(SaveFile sav)
+	{
+		_layout.Add(Ui.Label("存档", 18, bold: true));
+		_layout.Add(Ui.Label(
+			$"{Names.VersionName(sav.Version)} · 第 {sav.Generation} 世代 · 盒子 {sav.BoxCount} 个" +
+			(SaveSession.IsTemplate ? " · 空白模板" : $" · {SaveSession.FileName}"),
+			13, color: Ui.Sub));
+
+		_layout.Add(Ui.ValueRow("读取存档", "选择文件", async () =>
+		{
+			await Flows.ImportSaveAsync(_page);
+			_onSaveChanged();
+			Refresh();
+		}));
+		_layout.Add(Ui.ValueRow("保存SAV", "导出存档", async () =>
+		{
+			await Flows.ExportSaveAsync(_page);
+			Refresh();
+		}));
+
+		// 保存PKM: first party member, else first box occupant.
+		PKM? first = null;
+		string firstWhere = "";
+		if (sav.HasParty && sav.PartyCount > 0)
+		{
+			first = SaveSession.SafeGetSlot(new SlotRef(true, 0, 0));
+			firstWhere = "队伍第一只";
+		}
+		if (first is null)
+		{
+			for (int box = 0; box < sav.BoxCount && first is null; box++)
+			{
+				for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+				{
+					first = SaveSession.SafeGetSlot(new SlotRef(false, box, slot));
+					if (first is not null)
+					{
+						firstWhere = $"盒子 {box + 1} 位置 {slot + 1}";
+						break;
+					}
+				}
+			}
+		}
+		if (first is { } exportPk)
+		{
+			_layout.Add(Ui.ValueRow("保存PKM（单只）",
+				$"{Names.Species(exportPk.Species)} · {firstWhere}",
+				async () => await Flows.ExportPkAsync(_page, exportPk)));
+		}
+		else
+		{
+			_layout.Add(Ui.ValueRow("保存PKM（单只）", "队伍/盒子为空", () => Task.CompletedTask));
+		}
+
+		// 验证校验值
+		string checksumText;
+		try { checksumText = sav.ChecksumsValid ? "✓ 有效" : "✗ 无效（导出时会自动重算）"; }
+		catch { checksumText = "此版本不支持"; }
+		_layout.Add(Ui.ValueRow("验证校验值", checksumText, async () =>
+		{
+			string info;
+			try
+			{
+				info = (sav.ChecksumsValid ? "校验值有效。\n" : "校验值无效，导出 SAV 时 PKHeX 会自动重算修复。\n")
+					+ sav.ChecksumInfo;
+			}
+			catch (Exception ex) { info = $"无法读取校验信息：{ex.Message}"; }
+			await _page.DisplayAlert("验证校验值", info, "好");
+		}));
+
+		// 校验所有宝可梦 (background: a full box set can be 1000+ checks)
+		_layout.Add(Ui.ValueRow("校验所有宝可梦", _validatingAll ? "校验中…" : "开始校验", async () =>
+		{
+			if (_validatingAll)
+				return;
+			_validatingAll = true;
+			Refresh();
+			try
+			{
+				var result = await Task.Run(() =>
+				{
+					int total = 0;
+					var illegal = new List<string>();
+					void Check(SlotRef slot, bool isParty)
+					{
+						var pk = SaveSession.SafeGetSlot(slot);
+						if (pk is null)
+							return;
+						total++;
+						var issues = Names.LegalityIssues(pk, sav, isParty);
+						if (issues.Count > 0)
+							illegal.Add($"{slot.Describe()} {Names.Species(pk.Species)}（{issues.Count} 项）");
+					}
+					if (sav.HasParty)
+					{
+						for (int i = 0; i < Math.Clamp(sav.PartyCount, 0, 6); i++)
+							Check(new SlotRef(true, 0, i), true);
+					}
+					for (int box = 0; box < sav.BoxCount; box++)
+					{
+						for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+							Check(new SlotRef(false, box, slot), false);
+					}
+					return (total, illegal);
+				});
+				string message = result.illegal.Count == 0
+					? $"共 {result.total} 只，全部合法 ✓"
+					: $"共 {result.total} 只，非法 {result.illegal.Count} 只：\n"
+						+ string.Join("\n", result.illegal.Take(20))
+						+ (result.illegal.Count > 20 ? $"\n…还有 {result.illegal.Count - 20} 只" : "");
+				await _page.DisplayAlert("校验所有宝可梦", message, "好");
+			}
+			catch (Exception ex)
+			{
+				await _page.DisplayAlert("校验失败", ex.Message, "好");
+			}
+			finally
+			{
+				_validatingAll = false;
+				Refresh();
+			}
+		}));
+
+		// 保存BAK: original imported backup if we have one, else current bytes.
+		_layout.Add(Ui.ValueRow("保存BAK（备份）",
+			SaveSession.BackupPath is not null ? "导入时的原始备份" : "当前存档副本",
+			async () =>
+			{
+				try
+				{
+					string path;
+					if (SaveSession.BackupPath is { } backup && File.Exists(backup))
+					{
+						path = Path.Combine(FileSystem.CacheDirectory, SaveSession.FileName + ".bak");
+						File.Copy(backup, path, overwrite: true);
+					}
+					else
+					{
+						path = Path.Combine(FileSystem.CacheDirectory, SaveSession.FileName + ".bak");
+						await File.WriteAllBytesAsync(path, SaveSession.ExportBytes());
+					}
+					await Share.Default.RequestAsync(new ShareFileRequest
+					{
+						Title = "保存BAK",
+						File = new ShareFile(path),
+					});
+				}
+				catch (Exception ex)
+				{
+					await _page.DisplayAlert("保存BAK失败", ex.Message, "好");
+				}
+			}));
+
+		// 图鉴完成度
+		try
+		{
+			if (sav.HasPokeDex)
+			{
+				int seen = sav.SeenCount;
+				int caught = sav.CaughtCount;
+				int max = sav.MaxSpeciesID;
+				_layout.Add(Ui.ValueRow("图鉴完成度",
+					$"见过 {seen} · 捕获 {caught} / {max}",
+					async () => await _page.DisplayAlert("图鉴完成度",
+						$"见过 {seen}/{max}（{(max > 0 ? seen * 100.0 / max : 0):F1}%）\n" +
+						$"捕获 {caught}/{max}（{(max > 0 ? caught * 100.0 / max : 0):F1}%）", "好")));
+			}
+			else
+			{
+				_layout.Add(Ui.ValueRow("图鉴完成度", "此版本无图鉴数据", () => Task.CompletedTask));
+			}
+		}
+		catch
+		{
+			_layout.Add(Ui.ValueRow("图鉴完成度", "此版本不支持", () => Task.CompletedTask));
+		}
+
+		// 盒子布局： rename / wallpaper for a chosen box (per-version interfaces).
+		if (sav.BoxCount > 0 && (sav is IBoxDetailName || sav is IBoxDetailWallpaper))
+		{
+			_layoutBox = Math.Clamp(_layoutBox, 0, sav.BoxCount - 1);
+			_layout.Add(Ui.ValueRow("盒子布局 · 选择盒子", $"盒子 {_layoutBox + 1} / {sav.BoxCount}", async () =>
+			{
+				var items = Enumerable.Range(0, sav.BoxCount)
+					.Select(i => new PickerItem(i, $"盒子 {i + 1}"))
+					.ToList();
+				await _page.Navigation.PushAsync(new PickerPage("选择盒子", items, item =>
+				{
+					_layoutBox = item.Id;
+					Refresh();
+					return Task.CompletedTask;
+				}));
+			}));
+			if (sav is IBoxDetailName named)
+			{
+				string currentName = "";
+				try { currentName = named.GetBoxName(_layoutBox); }
+				catch { /* leave blank */ }
+				_layout.Add(EntryRow($"盒子 {_layoutBox + 1} 名称", currentName, v =>
+				{
+					try
+					{
+						named.SetBoxName(_layoutBox, v.Trim());
+						SaveSession.Edited = true;
+					}
+					catch { /* name length/encoding limits per version */ }
+				}));
+			}
+			if (sav is IBoxDetailWallpaper wallpaper)
+			{
+				int currentWallpaper = 0;
+				try { currentWallpaper = wallpaper.GetBoxWallpaper(_layoutBox); }
+				catch { /* leave 0 */ }
+				_layout.Add(EntryRow($"盒子 {_layoutBox + 1} 壁纸编号", currentWallpaper.ToString(), v =>
+				{
+					try
+					{
+						if (int.TryParse(v, out var n))
+						{
+							wallpaper.SetBoxWallpaper(_layoutBox, Math.Clamp(n, 0, 99));
+							SaveSession.Edited = true;
+						}
+					}
+					catch { /* unsupported range on this version */ }
+				}, Keyboard.Numeric));
+			}
+		}
+	}
+
+	/// <summary>
+	/// 训练家信息 expanded fields: language, play time, and the
+	/// per-version currency （联盟点数/BP/节庆币） where the concrete
+	/// save type exposes one. Every accessor is guarded — blank
+	/// templates of some versions throw on unsupported fields.
+	/// </summary>
+	private void AddTrainerExtras(SaveFile sav)
+	{
+		// Language
+		try
+		{
+			int language = sav.Language;
+			if (language >= 0)
+			{
+				(string Label, int Id)[] languages =
+				[
+					("日语 JPN", 1), ("英语 ENG", 2), ("法语 FRE", 3), ("意大利语 ITA", 4),
+					("德语 GER", 5), ("西班牙语 SPA", 7), ("韩语 KOR", 8),
+					("简体中文 CHS", 9), ("繁体中文 CHT", 10),
+				];
+				string current = languages.FirstOrDefault(l => l.Id == language).Label ?? $"语言 {language}";
+				_layout.Add(Ui.ValueRow("训练家语言", current, async () =>
+				{
+					var items = languages.Select(l => new PickerItem(l.Id, l.Label)).ToList();
+					await _page.Navigation.PushAsync(new PickerPage("训练家语言", items, item =>
+					{
+						try
+						{
+							sav.Language = item.Id;
+							SaveSession.Edited = true;
+						}
+						catch { /* unsupported on this template */ }
+						Refresh();
+						return Task.CompletedTask;
+					}));
+				}));
+			}
+		}
+		catch { /* no language field on this version */ }
+
+		// Play time
+		try
+		{
+			int hours = sav.PlayedHours;
+			int minutes = sav.PlayedMinutes;
+			int seconds = sav.PlayedSeconds;
+			_layout.Add(Ui.ValueRow("游戏时间", $"{hours}:{minutes:00}:{seconds:00}", () => Task.CompletedTask));
+			_layout.Add(EntryRow("游戏时间 · 小时", hours.ToString(), v =>
+			{
+				try
+				{
+					if (int.TryParse(v, out var n))
+					{
+						sav.PlayedHours = Math.Clamp(n, 0, 9999);
+						SaveSession.Edited = true;
+					}
+				}
+				catch { /* unsupported */ }
+			}, Keyboard.Numeric));
+			_layout.Add(EntryRow("游戏时间 · 分钟", minutes.ToString(), v =>
+			{
+				try
+				{
+					if (int.TryParse(v, out var n))
+					{
+						sav.PlayedMinutes = Math.Clamp(n, 0, 59);
+						SaveSession.Edited = true;
+					}
+				}
+				catch { /* unsupported */ }
+			}, Keyboard.Numeric));
+		}
+		catch { /* no play-time field on this version */ }
+
+		// Per-version currency (BP etc.) via concrete save types.
+		try
+		{
+			switch (sav)
+			{
+				case SAV9SV sv:
+					_layout.Add(EntryRow("联盟点数 LP", sv.LeaguePoints.ToString(), v =>
+					{
+						try
+						{
+							if (uint.TryParse(v, out var n)) { sv.LeaguePoints = n; SaveSession.Edited = true; }
+						}
+						catch { /* unsupported */ }
+					}, Keyboard.Numeric));
+					break;
+				case SAV8SWSH swsh:
+					_layout.Add(EntryRow("BP（对战点数）", swsh.Misc.BP.ToString(), v =>
+					{
+						try
+						{
+							if (int.TryParse(v, out var n)) { swsh.Misc.BP = Math.Max(n, 0); SaveSession.Edited = true; }
+						}
+						catch { /* unsupported */ }
+					}, Keyboard.Numeric));
+					break;
+				case SAV8BS bdsp:
+					_layout.Add(EntryRow("BP（对战点数）", bdsp.BattleTower.BP.ToString(), v =>
+					{
+						try
+						{
+							if (uint.TryParse(v, out var n)) { bdsp.BattleTower.BP = n; SaveSession.Edited = true; }
+						}
+						catch { /* unsupported */ }
+					}, Keyboard.Numeric));
+					break;
+				case SAV6AO ao:
+					_layout.Add(EntryRow("BP（对战点数）", ao.Misc.BP.ToString(), v =>
+					{
+						try
+						{
+							if (int.TryParse(v, out var n)) { ao.Misc.BP = Math.Max(n, 0); SaveSession.Edited = true; }
+						}
+						catch { /* unsupported */ }
+					}, Keyboard.Numeric));
+					break;
+				case SAV6XY xy:
+					_layout.Add(EntryRow("BP（对战点数）", xy.Misc.BP.ToString(), v =>
+					{
+						try
+						{
+							if (int.TryParse(v, out var n)) { xy.Misc.BP = Math.Max(n, 0); SaveSession.Edited = true; }
+						}
+						catch { /* unsupported */ }
+					}, Keyboard.Numeric));
+					break;
+				case SAV7 festa:
+					_layout.Add(EntryRow("节庆币 FC", festa.Festa.FestaCoins.ToString(), v =>
+					{
+						try
+						{
+							if (int.TryParse(v, out var n)) { festa.Festa.FestaCoins = Math.Max(n, 0); SaveSession.Edited = true; }
+						}
+						catch { /* unsupported */ }
+					}, Keyboard.Numeric));
+					break;
+			}
+		}
+		catch { /* currency block unavailable on this template */ }
 	}
 
 	private Border EntryRow(string label, string value, Action<string> set, Keyboard? keyboard = null)
@@ -1210,8 +1794,18 @@ internal static class BadgeIcons
 		catch { return 0; }
 	}
 
-	/// <summary>Add shiny (top-left) + per-version (top-right) badges to a sprite grid.</summary>
-	public static void AddBadges(Grid grid, PKM pk)
+	/// <summary>Eternal Floette = species 670 form 5 (Z-A gift form).</summary>
+	public static bool IsEternalFloette(PKM pk) => pk.Species == 670 && pk.Form == 5;
+
+	/// <summary>
+	/// Corner badges on a sprite grid:
+	/// top-left shiny (star/square), top-right per-version
+	/// (alpha/dynamax/tera), bottom-right held-item icon,
+	/// bottom-left illegal warning (⚠, lazily computed + cached),
+	/// bottom-center 永恒之花 label for Eternal Floette (no form
+	/// sprite exists in the bundle; see Ui.PokemonSprite).
+	/// </summary>
+	public static void AddBadges(Grid grid, PKM pk, bool isParty = false)
 	{
 		if (pk.IsShiny)
 		{
@@ -1221,17 +1815,176 @@ internal static class BadgeIcons
 		}
 		if (TopRight(pk) is { } badge)
 			grid.Add(BadgeImage(badge));
+		if (pk.HeldItem > 0)
+		{
+			var item = Ui.ItemSprite(pk.HeldItem, Size);
+			item.HorizontalOptions = LayoutOptions.End;
+			item.VerticalOptions = LayoutOptions.End;
+			item.InputTransparent = true;
+			grid.Add(item);
+		}
+		AddIllegalBadge(grid, pk, isParty);
+		if (IsEternalFloette(pk))
+		{
+			var label = new Label
+			{
+				Text = "永恒之花",
+				FontSize = 9,
+				FontAttributes = FontAttributes.Bold,
+				TextColor = Colors.White,
+				BackgroundColor = Color.FromArgb("#B8860B"),
+				Padding = new Thickness(4, 1),
+				HorizontalOptions = LayoutOptions.Center,
+				VerticalOptions = LayoutOptions.End,
+				InputTransparent = true,
+			};
+			grid.Add(label);
+		}
+	}
+
+	// ---- Illegal warning: legality is too heavy to run synchronously
+	// for a whole box on every Refresh, so results are cached by a
+	// hash of the PKM's raw data (+ context/party origin) and cache
+	// misses are computed one-by-one on a background queue; the ⚠
+	// badge pops in when ready. Edits change the data hash, so stale
+	// results are never reused. Unknown/error => no badge.
+	private static readonly Dictionary<ulong, bool> LegalCache = new();
+	private static readonly HashSet<ulong> LegalPending = new();
+	private static readonly Queue<(ulong Key, PKM Pk, bool IsParty, Border Badge)> LegalQueue = new();
+	private static bool _legalWorkerRunning;
+
+	private static ulong LegalKey(PKM pk, bool isParty)
+	{
+		// FNV-1a over the raw stored data.
+		ulong hash = 14695981039346656037UL;
+		try
+		{
+			foreach (byte b in pk.Data)
+			{
+				hash ^= b;
+				hash *= 1099511628211UL;
+			}
+		}
+		catch { /* fall through with species-only key below */ }
+		hash ^= (ulong)pk.Species << 32 | pk.Form;
+		hash ^= (ulong)(int)pk.Context << 8 | (isParty ? 1UL : 0UL);
+		// Legality is judged against the current save's game/personal table.
+		hash ^= (ulong)(int)(SaveSession.Save?.Version ?? 0) << 16;
+		return hash;
+	}
+
+	private static void AddIllegalBadge(Grid grid, PKM pk, bool isParty)
+	{
+		if (pk.Species == 0 || pk.IsEgg)
+			return;
+		var badge = new Border
+		{
+			Content = new Label
+			{
+				Text = "⚠",
+				FontSize = 11,
+				FontAttributes = FontAttributes.Bold,
+				TextColor = Colors.White,
+				HorizontalTextAlignment = TextAlignment.Center,
+				VerticalTextAlignment = TextAlignment.Center,
+			},
+			BackgroundColor = Color.FromArgb("#E67E00"),
+			StrokeThickness = 0,
+			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = Size / 2 },
+			WidthRequest = Size,
+			HeightRequest = Size,
+			Padding = 0,
+			HorizontalOptions = LayoutOptions.Start,
+			VerticalOptions = LayoutOptions.End,
+			InputTransparent = true,
+			IsVisible = false,
+		};
+		grid.Add(badge);
+
+		ulong key = LegalKey(pk, isParty);
+		lock (LegalCache)
+		{
+			if (LegalCache.TryGetValue(key, out bool legal))
+			{
+				badge.IsVisible = !legal;
+				return;
+			}
+			if (!LegalPending.Add(key))
+			{
+				// Same PKM already queued: queue a second badge update
+				// only (worker re-checks the cache before computing).
+				LegalQueue.Enqueue((key, pk.Clone(), isParty, badge));
+			}
+			else
+			{
+				LegalQueue.Enqueue((key, pk.Clone(), isParty, badge));
+			}
+			if (_legalWorkerRunning)
+				return;
+			_legalWorkerRunning = true;
+		}
+		_ = Task.Run(LegalWorker);
+	}
+
+	private static void LegalWorker()
+	{
+		while (true)
+		{
+			(ulong Key, PKM Pk, bool IsParty, Border Badge) item;
+			lock (LegalCache)
+			{
+				if (LegalQueue.Count == 0)
+				{
+					_legalWorkerRunning = false;
+					return;
+				}
+				item = LegalQueue.Dequeue();
+			}
+			bool? legal = null;
+			lock (LegalCache)
+			{
+				if (LegalCache.TryGetValue(item.Key, out bool cached))
+					legal = cached;
+			}
+			if (legal is null)
+			{
+				try
+				{
+					var issues = Names.LegalityIssues(item.Pk, SaveSession.Save, item.IsParty);
+					// A thrown check is "unknown", not illegal: no badge.
+					if (!issues.Any(i => i.StartsWith("合法性检查失败")))
+						legal = issues.Count == 0;
+				}
+				catch { legal = null; }
+				if (legal is { } result)
+				{
+					lock (LegalCache)
+					{
+						if (LegalCache.Count > 4000)
+							LegalCache.Clear();
+						LegalCache[item.Key] = result;
+					}
+				}
+			}
+			lock (LegalCache)
+				LegalPending.Remove(item.Key);
+			if (legal == false)
+			{
+				var badge = item.Badge;
+				MainThread.BeginInvokeOnMainThread(() => badge.IsVisible = true);
+			}
+		}
 	}
 
 	/// <summary>Sprite with corner badges, in a square grid of the given size.</summary>
-	public static Grid BadgedSprite(PKM pk, double size)
+	public static Grid BadgedSprite(PKM pk, double size, bool isParty = false)
 	{
 		var grid = new Grid { WidthRequest = size, HeightRequest = size };
-		var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, size);
+		var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, size, pk.Form);
 		sprite.HorizontalOptions = LayoutOptions.Center;
 		sprite.VerticalOptions = LayoutOptions.Center;
 		grid.Add(sprite);
-		AddBadges(grid, pk);
+		AddBadges(grid, pk, isParty);
 		return grid;
 	}
 
@@ -1287,6 +2040,14 @@ internal sealed class SlotDragController
 	public required Action<Border, SlotRef> RestoreVisual { get; init; }
 	public Action? OnLift { get; init; }
 	public Action? OnDragEnd { get; init; }
+	/// <summary>
+	/// Cross-box drag: called with -1/+1 when the finger dwells at the
+	/// left/right edge (or over the ‹ / › header area above the grid)
+	/// during a drag. Return true if the visible box switched; the
+	/// drag (source slot, floating sprite) continues into the new box
+	/// and the drop swaps source &lt;-&gt; target across boxes.
+	/// </summary>
+	public Func<int, bool>? OnEdgeHover { get; init; }
 
 	private const int LongPressMs = 450;
 	private const double MoveCancelThreshold = 14;
@@ -1304,6 +2065,10 @@ internal sealed class SlotDragController
 	private View? _floating;
 	private CancellationTokenSource? _timer;
 	private DateTime _suppressTapUntil = DateTime.MinValue;
+	private int _edgeDirection;
+	private DateTime _edgeSince = DateTime.MinValue;
+	private DateTime _lastEdgeSwitch = DateTime.MinValue;
+	private CancellationTokenSource? _edgeTimer;
 
 	/// <summary>True while dragging and briefly after drop (ignore taps/clicks).</summary>
 	public bool SuppressActions => _dragging || DateTime.UtcNow < _suppressTapUntil;
@@ -1443,6 +2208,84 @@ internal sealed class SlotDragController
 		Overlay.Add(_floating);
 		PositionFloating();
 		HighlightHover();
+		StartEdgeWatcher();
+	}
+
+	/// <summary>
+	/// Polls the finger position while dragging (holding still at an
+	/// edge produces no pan updates, so a timer is required): dwell
+	/// ~650ms in an edge zone switches box, then a cooldown before
+	/// the next switch so holding at the edge walks box by box.
+	/// </summary>
+	private void StartEdgeWatcher()
+	{
+		if (OnEdgeHover is null)
+			return;
+		_edgeTimer?.Cancel();
+		var cts = new CancellationTokenSource();
+		_edgeTimer = cts;
+		_edgeDirection = 0;
+		_ = EdgeWatcherAsync(cts.Token);
+	}
+
+	private async Task EdgeWatcherAsync(CancellationToken token)
+	{
+		while (!token.IsCancellationRequested)
+		{
+			try { await Task.Delay(120, token); }
+			catch (TaskCanceledException) { return; }
+			MainThread.BeginInvokeOnMainThread(() =>
+			{
+				if (token.IsCancellationRequested || !_dragging || OnEdgeHover is null)
+					return;
+				int direction = EdgeDirection(_currentPoint);
+				var now = DateTime.UtcNow;
+				if (direction == 0)
+				{
+					_edgeDirection = 0;
+					return;
+				}
+				if (direction != _edgeDirection)
+				{
+					_edgeDirection = direction;
+					_edgeSince = now;
+					return;
+				}
+				if (now - _edgeSince < TimeSpan.FromMilliseconds(650)
+					|| now - _lastEdgeSwitch < TimeSpan.FromMilliseconds(800))
+					return;
+				_edgeSince = now; // next switch needs a fresh dwell
+				if (OnEdgeHover(direction))
+				{
+					_lastEdgeSwitch = now;
+					_hover = null; // old cells are gone; re-hit-test on move
+					TouchFeedback.Click();
+					PositionFloating();
+				}
+			});
+		}
+	}
+
+	/// <summary>-1 = prev-box zone, +1 = next-box zone, 0 = neither.</summary>
+	private int EdgeDirection(Point point)
+	{
+		double width = Container.Width;
+		if (width <= 0)
+			return 0;
+		const double edge = 30;
+		if (point.X <= edge)
+			return -1;
+		if (point.X >= width - edge)
+			return 1;
+		// Over the header row above the grid (‹ button left, › right).
+		if (point.Y < -8)
+		{
+			if (point.X < width * 0.35)
+				return -1;
+			if (point.X > width * 0.65)
+				return 1;
+		}
+		return 0;
 	}
 
 	private void PositionFloating()
@@ -1503,6 +2346,8 @@ internal sealed class SlotDragController
 
 	private void EndDrag(bool commit)
 	{
+		_edgeTimer?.Cancel();
+		_edgeDirection = 0;
 		var source = _pressSlot;
 		var hover = _hover;
 		_dragging = false;
