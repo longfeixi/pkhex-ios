@@ -330,6 +330,95 @@ public static class Names
 		return true;
 	}
 
+	/// <summary>One row of a move-record self-select list （加强/回忆）.</summary>
+	public sealed record MoveRecordEntry(int Index, ushort Move, bool Legal,
+		Func<bool> Get, Action<bool> Set);
+
+	/// <summary>
+	/// 加强招式记录器 rows (Z-A): every plus-record slot with its move,
+	/// whether it is legally obtainable for this Pokémon (same rule as
+	/// 一键加强招式， computed by snapshot/apply/restore so nothing is
+	/// mutated), and get/set for the flag.
+	/// </summary>
+	public static List<MoveRecordEntry> PlusRecordEntries(PKM pk)
+	{
+		var entries = new List<MoveRecordEntry>();
+		if (pk is not IPlusRecord plus || pk.PersonalInfo is not IPermitPlus permit)
+			return entries;
+		int count = permit.PlusCountUsed;
+		var saved = new bool[count];
+		for (int i = 0; i < count; i++)
+			saved[i] = plus.GetMovePlusFlag(i);
+		ApplyLegalPlusFlags(pk);
+		var legal = new bool[count];
+		for (int i = 0; i < count; i++)
+			legal[i] = plus.GetMovePlusFlag(i);
+		for (int i = 0; i < count; i++)
+			plus.SetMovePlusFlag(i, saved[i]);
+		var indexes = permit.PlusMoveIndexes;
+		for (int i = 0; i < count; i++)
+		{
+			int index = i;
+			entries.Add(new MoveRecordEntry(index, indexes[index], legal[index],
+				() => plus.GetMovePlusFlag(index),
+				v => plus.SetMovePlusFlag(index, v)));
+		}
+		return entries;
+	}
+
+	/// <summary>
+	/// 回忆招式自选 rows (non-ZA): TR record flags （剑盾/朱紫） or
+	/// move-shop purchased+mastered flags （阿尔宙斯）. Legal = the
+	/// species is permitted to learn it. Empty when the format has no
+	/// relearn record system.
+	/// </summary>
+	public static List<MoveRecordEntry> RelearnRecordEntries(PKM pk)
+	{
+		var entries = new List<MoveRecordEntry>();
+		if (pk is IMoveShop8Mastery shop)
+		{
+			var permit = shop.Permit;
+			var indexes = permit.RecordPermitIndexes;
+			for (int i = 0; i < permit.RecordCountUsed; i++)
+			{
+				int index = i;
+				entries.Add(new MoveRecordEntry(index, indexes[index],
+					permit.IsRecordPermitted(index),
+					() => shop.GetMasteredRecordFlag(index) || shop.GetPurchasedRecordFlag(index),
+					v =>
+					{
+						shop.SetPurchasedRecordFlag(index, v);
+						shop.SetMasteredRecordFlag(index, v);
+					}));
+			}
+		}
+		else if (pk is ITechRecord record)
+		{
+			var permit = record.Permit;
+			var indexes = permit.RecordPermitIndexes;
+			for (int i = 0; i < permit.RecordCountUsed; i++)
+			{
+				int index = i;
+				entries.Add(new MoveRecordEntry(index, indexes[index],
+					permit.IsRecordPermitted(index),
+					() => record.GetMoveRecordFlag(index),
+					v => record.SetMoveRecordFlag(index, v)));
+			}
+		}
+		return entries;
+	}
+
+	/// <summary>
+	/// Which stats can still be hyper-trained: a natural IV of 31 is
+	/// already maxed, so 极限特训 cannot be applied to it. Display
+	/// order H/A/B/C/D/S.
+	/// </summary>
+	public static bool[] HyperTrainableStats(PKM pk) =>
+	[
+		pk.IV_HP < 31, pk.IV_ATK < 31, pk.IV_DEF < 31,
+		pk.IV_SPA < 31, pk.IV_SPD < 31, pk.IV_SPE < 31,
+	];
+
 	/// <summary>
 	/// 一键回忆招式 (non-ZA): unlock everything relearnable in-game —
 	/// TR record flags (SwSh/SV), move-shop purchased+mastered flags
