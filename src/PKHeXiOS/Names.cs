@@ -1137,6 +1137,263 @@ public static class Names
 		}
 	}
 
+	// ---- 奖章 (ribbons, all generations) ----
+
+	/// <summary>One ribbon this PKM type can carry. Get/Set take the PKM so
+	/// legality probing can apply the ribbon to a clone. Count ribbons
+	/// (memory/contest counts) toggle between 0 and MaxCount.</summary>
+	public sealed record RibbonEntry(string Property, string Group,
+		Func<PKM, bool> Get, Action<PKM, bool> Set, int MaxCount = 0)
+	{
+		public bool IsCount => MaxCount > 0;
+		/// <summary>RibbonIcons key: property suffix lowercased.</summary>
+		public string IconKey => Property.StartsWith("RibbonCountG3", StringComparison.Ordinal)
+			? Property["RibbonCount".Length..].ToLowerInvariant() + "master"
+			: Property["Ribbon".Length..].ToLowerInvariant();
+	}
+
+	/// <summary>Localized ribbon display name (zh-Hans), property name fallback.</summary>
+	public static string RibbonName(string property)
+	{
+		try
+		{
+			if (Zh.Ribbons.GetNameSafe(property, out var name) && !string.IsNullOrEmpty(name))
+				return name;
+		}
+		catch { }
+		return property;
+	}
+
+	/// <summary>
+	/// Every ribbon (not mark) the PKM's format can store, grouped by the
+	/// generation that introduced it. A transferred Pokémon therefore lists
+	/// earlier-generation ribbons too (e.g. Emerald Mew in Gen8 keeps its
+	/// Gen3/4 event ribbons). Explicit IRibbonSet* interfaces instead of
+	/// reflection so iOS trimming cannot strip the accessors.
+	/// </summary>
+	public static List<RibbonEntry> RibbonEntries(PKM pk)
+	{
+		var list = new List<RibbonEntry>();
+		void Add<T>(string group, string property, Func<T, bool> get, Action<T, bool> set)
+			where T : class
+		{
+			if (pk is T)
+				list.Add(new RibbonEntry(property, group,
+					p => p is T t && get(t),
+					(p, v) => { if (p is T t) set(t, v); }));
+		}
+		void AddCount<T>(string group, string property, Func<T, byte> get,
+			Action<T, byte> set, int maxCount) where T : class
+		{
+			if (pk is T)
+				list.Add(new RibbonEntry(property, group,
+					p => p is T t && get(t) > 0,
+					(p, v) => { if (p is T t) set(t, v ? (byte)maxCount : (byte)0); },
+					maxCount));
+		}
+		Add<IRibbonSetCommon3>("第3世代", nameof(IRibbonSetCommon3.RibbonChampionG3), x => x.RibbonChampionG3, (x, v) => x.RibbonChampionG3 = v);
+		Add<IRibbonSetCommon3>("第3世代", nameof(IRibbonSetCommon3.RibbonArtist), x => x.RibbonArtist, (x, v) => x.RibbonArtist = v);
+		Add<IRibbonSetCommon3>("第3世代", nameof(IRibbonSetCommon3.RibbonEffort), x => x.RibbonEffort, (x, v) => x.RibbonEffort = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonEarth), x => x.RibbonEarth, (x, v) => x.RibbonEarth = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonNational), x => x.RibbonNational, (x, v) => x.RibbonNational = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonCountry), x => x.RibbonCountry, (x, v) => x.RibbonCountry = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonWorld), x => x.RibbonWorld, (x, v) => x.RibbonWorld = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonChampionBattle), x => x.RibbonChampionBattle, (x, v) => x.RibbonChampionBattle = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonChampionRegional), x => x.RibbonChampionRegional, (x, v) => x.RibbonChampionRegional = v);
+		Add<IRibbonSetEvent3>("第3世代", nameof(IRibbonSetEvent3.RibbonChampionNational), x => x.RibbonChampionNational, (x, v) => x.RibbonChampionNational = v);
+		Add<IRibbonSetUnique3>("第3世代", nameof(IRibbonSetUnique3.RibbonWinning), x => x.RibbonWinning, (x, v) => x.RibbonWinning = v);
+		Add<IRibbonSetUnique3>("第3世代", nameof(IRibbonSetUnique3.RibbonVictory), x => x.RibbonVictory, (x, v) => x.RibbonVictory = v);
+		AddCount<IRibbonSetOnly3>("第3世代", nameof(IRibbonSetOnly3.RibbonCountG3Cool), x => x.RibbonCountG3Cool, (x, v) => x.RibbonCountG3Cool = v, 4);
+		AddCount<IRibbonSetOnly3>("第3世代", nameof(IRibbonSetOnly3.RibbonCountG3Beauty), x => x.RibbonCountG3Beauty, (x, v) => x.RibbonCountG3Beauty = v, 4);
+		AddCount<IRibbonSetOnly3>("第3世代", nameof(IRibbonSetOnly3.RibbonCountG3Cute), x => x.RibbonCountG3Cute, (x, v) => x.RibbonCountG3Cute = v, 4);
+		AddCount<IRibbonSetOnly3>("第3世代", nameof(IRibbonSetOnly3.RibbonCountG3Smart), x => x.RibbonCountG3Smart, (x, v) => x.RibbonCountG3Smart = v, 4);
+		AddCount<IRibbonSetOnly3>("第3世代", nameof(IRibbonSetOnly3.RibbonCountG3Tough), x => x.RibbonCountG3Tough, (x, v) => x.RibbonCountG3Tough = v, 4);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonChampionSinnoh), x => x.RibbonChampionSinnoh, (x, v) => x.RibbonChampionSinnoh = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonAlert), x => x.RibbonAlert, (x, v) => x.RibbonAlert = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonShock), x => x.RibbonShock, (x, v) => x.RibbonShock = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonDowncast), x => x.RibbonDowncast, (x, v) => x.RibbonDowncast = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonCareless), x => x.RibbonCareless, (x, v) => x.RibbonCareless = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonRelax), x => x.RibbonRelax, (x, v) => x.RibbonRelax = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonSnooze), x => x.RibbonSnooze, (x, v) => x.RibbonSnooze = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonSmile), x => x.RibbonSmile, (x, v) => x.RibbonSmile = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonGorgeous), x => x.RibbonGorgeous, (x, v) => x.RibbonGorgeous = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonRoyal), x => x.RibbonRoyal, (x, v) => x.RibbonRoyal = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonGorgeousRoyal), x => x.RibbonGorgeousRoyal, (x, v) => x.RibbonGorgeousRoyal = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonFootprint), x => x.RibbonFootprint, (x, v) => x.RibbonFootprint = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonRecord), x => x.RibbonRecord, (x, v) => x.RibbonRecord = v);
+		Add<IRibbonSetCommon4>("第4世代", nameof(IRibbonSetCommon4.RibbonLegend), x => x.RibbonLegend, (x, v) => x.RibbonLegend = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonClassic), x => x.RibbonClassic, (x, v) => x.RibbonClassic = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonWishing), x => x.RibbonWishing, (x, v) => x.RibbonWishing = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonPremier), x => x.RibbonPremier, (x, v) => x.RibbonPremier = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonEvent), x => x.RibbonEvent, (x, v) => x.RibbonEvent = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonBirthday), x => x.RibbonBirthday, (x, v) => x.RibbonBirthday = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonSpecial), x => x.RibbonSpecial, (x, v) => x.RibbonSpecial = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonChampionWorld), x => x.RibbonChampionWorld, (x, v) => x.RibbonChampionWorld = v);
+		Add<IRibbonSetEvent4>("第4世代", nameof(IRibbonSetEvent4.RibbonSouvenir), x => x.RibbonSouvenir, (x, v) => x.RibbonSouvenir = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonAbility), x => x.RibbonAbility, (x, v) => x.RibbonAbility = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonAbilityGreat), x => x.RibbonAbilityGreat, (x, v) => x.RibbonAbilityGreat = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonAbilityDouble), x => x.RibbonAbilityDouble, (x, v) => x.RibbonAbilityDouble = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonAbilityMulti), x => x.RibbonAbilityMulti, (x, v) => x.RibbonAbilityMulti = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonAbilityPair), x => x.RibbonAbilityPair, (x, v) => x.RibbonAbilityPair = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonAbilityWorld), x => x.RibbonAbilityWorld, (x, v) => x.RibbonAbilityWorld = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3Cool), x => x.RibbonG3Cool, (x, v) => x.RibbonG3Cool = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3CoolSuper), x => x.RibbonG3CoolSuper, (x, v) => x.RibbonG3CoolSuper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3CoolHyper), x => x.RibbonG3CoolHyper, (x, v) => x.RibbonG3CoolHyper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3CoolMaster), x => x.RibbonG3CoolMaster, (x, v) => x.RibbonG3CoolMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3Beauty), x => x.RibbonG3Beauty, (x, v) => x.RibbonG3Beauty = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3BeautySuper), x => x.RibbonG3BeautySuper, (x, v) => x.RibbonG3BeautySuper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3BeautyHyper), x => x.RibbonG3BeautyHyper, (x, v) => x.RibbonG3BeautyHyper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3BeautyMaster), x => x.RibbonG3BeautyMaster, (x, v) => x.RibbonG3BeautyMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3Cute), x => x.RibbonG3Cute, (x, v) => x.RibbonG3Cute = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3CuteSuper), x => x.RibbonG3CuteSuper, (x, v) => x.RibbonG3CuteSuper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3CuteHyper), x => x.RibbonG3CuteHyper, (x, v) => x.RibbonG3CuteHyper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3CuteMaster), x => x.RibbonG3CuteMaster, (x, v) => x.RibbonG3CuteMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3Smart), x => x.RibbonG3Smart, (x, v) => x.RibbonG3Smart = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3SmartSuper), x => x.RibbonG3SmartSuper, (x, v) => x.RibbonG3SmartSuper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3SmartHyper), x => x.RibbonG3SmartHyper, (x, v) => x.RibbonG3SmartHyper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3SmartMaster), x => x.RibbonG3SmartMaster, (x, v) => x.RibbonG3SmartMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3Tough), x => x.RibbonG3Tough, (x, v) => x.RibbonG3Tough = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3ToughSuper), x => x.RibbonG3ToughSuper, (x, v) => x.RibbonG3ToughSuper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3ToughHyper), x => x.RibbonG3ToughHyper, (x, v) => x.RibbonG3ToughHyper = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG3ToughMaster), x => x.RibbonG3ToughMaster, (x, v) => x.RibbonG3ToughMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4Cool), x => x.RibbonG4Cool, (x, v) => x.RibbonG4Cool = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4CoolGreat), x => x.RibbonG4CoolGreat, (x, v) => x.RibbonG4CoolGreat = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4CoolUltra), x => x.RibbonG4CoolUltra, (x, v) => x.RibbonG4CoolUltra = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4CoolMaster), x => x.RibbonG4CoolMaster, (x, v) => x.RibbonG4CoolMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4Beauty), x => x.RibbonG4Beauty, (x, v) => x.RibbonG4Beauty = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4BeautyGreat), x => x.RibbonG4BeautyGreat, (x, v) => x.RibbonG4BeautyGreat = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4BeautyUltra), x => x.RibbonG4BeautyUltra, (x, v) => x.RibbonG4BeautyUltra = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4BeautyMaster), x => x.RibbonG4BeautyMaster, (x, v) => x.RibbonG4BeautyMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4Cute), x => x.RibbonG4Cute, (x, v) => x.RibbonG4Cute = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4CuteGreat), x => x.RibbonG4CuteGreat, (x, v) => x.RibbonG4CuteGreat = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4CuteUltra), x => x.RibbonG4CuteUltra, (x, v) => x.RibbonG4CuteUltra = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4CuteMaster), x => x.RibbonG4CuteMaster, (x, v) => x.RibbonG4CuteMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4Smart), x => x.RibbonG4Smart, (x, v) => x.RibbonG4Smart = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4SmartGreat), x => x.RibbonG4SmartGreat, (x, v) => x.RibbonG4SmartGreat = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4SmartUltra), x => x.RibbonG4SmartUltra, (x, v) => x.RibbonG4SmartUltra = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4SmartMaster), x => x.RibbonG4SmartMaster, (x, v) => x.RibbonG4SmartMaster = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4Tough), x => x.RibbonG4Tough, (x, v) => x.RibbonG4Tough = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4ToughGreat), x => x.RibbonG4ToughGreat, (x, v) => x.RibbonG4ToughGreat = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4ToughUltra), x => x.RibbonG4ToughUltra, (x, v) => x.RibbonG4ToughUltra = v);
+		Add<IRibbonSetUnique4>("第4世代", nameof(IRibbonSetUnique4.RibbonG4ToughMaster), x => x.RibbonG4ToughMaster, (x, v) => x.RibbonG4ToughMaster = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonChampionKalos), x => x.RibbonChampionKalos, (x, v) => x.RibbonChampionKalos = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonChampionG6Hoenn), x => x.RibbonChampionG6Hoenn, (x, v) => x.RibbonChampionG6Hoenn = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonBestFriends), x => x.RibbonBestFriends, (x, v) => x.RibbonBestFriends = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonTraining), x => x.RibbonTraining, (x, v) => x.RibbonTraining = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonBattlerSkillful), x => x.RibbonBattlerSkillful, (x, v) => x.RibbonBattlerSkillful = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonBattlerExpert), x => x.RibbonBattlerExpert, (x, v) => x.RibbonBattlerExpert = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonContestStar), x => x.RibbonContestStar, (x, v) => x.RibbonContestStar = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonMasterCoolness), x => x.RibbonMasterCoolness, (x, v) => x.RibbonMasterCoolness = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonMasterBeauty), x => x.RibbonMasterBeauty, (x, v) => x.RibbonMasterBeauty = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonMasterCuteness), x => x.RibbonMasterCuteness, (x, v) => x.RibbonMasterCuteness = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonMasterCleverness), x => x.RibbonMasterCleverness, (x, v) => x.RibbonMasterCleverness = v);
+		Add<IRibbonSetCommon6>("第6世代", nameof(IRibbonSetCommon6.RibbonMasterToughness), x => x.RibbonMasterToughness, (x, v) => x.RibbonMasterToughness = v);
+		AddCount<IRibbonSetMemory6>("第6世代", nameof(IRibbonSetMemory6.RibbonCountMemoryContest), x => x.RibbonCountMemoryContest, (x, v) => x.RibbonCountMemoryContest = v, 40);
+		AddCount<IRibbonSetMemory6>("第6世代", nameof(IRibbonSetMemory6.RibbonCountMemoryBattle), x => x.RibbonCountMemoryBattle, (x, v) => x.RibbonCountMemoryBattle = v, 8);
+		Add<IRibbonSetCommon7>("第7世代", nameof(IRibbonSetCommon7.RibbonChampionAlola), x => x.RibbonChampionAlola, (x, v) => x.RibbonChampionAlola = v);
+		Add<IRibbonSetCommon7>("第7世代", nameof(IRibbonSetCommon7.RibbonBattleRoyale), x => x.RibbonBattleRoyale, (x, v) => x.RibbonBattleRoyale = v);
+		Add<IRibbonSetCommon7>("第7世代", nameof(IRibbonSetCommon7.RibbonBattleTreeGreat), x => x.RibbonBattleTreeGreat, (x, v) => x.RibbonBattleTreeGreat = v);
+		Add<IRibbonSetCommon7>("第7世代", nameof(IRibbonSetCommon7.RibbonBattleTreeMaster), x => x.RibbonBattleTreeMaster, (x, v) => x.RibbonBattleTreeMaster = v);
+		Add<IRibbonSetCommon8>("第8世代", nameof(IRibbonSetCommon8.RibbonChampionGalar), x => x.RibbonChampionGalar, (x, v) => x.RibbonChampionGalar = v);
+		Add<IRibbonSetCommon8>("第8世代", nameof(IRibbonSetCommon8.RibbonTowerMaster), x => x.RibbonTowerMaster, (x, v) => x.RibbonTowerMaster = v);
+		Add<IRibbonSetCommon8>("第8世代", nameof(IRibbonSetCommon8.RibbonMasterRank), x => x.RibbonMasterRank, (x, v) => x.RibbonMasterRank = v);
+		Add<IRibbonSetCommon8>("第8世代", nameof(IRibbonSetCommon8.RibbonTwinklingStar), x => x.RibbonTwinklingStar, (x, v) => x.RibbonTwinklingStar = v);
+		Add<IRibbonSetCommon8>("第8世代", nameof(IRibbonSetCommon8.RibbonHisui), x => x.RibbonHisui, (x, v) => x.RibbonHisui = v);
+		Add<IRibbonSetCommon9>("第9世代", nameof(IRibbonSetCommon9.RibbonChampionPaldea), x => x.RibbonChampionPaldea, (x, v) => x.RibbonChampionPaldea = v);
+		Add<IRibbonSetCommon9>("第9世代", nameof(IRibbonSetCommon9.RibbonOnceInALifetime), x => x.RibbonOnceInALifetime, (x, v) => x.RibbonOnceInALifetime = v);
+		Add<IRibbonSetCommon9>("第9世代", nameof(IRibbonSetCommon9.RibbonPartner), x => x.RibbonPartner, (x, v) => x.RibbonPartner = v);
+		return list;
+	}
+
+	/// <summary>
+	/// Which ribbons this Pokémon can legally carry, per PKHeX.Core's own
+	/// RibbonVerifier: probe each ribbon on a clone (set it, ask the
+	/// verifier whether that ribbon is flagged invalid). This accounts for
+	/// origin generation, transfers and GO origin exactly like legality
+	/// checking does. A second pass with all first-pass legal ribbons set
+	/// resolves deadlock ribbons (e.g. Contest Star needs the five Master
+	/// ribbons). Returns legal property names.
+	/// </summary>
+	public static HashSet<string> LegalRibbons(PKM pk, List<RibbonEntry> entries)
+	{
+		var legal = new HashSet<string>();
+		try
+		{
+			var la = new LegalityAnalysis(pk);
+			var enc = la.EncounterMatch;
+			var history = la.Info.EvoChainsAllGens;
+			bool Probe(RibbonEntry entry, Action<PKM>? alsoSet)
+			{
+				var clone = pk.Clone();
+				alsoSet?.Invoke(clone);
+				entry.Set(clone, true);
+				var args = new RibbonVerifierArguments(clone, enc, history);
+				Span<RibbonResult> results = stackalloc RibbonResult[RibbonVerifier.MaxRibbonCount];
+				int count = RibbonVerifier.GetRibbonResults(args, results);
+				// Gen3 contest counts report under the Gen4 property name
+				// (RibbonCountG3Cool -> RibbonG3Cool) in RibbonResult.
+				string alt = entry.Property.StartsWith("RibbonCountG3", StringComparison.Ordinal)
+					? "RibbonG3" + entry.Property["RibbonCountG3".Length..]
+					: entry.Property;
+				for (int i = 0; i < count; i++)
+				{
+					if (!results[i].IsMissing
+						&& (results[i].PropertyName == entry.Property
+							|| results[i].PropertyName == alt))
+						return false;
+				}
+				return true;
+			}
+			foreach (var entry in entries)
+			{
+				try { if (Probe(entry, null)) legal.Add(entry.Property); }
+				catch { /* unprobeable = not vouched legal */ }
+			}
+			var firstPass = entries.Where(e => legal.Contains(e.Property)).ToList();
+			foreach (var entry in entries)
+			{
+				if (legal.Contains(entry.Property))
+					continue;
+				try
+				{
+					if (Probe(entry, clone =>
+					{
+						foreach (var other in firstPass)
+							other.Set(clone, true);
+					}))
+						legal.Add(entry.Property);
+				}
+				catch { }
+			}
+		}
+		catch { /* unknown encounter: no ribbon can be vouched legal */ }
+		return legal;
+	}
+
+	/// <summary>获得全部： set every legally-obtainable ribbon, clear illegal
+	/// ones (marks untouched). Returns ribbons now set.</summary>
+	public static int ApplyAllLegalRibbons(PKM pk)
+	{
+		var entries = RibbonEntries(pk);
+		var legal = LegalRibbons(pk, entries);
+		int set = 0;
+		foreach (var entry in entries)
+		{
+			bool on = legal.Contains(entry.Property);
+			entry.Set(pk, on);
+			if (on)
+				set++;
+		}
+		return set;
+	}
+
+	/// <summary>全部清除： remove every ribbon (marks untouched).</summary>
+	public static void ClearAllRibbons(PKM pk)
+	{
+		foreach (var entry in RibbonEntries(pk))
+			entry.Set(pk, false);
+	}
+
 	public static bool CanLearn(bool[] learnable, ushort move)
 		=> move < learnable.Length && learnable[move];
 
