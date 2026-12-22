@@ -42,7 +42,7 @@ public sealed class EditPage : ContentPage
 		Title = Names.Species(_pk.Species);
 		Ui.ApplyPageTheme(this);
 
-		_headerSprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, 72);
+		_headerSprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, 72, _pk.Form);
 		_headerName = Ui.Label("", 22, bold: true);
 		_headerSub = Ui.Label("", 13, color: Ui.Sub);
 		var headerTexts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
@@ -507,7 +507,7 @@ public sealed class EditPage : ContentPage
 
 	private async Task ReloadSprite()
 	{
-		var fresh = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, 72);
+		var fresh = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, 72, _pk.Form);
 		// SpriteImage loads async into itself; mirror by swapping source later.
 		await Task.Delay(50);
 		_headerSprite.Source = fresh.Source;
