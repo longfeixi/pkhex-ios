@@ -212,8 +212,17 @@ public static class Ui
 			return SpriteImage(null, size);
 		string suffix = shiny ? "s" : "";
 		string normal = $"sprites/{species}{suffix}.png";
-		if (species == 670 && form == 5)
-			return SpriteImage($"sprites/670-5{suffix}.png", size, normal);
+		// Form sprites: original PKHeX b_{id}-{form} artwork embedded
+		// (Eternal Floette 670-5, megas, regionals, etc.) so every form
+		// matches its original instead of the base form.
+		if (form > 0 && FormSprites.Base64.TryGetValue($"{species}-{form}{suffix}", out var b64))
+		{
+			var img = SpriteImage(null, size);
+			img.Source = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b64)));
+			return img;
+		}
+		if (form > 0)
+			return SpriteImage($"sprites/{species}-{form}{suffix}.png", size, normal);
 		return SpriteImage(normal, size);
 	}
 
