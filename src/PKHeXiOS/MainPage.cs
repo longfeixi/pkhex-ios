@@ -1,3 +1,4 @@
+using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Devices;
 using PKHeX.Core;
 #if IOS
@@ -1092,7 +1093,7 @@ public sealed class SettingsView : ContentView
 		_layout.Add(appearance);
 		_layout.Add(Ui.ValueRow("语言", "简体中文", () => Task.CompletedTask));
 
-		_layout.Add(Ui.Label("PKHeX iOS v0.2.3 · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
+		_layout.Add(Ui.Label($"PKHeX iOS v{AppInfo.Current.VersionString} · 基于 PKHeX.Core（GPL-3.0）\n导入时自动在 App 内备份原始存档。修改前请自行备份。", 12, color: Ui.Sub));
 	}
 
 	private Border EntryRow(string label, string value, Action<string> set, Keyboard? keyboard = null)
