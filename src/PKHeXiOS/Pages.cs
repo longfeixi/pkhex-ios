@@ -16,6 +16,7 @@ public static class Flows
 				FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
 				{
 					{ DevicePlatform.iOS, new[] { "public.data" } },
+					{ DevicePlatform.Android, new[] { "*/*" } },
 				}),
 			});
 			if (result is null)
@@ -422,20 +423,22 @@ public sealed class DatabaseView : ContentView
 		foreach (var enc in results)
 		{
 			var captured = enc;
-			var title = $"{Names.Species(enc.Species)}{(enc.Shiny == Shiny.Never ? "" : enc.Shiny == Shiny.Random ? " ☆" : " ★")}";
+			bool alpha = Names.IsAlphaEncounter(enc);
+			var title = $"{Names.Species(enc.Species)}{(enc.Shiny == Shiny.Never ? "" : enc.Shiny == Shiny.Random ? " ☆" : " ★")}{(alpha ? " · 头目" : "")}";
 			var subtitle = string.Join("\n", Names.EncounterDetailLines(enc));
 			_list.Add(ResultCard(enc.Species, enc.Shiny is Shiny.Always or Shiny.AlwaysStar or Shiny.AlwaysSquare, title, subtitle, async () =>
 			{
 				try
 				{
 					var pk = captured.ConvertToPKM(SaveSession.EnsureLoaded());
+					Names.ApplyEncounterAlpha(pk, captured);
 					await Flows.EditNewAsync(_page, pk);
 				}
 				catch (Exception ex)
 				{
 					await _page.DisplayAlert("生成失败", ex.Message, "好");
 				}
-			}));
+			}, alpha));
 		}
 	}
 
@@ -456,24 +459,26 @@ public sealed class DatabaseView : ContentView
 		foreach (var gift in matches)
 		{
 			var captured = gift;
-			var title = $"{Names.Species(gift.Species)}{(gift.Shiny == Shiny.Never ? "" : gift.Shiny == Shiny.Random ? " ☆" : " ★")}";
+			bool alpha = Names.IsAlphaEncounter(gift);
+			var title = $"{Names.Species(gift.Species)}{(gift.Shiny == Shiny.Never ? "" : gift.Shiny == Shiny.Random ? " ☆" : " ★")}{(alpha ? " · 头目" : "")}";
 			var subtitle = string.Join("\n", Names.GiftDetailLines(gift));
 			_list.Add(ResultCard(gift.Species, gift.Shiny is Shiny.Always or Shiny.AlwaysStar or Shiny.AlwaysSquare, title, subtitle, async () =>
 			{
 				try
 				{
 					var pk = captured.ConvertToPKM(SaveSession.EnsureLoaded());
+					Names.ApplyEncounterAlpha(pk, captured);
 					await Flows.EditNewAsync(_page, pk);
 				}
 				catch (Exception ex)
 				{
 					await _page.DisplayAlert("生成失败", ex.Message, "好");
 				}
-			}));
+			}, alpha));
 		}
 	}
 
-	private Border ResultCard(ushort species, bool shiny, string title, string subtitle, Func<Task> onGenerate)
+	private Border ResultCard(ushort species, bool shiny, string title, string subtitle, Func<Task> onGenerate, bool alpha = false)
 	{
 		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
 		texts.Add(Ui.Label(title, 16, bold: true));
@@ -496,7 +501,14 @@ public sealed class DatabaseView : ContentView
 			},
 			ColumnSpacing = 12,
 		};
-		grid.Add(Ui.PokemonSprite(species, shiny, 56), 0, 0);
+		var spriteArea = new Grid { WidthRequest = 56, HeightRequest = 56 };
+		var sprite = Ui.PokemonSprite(species, shiny, 56);
+		sprite.HorizontalOptions = LayoutOptions.Center;
+		sprite.VerticalOptions = LayoutOptions.Center;
+		spriteArea.Add(sprite);
+		if (alpha)
+			spriteArea.Add(BadgeIcons.BadgeImage(BadgeIcons.Alpha));
+		grid.Add(spriteArea, 0, 0);
 		grid.Add(texts, 1, 0);
 		grid.Add(generate, 2, 0);
 		return Ui.CardView(grid, 12);
