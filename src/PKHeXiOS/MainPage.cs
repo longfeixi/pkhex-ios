@@ -661,32 +661,48 @@ public sealed class BoxesView : ContentView
 		return pk.Form > 0 ? $"{gender} · {Names.FormName(pk.Species, pk.Form, pk.Context)}" : gender;
 	}
 
-	/// <summary>Per-version marker row, shown automatically for the matching game.</summary>
+	/// <summary>
+	/// Per-version marker row, following the CURRENT save's game (like
+	/// the corner badge): alpha in Arceus/Z-A, dynamax in SwSh, tera
+	/// type in SV — an alpha transferred into SV shows 太晶属性 here.
+	/// </summary>
 	private static (string Caption, View Value)? VersionMarker(PKM pk)
 	{
-		if (pk.Context is EntityContext.Gen8a or EntityContext.Gen9a
-			&& pk is IAlphaReadOnly { IsAlpha: true })
-			return ("头目", TextValue("头目宝可梦"));
-		if (pk.Context == EntityContext.Gen8 && pk is IDynamaxLevel dyna)
+		var context = SaveSession.Save?.Version.Context ?? pk.Context;
+		switch (Names.CornerBadge(context, pk))
 		{
-			bool gmax = pk is IGigantamaxReadOnly { CanGigantamax: true };
-			if (dyna.DynamaxLevel > 0 || gmax)
-				return ("极巨化", TextValue($"极巨化等级 {dyna.DynamaxLevel}{(gmax ? " · 超极巨化" : "")}"));
-		}
-		if (pk.Context == EntityContext.Gen9 && pk is ITeraType tera)
-		{
-			int type = (byte)tera.TeraType;
-			var name = type == TeraTypeUtil.Stellar ? "星晶" : Names.TypeName(type);
-			if (BadgeIcons.Gem(type) is { } gem)
+			case Names.CornerBadgeKind.Alpha:
+				return ("头目", TextValue("头目宝可梦"));
+			case Names.CornerBadgeKind.Dynamax:
 			{
-				var image = BadgeIcons.BadgeImage(gem);
-				image.HorizontalOptions = LayoutOptions.Start;
-				image.VerticalOptions = LayoutOptions.Center;
-				return ("太晶属性", SpriteValue(image, name));
+				bool gmax = pk is IGigantamaxReadOnly { CanGigantamax: true };
+				int level = pk is IDynamaxLevel dyna ? dyna.DynamaxLevel : 0;
+				return ("极巨化", TextValue($"极巨化等级 {level}{(gmax ? " · 超极巨化" : "")}"));
 			}
-			return ("太晶属性", TextValue(name));
+			case Names.CornerBadgeKind.Tera:
+			{
+				int type = pk is ITeraType tera
+					? (byte)tera.TeraType
+					: SafeType1(pk);
+				var name = type == TeraTypeUtil.Stellar ? "星晶" : Names.TypeName(type);
+				if (BadgeIcons.Gem(type) is { } gem)
+				{
+					var image = BadgeIcons.BadgeImage(gem);
+					image.HorizontalOptions = LayoutOptions.Start;
+					image.VerticalOptions = LayoutOptions.Center;
+					return ("太晶属性", SpriteValue(image, name));
+				}
+				return ("太晶属性", TextValue(name));
+			}
+			default:
+				return null;
 		}
-		return null;
+	}
+
+	private static int SafeType1(PKM pk)
+	{
+		try { return pk.PersonalInfo.Type1; }
+		catch { return 0; }
 	}
 
 	private static string MetText(PKM pk)
@@ -1114,9 +1130,10 @@ internal static class ScrollLock
 /// Uniform-size corner badges for box/party/detail sprites.
 /// Shiny top-left: original PKHeX rare_icon.png （星闪） / rare_icon_2.png
 /// （方闪， ShinyXor == 0), same rendered size as the top-right badge.
-/// Top-right: original PKHeX icons, shown automatically per game —
-/// alpha （头目， Arceus/Z-A, IsAlpha only), dynamax (SwSh,
-/// DynamaxLevel &gt; 0 or Gigantamax), tera type gem (SV).
+/// Top-right: original PKHeX icons, following the CURRENT save's
+/// game (Names.CornerBadge) — alpha （头目） in Arceus/Z-A, dynamax
+/// in SwSh, tera type gem in SV. An alpha transferred into SV
+/// therefore shows the tera gem, not the alpha icon.
 /// Icons are small PNGs embedded as base64 so the change stays text-only:
 /// rare_icon.png / rare_icon_2.png / alpha_alt.png / dyna.png (20px,
 /// nearest-upscaled to 60px) and gem_00..17 + gem_99 stellar (60px,
@@ -1167,19 +1184,25 @@ internal static class BadgeIcons
 		InputTransparent = true,
 	};
 
-	/// <summary>Top-right badge for this Pokémon's game, or null.</summary>
+	/// <summary>Top-right badge for the current save's game, or null.</summary>
 	public static ImageSource? TopRight(PKM pk)
 	{
-		if (pk.Context is EntityContext.Gen8a or EntityContext.Gen9a
-			&& pk is IAlphaReadOnly { IsAlpha: true })
-			return Alpha;
-		if (pk.Context == EntityContext.Gen8
-			&& (pk is IGigantamaxReadOnly { CanGigantamax: true }
-				|| pk is IDynamaxLevel { DynamaxLevel: > 0 }))
-			return Dyna;
-		if (pk.Context == EntityContext.Gen9 && pk is ITeraType tera)
-			return Gem((byte)tera.TeraType);
-		return null;
+		var context = SaveSession.Save?.Version.Context ?? pk.Context;
+		return Names.CornerBadge(context, pk) switch
+		{
+			Names.CornerBadgeKind.Alpha => Alpha,
+			Names.CornerBadgeKind.Dynamax => Dyna,
+			Names.CornerBadgeKind.Tera => Gem(pk is ITeraType tera
+				? (byte)tera.TeraType
+				: SafeType1(pk)),
+			_ => null,
+		};
+	}
+
+	private static int SafeType1(PKM pk)
+	{
+		try { return pk.PersonalInfo.Type1; }
+		catch { return 0; }
 	}
 
 	/// <summary>Add shiny (top-left) + per-version (top-right) badges to a sprite grid.</summary>
