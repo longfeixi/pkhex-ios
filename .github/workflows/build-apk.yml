@@ -1,0 +1,85 @@
+name: Build signed APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - '.github/workflows/build-apk.yml'
+permissions:
+  contents: write
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup .NET 10.0.401
+        uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: '10.0.401'
+      - name: Install MAUI Android workload (pinned set)
+        run: dotnet workload install maui-android --version 10.0.401
+      - name: Install Android SDK dependencies
+        run: >
+          dotnet build src/PKHeXiOS/PKHeXiOS.csproj
+          -t:InstallAndroidDependencies
+          -f net10.0-android
+          -p:AndroidSdkDirectory=$ANDROID_HOME
+          -p:AcceptAndroidSDKLicenses=true
+      - name: Download sprites (PokeAPI, failure-tolerant)
+        run: |
+          set +e
+          RAW=src/PKHeXiOS/Resources/Raw
+          mkdir -p "$RAW/sprites" "$RAW/items"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/PokeAPI/sprites.git /tmp/pokeapi-sprites
+          if [ -d /tmp/pokeapi-sprites ]; then
+            cd /tmp/pokeapi-sprites
+            git sparse-checkout set --no-cone 'sprites/pokemon/*.png' 'sprites/pokemon/shiny/*.png' 'sprites/items/*.png'
+            cd "$GITHUB_WORKSPACE"
+            for id in $(seq 1 1025); do
+              cp "/tmp/pokeapi-sprites/sprites/pokemon/$id.png" "$RAW/sprites/$id.png" 2>/dev/null
+              cp "/tmp/pokeapi-sprites/sprites/pokemon/shiny/$id.png" "$RAW/sprites/${id}s.png" 2>/dev/null
+            done
+            cp /tmp/pokeapi-sprites/sprites/items/*.png "$RAW/items/" 2>/dev/null
+          fi
+          echo "pokemon sprites: $(ls "$RAW/sprites" | wc -l)"
+          echo "item sprites: $(ls "$RAW/items" | wc -l)"
+          exit 0
+      - name: Generate signing keystore (throwaway, per-run)
+        run: |
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/pkhex.keystore" -alias pkhex -keyalg RSA -keysize 2048 -validity 10000 -storepass pkhex-android -keypass pkhex-android -dname "CN=PKHeX, O=XKL, C=CN"
+      - name: Publish signed APK
+        run: >
+          dotnet publish src/PKHeXiOS/PKHeXiOS.csproj
+          -f net10.0-android
+          -c Release
+          -p:AndroidPackageFormat=apk
+          -p:PublishTrimmed=false
+          -p:AndroidKeyStore=true
+          -p:AndroidSigningKeyStore=$RUNNER_TEMP/pkhex.keystore
+          -p:AndroidSigningKeyAlias=pkhex
+          -p:AndroidSigningKeyPass=pkhex-android
+          -p:AndroidSigningStorePass=pkhex-android
+      - name: Locate APK
+        run: find src/PKHeXiOS/bin -name '*-Signed.apk' -exec ls -lh {} \;
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PKHeX-android-apk
+          path: '**/*-Signed.apk'
+          if-no-files-found: error
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=$(find src/PKHeXiOS/bin -name '*-Signed.apk' | head -1)
+          cp "$APK" PKHeX-android.apk
+          gh release create "apk-build-${{ github.run_number }}" PKHeX-android.apk --title "PKHeX Android build ${{ github.run_number }}" --notes "Signed APK for direct install. Uninstall previous build before installing a newer one."
