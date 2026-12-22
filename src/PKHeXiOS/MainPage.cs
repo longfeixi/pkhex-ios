@@ -17,6 +17,10 @@ public sealed class MainPage : ContentPage
 	private int _tab;
 	private BoxesView? _boxView;
 	private PartyView? _partyView;
+	// Cached like box/party: database tab/filters/search/results must
+	// survive leaving to another bottom tab and coming back; only the
+	// 手动重置 button on the database page clears them.
+	private DatabaseView? _databaseView;
 
 	private static readonly string[] TabNames = ["盒子", "队伍", "数据库", "背包", "设置"];
 
@@ -103,7 +107,7 @@ public sealed class MainPage : ContentPage
 			{
 				0 => _boxView ??= new BoxesView(this),
 				1 => _partyView ??= new PartyView(this),
-				2 => new DatabaseView(this),
+				2 => _databaseView ??= new DatabaseView(this),
 				3 => new BagView(this),
 				_ => new SettingsView(this, () =>
 				{
