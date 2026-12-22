@@ -23,6 +23,10 @@ public static class Ui
 	public static readonly (Color Light, Color Dark) Line = (Color.FromArgb("#DEE4EE"), Color.FromArgb("#34415C"));
 	public static readonly (Color Light, Color Dark) Text = (Color.FromArgb("#181E2C"), Color.FromArgb("#F0F4FF"));
 	public static readonly (Color Light, Color Dark) Sub = (Color.FromArgb("#6E7890"), Color.FromArgb("#96A3BE"));
+	// Row tints: legally obtainable / learnable = light green,
+	// illegal / not learnable = light red (marks + move record lists).
+	public static readonly (Color Light, Color Dark) LegalBg = (Color.FromArgb("#D9F2DF"), Color.FromArgb("#173D24"));
+	public static readonly (Color Light, Color Dark) IllegalBg = (Color.FromArgb("#FBE0E0"), Color.FromArgb("#4A1E22"));
 
 	public static T Themed<T>(this T view, BindableProperty property, (Color Light, Color Dark) colors)
 		where T : BindableObject
