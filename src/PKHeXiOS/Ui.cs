@@ -289,6 +289,12 @@ public sealed class ValueBar : ContentView
 	/// </summary>
 	public Func<int>? DynamicMax { get; set; }
 
+	/// <summary>
+	/// False locks the bar against tap/drag (hyper-trained IV fixed at
+	/// 31 until 极限特训 is cancelled). Display value is unaffected.
+	/// </summary>
+	public bool Editable { get; set; } = true;
+
 	private int EffectiveMax => DynamicMax is null
 		? _max
 		: Math.Clamp(DynamicMax(), _min, _max);
@@ -370,6 +376,8 @@ public sealed class ValueBar : ContentView
 
 	private void SetFromDrag(int newValue)
 	{
+		if (!Editable)
+			return;
 		int before = _value;
 		Value = newValue;
 		if (_value != before)
