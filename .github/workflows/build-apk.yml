@@ -60,6 +60,7 @@ jobs:
           -c Release
           -p:AndroidPackageFormat=apk
           -p:PublishTrimmed=false
+          -p:RunAOTCompilation=false
           -p:AndroidKeyStore=true
           -p:AndroidSigningKeyStore=$RUNNER_TEMP/pkhex.keystore
           -p:AndroidSigningKeyAlias=pkhex
