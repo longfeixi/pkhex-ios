@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net10.0-ios</TargetFramework>
+		<TargetFrameworks>net10.0-ios;net10.0-android</TargetFrameworks>
 		<OutputType>Exe</OutputType>
 		<RootNamespace>PKHeXiOS</RootNamespace>
 		<UseMaui>true</UseMaui>
@@ -9,17 +9,19 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 
-		<!-- Display name -->
-		<ApplicationTitle>PKHeX iOS</ApplicationTitle>
+		<!-- Display name (per platform) -->
+		<ApplicationTitle Condition="'$(TargetFramework)' == 'net10.0-ios'">PKHeX iOS</ApplicationTitle>
+		<ApplicationTitle Condition="'$(TargetFramework)' == 'net10.0-android'">PKHeX</ApplicationTitle>
 
 		<!-- App Identifier -->
 		<ApplicationId>com.xkl.pkhexios</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>0.2.4</ApplicationDisplayVersion>
-		<ApplicationVersion>6</ApplicationVersion>
+		<ApplicationDisplayVersion>0.2.5</ApplicationDisplayVersion>
+		<ApplicationVersion>7</ApplicationVersion>
 
-		<SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
+		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">24.0</SupportedOSPlatformVersion>
 
 		<!-- Legality fix (v2.2): on device every legality check reported
 		     "非法：内部错误" (PKHeX.Core LegalityCheckResultCode.Error),
@@ -35,16 +37,16 @@
 		<!-- Custom LaunchScreen.storyboard replaces the MAUI splash;
 		     make sure no generated MauiSplash storyboard/plist can
 		     override UILaunchStoryboardName. -->
-		<EnableMauiSplashScreenProcessing>false</EnableMauiSplashScreenProcessing>
-		<EnableBlankMauiSplashScreen>false</EnableBlankMauiSplashScreen>
+		<EnableMauiSplashScreenProcessing Condition="'$(TargetFramework)' == 'net10.0-ios'">false</EnableMauiSplashScreenProcessing>
+		<EnableBlankMauiSplashScreen Condition="'$(TargetFramework)' == 'net10.0-ios'">false</EnableBlankMauiSplashScreen>
 
 		<!-- Run our icon/splash generation before bundle resources and
 		     image assets are collected (same hooks the resizetizer uses). -->
-		<CollectBundleResourcesDependsOn>
+		<CollectBundleResourcesDependsOn Condition="'$(TargetFramework)' == 'net10.0-ios'">
 			$(CollectBundleResourcesDependsOn);
 			GenerateAppIconAndSplash;
 		</CollectBundleResourcesDependsOn>
-		<CompileImageAssetsDependsOn>
+		<CompileImageAssetsDependsOn Condition="'$(TargetFramework)' == 'net10.0-ios'">
 			$(CompileImageAssetsDependsOn);
 			GenerateAppIconAndSplash;
 		</CompileImageAssetsDependsOn>
@@ -70,6 +72,16 @@
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
 	</ItemGroup>
 
+	<!-- Android only: standard MAUI icon/splash from the same SVG design
+	     as the iOS icon. iOS keeps the build-time PNG generation below
+	     (the resizetizer output never reached the v2.1 IPA). -->
+	<ItemGroup Condition="'$(TargetFramework)' == 'net10.0-android'">
+		<MauiIcon Include="Resources\AppIcon\appicon.svg"
+			ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#16233F" />
+		<MauiSplashScreen Include="Resources\AppIcon\appiconfg.svg"
+			Color="#16233F" BaseSize="128,128" />
+	</ItemGroup>
+
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
 		<!-- PKHeX.Core: net10.0, GPL-3.0-or-later, https://github.com/kwsch/PKHeX -->
@@ -82,6 +94,7 @@
 	     bundle. No Inputs/Outputs: the item registrations below must
 	     happen on every build, including incremental ones. -->
 	<Target Name="GenerateAppIconAndSplash"
+		Condition="'$(TargetFramework)' == 'net10.0-ios'"
 		BeforeTargets="CollectBundleResources;CompileImageAssets;CompileInterfaceDefinitions;PrepareForBuild">
 		<PropertyGroup>
 			<_GeneratedIconDir>$(IntermediateOutputPath)generated-icons/</_GeneratedIconDir>
