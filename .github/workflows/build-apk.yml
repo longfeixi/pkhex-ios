@@ -28,7 +28,7 @@ jobs:
       - name: Install MAUI Android workload (pinned set)
         run: dotnet workload install maui-android --version 10.0.401
       - name: Install Android SDK dependencies
-        run:yes|$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager--licenses||true
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
       - name: Download sprites (PokeAPI, failure-tolerant)
         run: |
           set +e
