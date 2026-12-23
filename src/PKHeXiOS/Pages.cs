@@ -113,12 +113,11 @@ public static class Flows
 		var pk = SaveSession.SafeGetSlot(slot);
 		if (pk is null)
 			return;
-		var current = slot;
 		await page.Navigation.PushAsync(new EditPage(pk, slot.IsParty ? "保存到队伍" : "写入盒子", edited =>
 		{
-			SaveSession.SetSlot(current, edited);
+			SaveSession.SetSlot(slot, edited);
 			return Task.FromResult(true);
-		}, slot.IsParty, slot, changed => current = changed));
+		}, slot.IsParty));
 	}
 
 	/// <summary>

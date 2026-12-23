@@ -178,12 +178,9 @@ public static class SaveSession
 
 		if (sav is null)
 		{
-			var binNote = fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)
-				? "\n\n这个 .bin 文件能被选中，但内容不是可识别的完整存档（例如图鉴数据文件就不是存档本体）；.bin 存档本体（如 GameCube 记忆存档）是可以导入的。"
-				: "";
 			return "无法识别这个存档文件。\n\n" +
 				"请确认导入的是已解密的存档本体（例如 Switch 导出的 main 文件、" +
-				"3DS 用 Checkpoint/JKSV 导出的存档），而不是加密的原始数据或压缩包。" + binNote;
+				"3DS 用 Checkpoint/JKSV 导出的存档），而不是加密的原始数据或压缩包。";
 		}
 
 		if (!sav.IsVersionValid())

@@ -1,7 +1,4 @@
 using PKHeX.Core;
-#if IOS
-using UIKit;
-#endif
 
 namespace PKHeXiOS;
 
@@ -18,10 +15,6 @@ public sealed class EditPage : ContentPage
 	private PKM _pk;
 	private readonly Func<PKM, Task<bool>> _onSave;
 	private readonly bool _isParty;
-	private SlotRef? _slot;
-	private readonly Action<SlotRef>? _onSlotChanged;
-	private HorizontalStackLayout? _headerRow;
-	private string _headerSpriteKey = "";
 	private readonly VerticalStackLayout _content = new() { Spacing = 10, Padding = new Thickness(16, 8, 16, 16) };
 	private readonly HorizontalStackLayout _tabBar = new() { Spacing = 8, Padding = new Thickness(16, 8) };
 	private readonly Label _headerName;
@@ -44,13 +37,11 @@ public sealed class EditPage : ContentPage
 	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "初训家·杂项"];
 	private static readonly string[] StatNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 
-	public EditPage(PKM pk, string saveLabel, Func<PKM, Task<bool>> onSave, bool isParty = false, SlotRef? slot = null, Action<SlotRef>? onSlotChanged = null)
+	public EditPage(PKM pk, string saveLabel, Func<PKM, Task<bool>> onSave, bool isParty = false)
 	{
 		_pk = pk.Clone();
 		_onSave = onSave;
 		_isParty = isParty;
-		_slot = slot;
-		_onSlotChanged = onSlotChanged;
 		Title = Names.Species(_pk.Species);
 		Ui.ApplyPageTheme(this);
 
@@ -65,35 +56,10 @@ public sealed class EditPage : ContentPage
 		headerTexts.Add(_headerName);
 		headerTexts.Add(_headerSub);
 		var headerRow = new HorizontalStackLayout { Spacing = 12 };
-		_headerRow = headerRow;
 		headerRow.Add(_headerSprite);
 		headerRow.Add(headerTexts);
 		var header = Ui.CardView(headerRow, 12);
-		header.Margin = new Thickness(16, 10, 16, 0);
-		// Swipe the Pokémon card to switch within the same box/party:
-		// right swipe = next, left swipe = previous (empty slots skipped).
-		foreach (var dir in new[] { SwipeDirection.Right, SwipeDirection.Left })
-		{
-			var swipe = new SwipeGestureRecognizer { Direction = dir };
-			swipe.Swiped += (_, e) => SwitchSlot(e.Direction == SwipeDirection.Right ? 1 : -1);
-			header.GestureRecognizers.Add(swipe);
-		}
-#if IOS
-		// Native recognizers on the card view: MAUI swipe on a Border is
-		// swallowed by its children, so it never fired on device.
-		header.HandlerChanged += (_, _) =>
-		{
-			try
-			{
-				if (header.Handler?.PlatformView is UIView hv && hv.GestureRecognizers?.OfType<UISwipeGestureRecognizer>().Any() != true)
-				{
-					var right = new UISwipeGestureRecognizer(() => SwitchSlot(1)) { Direction = UISwipeGestureRecognizerDirection.Right };
-					var left = new UISwipeGestureRecognizer(() => SwitchSlot(-1)) { Direction = UISwipeGestureRecognizerDirection.Left };
-					hv.AddGestureRecognizer(right); hv.AddGestureRecognizer(left);
-				}
-			} catch { }
-		};
-#endif
+		header.Margin = new Thickness(16, 12, 16, 0);
 
 		var cancel = Ui.Button("取消");
 		cancel.Clicked += async (_, _) => await Navigation.PopAsync();
@@ -162,72 +128,6 @@ public sealed class EditPage : ContentPage
 		ShowTab(0);
 	}
 
-	private void SwitchSlot(int delta)
-	{
-		if (_slot is not { } current)
-			return;
-		var sav = SaveSession.EnsureLoaded();
-		int count = current.IsParty ? sav.PartyCount : sav.BoxSlotCount;
-		for (int step = 1; step <= count; step++)
-		{
-			int next = current.Slot + delta * step;
-			if (next < 0 || next >= count)
-				return;
-			var candidate = new SlotRef(current.IsParty, current.Box, next);
-			if (SaveSession.SafeGetSlot(candidate) is { } pk)
-			{
-				_slot = candidate;
-				_onSlotChanged?.Invoke(candidate);
-				_pk = pk.Clone();
-				_legalizeNote = null;
-				Ui.Haptic();
-				RefreshHeader();
-				ShowTab(_tab);
-				return;
-			}
-		}
-	}
-
-#if IOS
-	private UINavigationController? NavController()
-	{
-		try
-		{
-			// MAUI Page handler PlatformView is a UIViewController, not a
-			// UIView — the old cast always failed, so pop stayed enabled.
-			if (Handler?.PlatformView is UIViewController vc)
-				return vc.NavigationController ?? vc as UINavigationController;
-			if (Handler?.PlatformView is UIView view)
-			{
-				for (var v = view; v is not null; v = v.Superview)
-					if (v.NextResponder is UIViewController c && c.NavigationController is { } n) return n;
-				var root = view.Window?.RootViewController;
-				return root as UINavigationController ?? root?.PresentedViewController as UINavigationController;
-			}
-		}
-		catch { }
-		return null;
-	}
-#endif
-
-	protected override void OnAppearing()
-	{
-		base.OnAppearing();
-		Ui.ApplyPageTheme(this);
-#if IOS
-		// No edge-swipe back on the editor; use the top-left back button.
-		try { if (NavController()?.InteractivePopGestureRecognizer is { } g) g.Enabled = false; } catch { }
-#endif
-	}
-
-	protected override void OnDisappearing()
-	{
-#if IOS
-		try { if (NavController()?.InteractivePopGestureRecognizer is { } g) g.Enabled = true; } catch { }
-#endif
-		base.OnDisappearing();
-	}
-
 	private void RefreshHeader()
 	{
 		var shiny = _pk.IsShiny ? " ★闪光" : "";
@@ -243,18 +143,6 @@ public sealed class EditPage : ContentPage
 		catch { }
 		_headerSub.Text = $"#{_pk.Species:0000} · {types} · Lv.{_pk.CurrentLevel} · 第 {_pk.Format} 世代";
 		Title = Names.Species(_pk.Species);
-		var key = $"{_pk.Species}-{_pk.Form}-{_pk.IsShiny}";
-		if (_headerRow is not null && key != _headerSpriteKey)
-		{
-			_headerSpriteKey = key;
-			var sprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
-			sprite.WidthRequest = HeaderSpriteSize;
-			sprite.HeightRequest = HeaderSpriteSize;
-			sprite.Aspect = Aspect.AspectFit;
-			sprite.VerticalOptions = LayoutOptions.Center;
-			if (_headerRow.Children.Count > 0)
-				_headerRow.Children[0] = sprite;
-		}
 	}
 
 	// ---- floating overlay (dropdowns) ----

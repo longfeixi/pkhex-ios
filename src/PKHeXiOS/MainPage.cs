@@ -17,7 +17,7 @@ namespace PKHeXiOS;
 public sealed class MainPage : ContentPage
 {
 	private readonly ContentView _content = new();
-	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0), HeightRequest = 76 };
+	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0, 20, 0, 26), HeightRequest = 86 };
 	private int _tab;
 	private BoxesView? _boxView;
 	private PartyView? _partyView;
@@ -31,12 +31,11 @@ public sealed class MainPage : ContentPage
 	public MainPage()
 	{
 		Title = "PKHeX iOS";
-		NavigationPage.SetHasNavigationBar(this, false);
 		Ui.ApplyPageTheme(this);
 		SaveSession.EnsureLoaded();
 
 		var navBorder = new Border { Content = _navBar, StrokeThickness = 0, Padding = 0 };
-		navBorder.BackgroundColor = Color.FromArgb("#D91B2436");
+		navBorder.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
 
 		var root = new Grid
 		{
@@ -87,22 +86,29 @@ public sealed class MainPage : ContentPage
 	private void ShowTab(int tab)
 	{
 		_tab = tab;
-		Ui.ApplyPageTheme(this);
-		_content.Padding = tab == 0 ? new Thickness(0) : new Thickness(0, 86, 0, 0);
 		_navBar.Children.Clear();
 		_navBar.ColumnDefinitions.Clear();
 		for (int i = 0; i < TabNames.Length; i++)
 		{
 			int index = i;
 			_navBar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-			var icons = new[] { "◉", "⬢", "▤", "⬣", "⚙" };
-			var stack = new VerticalStackLayout { Spacing = 1, Padding = new Thickness(0, 7, 0, 22), InputTransparent = true };
-			var icon = new Label { Text = icons[i], FontSize = 21, HorizontalTextAlignment = TextAlignment.Center, TextColor = Colors.White };
-			var label = new Label { Text = TabNames[i], FontSize = 12, HorizontalTextAlignment = TextAlignment.Center, TextColor = Colors.White };
-			stack.Add(icon); stack.Add(label);
-			var cell = new Border { Content = stack, StrokeThickness = 0, Padding = 0, BackgroundColor = i == tab ? Ui.Accent : Colors.Transparent };
-			var tap = new TapGestureRecognizer(); tap.Tapped += (_, _) => ShowTab(index); cell.GestureRecognizers.Add(tap);
-			_navBar.Add(cell, i, 0);
+			var button = new Button
+			{
+				Text = TabNames[i],
+				FontSize = 15,
+				FontAttributes = i == tab ? FontAttributes.Bold : FontAttributes.None,
+				BackgroundColor = Colors.Transparent,
+				HorizontalOptions = LayoutOptions.Fill,
+				VerticalOptions = LayoutOptions.Center,
+				HeightRequest = 40,
+				Padding = new Thickness(0),
+			};
+			if (i == tab)
+				button.TextColor = Ui.Accent;
+			else
+				button.Themed(Button.TextColorProperty, Ui.Sub);
+			button.Clicked += (_, _) => ShowTab(index);
+			_navBar.Add(button, i, 0);
 		}
 
 		try
@@ -183,15 +189,17 @@ public sealed class BoxesView : ContentView
 			ColumnDefinitions =
 			{
 				new ColumnDefinition(GridLength.Star),
-				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Auto),
 			},
 			ColumnSpacing = 8,
-			Padding = new Thickness(54, 102, 54, 4),
+			Padding = new Thickness(16, 10, 16, 8),
 		};
-		header.BackgroundColor = Colors.Transparent;
-		// Theme artwork already carries the PKHeX iOS logo; the two
-		// pill buttons sit centred under it at the same position for
-		// every game theme. Left is 导入存档, right is 导出存档.
+		header.Themed(VisualElement.BackgroundColorProperty, Ui.Bg);
+		var title = Ui.Label("PKHeX iOS", 24, bold: true);
+		title.LineBreakMode = LineBreakMode.NoWrap;
+		title.VerticalTextAlignment = TextAlignment.Center;
+		header.Add(title, 0, 0);
 		var import = Ui.Button("导入存档", primary: true, small: true);
 		import.VerticalOptions = LayoutOptions.Center;
 		import.Clicked += async (_, _) =>
@@ -204,11 +212,11 @@ public sealed class BoxesView : ContentView
 		var export = Ui.Button("导出存档", small: true);
 		export.VerticalOptions = LayoutOptions.Center;
 		export.Clicked += async (_, _) => await Flows.ExportSaveAsync(_page);
-		import.HeightRequest = 44; import.CornerRadius = 22; import.HorizontalOptions = LayoutOptions.Fill; header.Add(import, 0, 0);
-		export.HeightRequest = 44; export.CornerRadius = 22; export.BackgroundColor = Ui.Accent; export.TextColor = Colors.White; export.HorizontalOptions = LayoutOptions.Fill; header.Add(export, 1, 0);
+		header.Add(import, 1, 0);
+		header.Add(export, 2, 0);
 
-		_selectorHost.Padding = new Thickness(44, 4, 44, 4);
-		_selectorHost.BackgroundColor = Colors.Transparent;
+		_selectorHost.Padding = new Thickness(12, 0, 12, 8);
+		_selectorHost.Themed(VisualElement.BackgroundColorProperty, Ui.Bg);
 
 		var root = _rootGrid;
 		root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -274,7 +282,6 @@ public sealed class BoxesView : ContentView
 			button.FontSize = 36;
 			button.Padding = new Thickness(0);
 			button.VerticalOptions = LayoutOptions.Center;
-			button.BackgroundColor = Colors.Transparent;
 			return button;
 		}
 
@@ -291,7 +298,6 @@ public sealed class BoxesView : ContentView
 		boxLabel.FontSize = 17;
 		boxLabel.Padding = new Thickness(14, 0);
 		boxLabel.VerticalOptions = LayoutOptions.Center;
-		boxLabel.BackgroundColor = Colors.Transparent;
 		// Tap the box title: HOME-style green numbered cube grid
 		// (BoxOverviewPage) to switch boxes — not a text list.
 		boxLabel.Clicked += async (_, _) =>
@@ -315,19 +321,16 @@ public sealed class BoxesView : ContentView
 		var selectorButtons = new HorizontalStackLayout
 		{
 			Spacing = 6,
-			HorizontalOptions = LayoutOptions.Fill,
+			HorizontalOptions = LayoutOptions.Center,
 			VerticalOptions = LayoutOptions.Center,
 		};
-		boxLabel.HorizontalOptions = LayoutOptions.FillAndExpand;
 		selectorButtons.Add(prev);
 		selectorButtons.Add(boxLabel);
 		selectorButtons.Add(next);
 		// Pinned above the scroll area (see _selectorHost): the title
 		// stays tappable. Tapping it
 		// opens the cube grid, so no separate 盒子一览 button is needed.
-		selectorButtons.BackgroundColor = Colors.Transparent;
-		var pill = new Border { Content = selectorButtons, StrokeThickness = 0, Padding = new Thickness(6, 2), BackgroundColor = Color.FromArgb("#D9FFFFFF"), StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 } };
-		_selectorHost.Content = pill;
+		_selectorHost.Content = selectorButtons;
 
 		if (_moveSource is not null)
 		{
@@ -425,7 +428,7 @@ public sealed class BoxesView : ContentView
 		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2), InputTransparent = true };
 		if (pk is null)
 		{
-			var plus = Ui.Label("◉", 30); plus.TextColor = Color.FromArgb("#8E97C9");
+			var plus = Ui.Label("+", 24, color: Ui.Sub);
 			plus.HorizontalTextAlignment = TextAlignment.Center;
 			plus.HeightRequest = Ui.BoxSpriteSize;
 			plus.VerticalTextAlignment = TextAlignment.Center;
@@ -450,9 +453,9 @@ public sealed class BoxesView : ContentView
 		var cell = new Border
 		{
 			Content = stack,
-			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 },
+			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
 			Padding = 2,
-			HeightRequest = 68,
+			HeightRequest = 78,
 		};
 		cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
 		ApplyCellStroke(cell, slotRef);
@@ -464,7 +467,7 @@ public sealed class BoxesView : ContentView
 	{
 		if (_selected == slot)
 		{
-			cell.Stroke = Ui.Accent;
+			cell.Stroke = Ui.Blue;
 			cell.StrokeThickness = 2.5;
 		}
 		else
@@ -495,7 +498,7 @@ public sealed class BoxesView : ContentView
 		{
 			var hint = Ui.Label("点一只查看，双击编辑；长按拖动在盒子内交换位置；点盒子标题查看盒子一览；点空格新增。", 13, color: Ui.Sub);
 			hint.LineBreakMode = LineBreakMode.WordWrap;
-			_detailHost.Content = Ui.CardView(hint, 12);
+			_detailHost.Content = hint;
 		}
 	}
 
