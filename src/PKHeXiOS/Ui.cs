@@ -12,52 +12,18 @@ namespace PKHeXiOS;
 /// </summary>
 public static class Ui
 {
-	public static Color Accent => ThemeAccent;
-	public static string ThemeKey
-	{
-		get
-		{
-			try
-			{
-				return SaveSession.Save?.Version switch
-				{
-					GameVersion.ZA => "za",
-					GameVersion.SL or GameVersion.VL => "sv",
-					GameVersion.SW or GameVersion.SH => "swsh",
-					GameVersion.BD or GameVersion.SP => "bdsp",
-					GameVersion.PLA => "pla",
-					_ => "sv",
-				};
-			}
-			catch { return "sv"; }
-		}
-	}
-	public static Color ThemeAccent => ThemeKey switch
-	{
-		"za" => Color.FromArgb("#159A63"),
-		"pla" => Color.FromArgb("#A63A32"),
-		_ => Color.FromArgb("#E63B47"),
-	};
-	public static ImageSource ThemeBackground() => ImageSource.FromStream(() =>
-		new MemoryStream(Convert.FromBase64String(ThemeKey switch
-		{
-			"za" => ThemeImages.Za,
-			"swsh" => ThemeImages.Swsh,
-			"bdsp" => ThemeImages.Bdsp,
-			"pla" => ThemeImages.Pla,
-			_ => ThemeImages.Sv,
-		})));
+	public static readonly Color Accent = Color.FromArgb("#EE4250");
 	public static readonly Color Blue = Color.FromArgb("#007AFF");
 	public static readonly Color Green = Color.FromArgb("#34C759");
 	public static readonly Color Gold = Color.FromArgb("#F5A600");
 
 	// Light / dark pairs
-	public static readonly (Color Light, Color Dark) Bg = (Color.FromArgb("#EEF2FA"), Color.FromArgb("#EEF2FA"));
-	public static readonly (Color Light, Color Dark) Card = (Color.FromArgb("#B8FFFFFF"), Color.FromArgb("#B8FFFFFF"));
-	public static readonly (Color Light, Color Dark) Card2 = (Color.FromArgb("#99FFFFFF"), Color.FromArgb("#99FFFFFF"));
-	public static readonly (Color Light, Color Dark) Line = (Color.FromArgb("#C9D2E8"), Color.FromArgb("#C9D2E8"));
-	public static readonly (Color Light, Color Dark) Text = (Color.FromArgb("#181E2C"), Color.FromArgb("#181E2C"));
-	public static readonly (Color Light, Color Dark) Sub = (Color.FromArgb("#5B657D"), Color.FromArgb("#5B657D"));
+	public static readonly (Color Light, Color Dark) Bg = (Color.FromArgb("#F4F6FA"), Color.FromArgb("#0F1420"));
+	public static readonly (Color Light, Color Dark) Card = (Colors.White, Color.FromArgb("#1A2233"));
+	public static readonly (Color Light, Color Dark) Card2 = (Color.FromArgb("#EEF1F7"), Color.FromArgb("#212B40"));
+	public static readonly (Color Light, Color Dark) Line = (Color.FromArgb("#DEE4EE"), Color.FromArgb("#34415C"));
+	public static readonly (Color Light, Color Dark) Text = (Color.FromArgb("#181E2C"), Color.FromArgb("#F0F4FF"));
+	public static readonly (Color Light, Color Dark) Sub = (Color.FromArgb("#6E7890"), Color.FromArgb("#96A3BE"));
 	// Row tints: legally obtainable / learnable = light green,
 	// illegal / not learnable = light red (marks + move record lists).
 	public static readonly (Color Light, Color Dark) LegalBg = (Color.FromArgb("#D9F2DF"), Color.FromArgb("#173D24"));
@@ -105,7 +71,7 @@ public static class Ui
 		var button = new Button
 		{
 			Text = text,
-			CornerRadius = small ? 20 : 16,
+			CornerRadius = small ? 8 : 12,
 			Padding = small ? new Thickness(10, 6) : new Thickness(14, 10),
 			FontSize = small ? 14 : 16,
 			FontAttributes = FontAttributes.Bold,
@@ -194,7 +160,7 @@ public static class Ui
 		var chip = new Button
 		{
 			Text = text,
-			CornerRadius = 18,
+			CornerRadius = 10,
 			Padding = new Thickness(12, 7),
 			FontSize = 14,
 			FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None,
@@ -218,30 +184,8 @@ public static class Ui
 		Spacing = 10,
 	};
 
-	private static readonly HashSet<ContentPage> ThemeHooked = new();
 	public static void ApplyPageTheme(ContentPage page)
-	{
-		page.Themed(VisualElement.BackgroundColorProperty, Bg);
-		// Never BackgroundImageSource: iOS renders it as a pattern at
-		// native pixel size, enlarging/cropping the artwork. Use a real
-		// AspectFill Image behind the content so the full render fits.
-		page.BackgroundImageSource = null;
-		WrapThemeBackground(page);
-		if (ThemeHooked.Add(page))
-			page.Appearing += (_, _) => WrapThemeBackground(page);
-	}
-	private static void WrapThemeBackground(ContentPage page)
-	{
-		if (page.Content is not View content) return;
-		if (content is Grid g && g.AutomationId == "theme-bg-wrap")
-		{
-			if (g.Children.OfType<Image>().FirstOrDefault() is { } img) img.Source = ThemeBackground();
-			return;
-		}
-		var wrap = new Grid { AutomationId = "theme-bg-wrap" };
-		var bg = new Image { Source = ThemeBackground(), Aspect = Aspect.AspectFill, InputTransparent = true };
-		wrap.Add(bg); wrap.Add(content); page.Content = wrap;
-	}
+		=> page.Themed(VisualElement.BackgroundColorProperty, Bg);
 
 	public static void Haptic()
 	{
