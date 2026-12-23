@@ -17,7 +17,7 @@ namespace PKHeXiOS;
 public sealed class MainPage : ContentPage
 {
 	private readonly ContentView _content = new();
-	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0, 2, 0, 20), HeightRequest = 68 };
+	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0, 20, 0, 26), HeightRequest = 86 };
 	private int _tab;
 	private BoxesView? _boxView;
 	private PartyView? _partyView;
@@ -99,8 +99,9 @@ public sealed class MainPage : ContentPage
 				FontAttributes = i == tab ? FontAttributes.Bold : FontAttributes.None,
 				BackgroundColor = Colors.Transparent,
 				HorizontalOptions = LayoutOptions.Fill,
-				VerticalOptions = LayoutOptions.Fill,
-				Padding = new Thickness(0, 8),
+				VerticalOptions = LayoutOptions.Center,
+				HeightRequest = 40,
+				Padding = new Thickness(0),
 			};
 			if (i == tab)
 				button.TextColor = Ui.Accent;
@@ -1434,12 +1435,15 @@ public sealed class BoxOverviewPage : ContentPage
 			return;
 		_pressed = false;
 		_timer?.Cancel();
-		if (_dragging && !_panRunning && !_carried)
+		if (_dragging && !_carried)
 			FinishRelease();
 	}
 
 	private void FinishRelease()
 	{
+		if (!_dragging || _carried)
+			return;
+		UpdateHover();
 		double dx = _currentPoint.X - _pressPoint.X;
 		double dy = _currentPoint.Y - _pressPoint.Y;
 		bool moved = Math.Sqrt(dx * dx + dy * dy) > 24;
@@ -1482,7 +1486,10 @@ public sealed class BoxOverviewPage : ContentPage
 			case GestureStatus.Completed:
 				_panRunning = false;
 				if (_dragging && !_carried)
+				{
+					UpdatePoint(e);
 					FinishRelease();
+				}
 				break;
 			case GestureStatus.Canceled:
 				_panRunning = false;
@@ -3245,14 +3252,15 @@ internal sealed class SlotDragController
 			return;
 		_pressed = false;
 		_timer?.Cancel();
-		// Lifted but released without moving: pan never ran.
-		// Stay floating in carry mode instead of cancelling.
-		if (_dragging && !_panRunning && !_carried)
+		if (_dragging && !_carried)
 			FinishRelease();
 	}
 
 	private void FinishRelease()
 	{
+		if (!_dragging || _carried)
+			return;
+		UpdateHover();
 		double dx = _currentPoint.X - _pressPoint.X;
 		double dy = _currentPoint.Y - _pressPoint.Y;
 		bool moved = Math.Sqrt(dx * dx + dy * dy) > 24;
@@ -3294,7 +3302,10 @@ internal sealed class SlotDragController
 			case GestureStatus.Completed:
 				_panRunning = false;
 				if (_dragging && !_carried)
+				{
+					UpdatePoint(e);
 					FinishRelease();
+				}
 				break;
 			case GestureStatus.Canceled:
 				_panRunning = false;
@@ -3330,8 +3341,10 @@ internal sealed class SlotDragController
 		OnLift?.Invoke();
 		if (_pressCell is not null)
 			_pressCell.Opacity = 0.35;
-		if (OnEdgeHover is not null)
-			ShowCrossBoxHint();
+		// No overlay mask/hint zones: only the floating Pokémon
+		// sprite is shown. Full-screen hint views in the overlay
+		// corrupted the root grid layout on device (header pushed
+		// mid-screen, cells off-screen, swap impossible).
 		_floating = FloatingContent(slot);
 		_floating.Opacity = 0.9;
 		_floating.InputTransparent = true;
@@ -3370,7 +3383,6 @@ internal sealed class SlotDragController
 				if (token.IsCancellationRequested || !_dragging || OnEdgeHover is null)
 					return;
 				int direction = EdgeDirection(_currentPoint);
-				UpdateEdgeHint(direction, _currentPoint);
 				var now = DateTime.UtcNow;
 				if (direction == 0)
 				{
@@ -3383,7 +3395,7 @@ internal sealed class SlotDragController
 					_edgeSince = now;
 					return;
 				}
-				if (now - _edgeSince < TimeSpan.FromMilliseconds(350)
+				if (now - _edgeSince < TimeSpan.FromMilliseconds(600)
 					|| now - _lastEdgeSwitch < TimeSpan.FromMilliseconds(500))
 					return;
 				_edgeSince = now; // next switch needs a fresh dwell
@@ -3391,8 +3403,6 @@ internal sealed class SlotDragController
 				{
 					_lastEdgeSwitch = now;
 					_switchedBoxDuringDrag = true;
-					if (_dragHintLabel is not null)
-						_dragHintLabel.Text = "已切换盒子，拖到目标位置松手";
 					_hover = null; // old cells are gone
 					TouchFeedback.Click(); // haptic on box switch
 					PositionFloating();
@@ -3410,7 +3420,7 @@ internal sealed class SlotDragController
 			return 0;
 		// Left/right edges of the grid (prev/next), any height.
 		// Wide 56pt zones so they are easy to hit and hold.
-		const double edge = 56;
+		const double edge = 20;
 		if (point.X <= edge)
 			return -1;
 		if (point.X >= width - edge)
@@ -3420,75 +3430,9 @@ internal sealed class SlotDragController
 		// Y is relative to the grid, so Y < 10 (at/above the grid's
 		// top edge, toward the title row) already counts — no need
 		// to push far up over the title itself.
-		if (point.Y < 130)
+		if (point.Y < 150)
 			return point.X < width / 2 ? -1 : 1;
 		return 0;
-	}
-
-	/// <summary>
-	/// Visible cross-box drag hint while lifted (main box page only,
-	/// i.e. whenever OnEdgeHover is set): translucent 56pt edge zones
-	/// matching EdgeDirection, a top strip, and an instruction pill.
-	/// The edge zone the finger is dwelling in brightens.
-	/// </summary>
-	private void ShowCrossBoxHint()
-	{
-		HideCrossBoxHint();
-		double width = Container.Width;
-		double height = Container.Height;
-		if (width <= 0 || height <= 0)
-			return;
-		var zone = Color.FromArgb("#26007AFF");
-		_leftEdgeHint = new BoxView { Color = zone, InputTransparent = true };
-		AbsoluteLayout.SetLayoutBounds(_leftEdgeHint, new Rect(0, 0, 56, height));
-		_rightEdgeHint = new BoxView { Color = zone, InputTransparent = true };
-		AbsoluteLayout.SetLayoutBounds(_rightEdgeHint, new Rect(width - 56, 0, 56, height));
-		var topStrip = new BoxView { Color = zone, InputTransparent = true };
-		AbsoluteLayout.SetLayoutBounds(topStrip, new Rect(0, 0, width, 130));
-
-		_dragHintLabel = new Label
-		{
-			Text = "◀ 拖到左右边缘或上方停留，切换盒子 ▶",
-			FontSize = 13,
-			FontAttributes = FontAttributes.Bold,
-			TextColor = Colors.White,
-			HorizontalTextAlignment = TextAlignment.Center,
-			VerticalTextAlignment = TextAlignment.Center,
-			LineBreakMode = LineBreakMode.TailTruncation,
-			InputTransparent = true,
-		};
-		var pill = new Border
-		{
-			Content = _dragHintLabel,
-			Padding = new Thickness(12, 6),
-			BackgroundColor = Color.FromArgb("#CC181E2C"),
-			Stroke = Colors.Transparent,
-			StrokeThickness = 0,
-			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 },
-			InputTransparent = true,
-		};
-		double pillWidth = Math.Min(width - 16, 360);
-		AbsoluteLayout.SetLayoutBounds(pill,
-			new Rect((width - pillWidth) / 2, 6, pillWidth, 34));
-
-		foreach (var view in new View[] { _leftEdgeHint, _rightEdgeHint, topStrip, pill })
-		{
-			_dragHintViews.Add(view);
-			Overlay.Add(view);
-		}
-	}
-
-	private void UpdateEdgeHint(int direction, Point point)
-	{
-		// Brighten only the edge strip the finger is actually in
-		// (a top-zone dwell also has a direction, but no strip).
-		var active = Color.FromArgb("#59007AFF");
-		var inactive = Color.FromArgb("#26007AFF");
-		if (_leftEdgeHint is not null)
-			_leftEdgeHint.Color = direction < 0 && point.X <= 56 ? active : inactive;
-		if (_rightEdgeHint is not null)
-			_rightEdgeHint.Color = direction > 0 && point.X >= Container.Width - 56
-				? active : inactive;
 	}
 
 	private void HideCrossBoxHint()
