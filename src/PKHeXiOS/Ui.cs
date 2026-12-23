@@ -28,6 +28,17 @@ public static class Ui
 	public static readonly (Color Light, Color Dark) LegalBg = (Color.FromArgb("#D9F2DF"), Color.FromArgb("#173D24"));
 	public static readonly (Color Light, Color Dark) IllegalBg = (Color.FromArgb("#FBE0E0"), Color.FromArgb("#4A1E22"));
 
+	// Uniform LARGE sprite display sizes (pt). Every Pokémon sprite is
+	// rendered in a fixed square box of exactly this size with
+	// AspectFit (see SpriteImage), so base sprites (96x96 PokeAPI
+	// canvas) and form sprites (68x56 PKHeX canvas) occupy the same
+	// display box regardless of source PNG dimensions. BoxSpriteSize
+	// ~fills a 6-column box cell's width on a phone (the circled
+	// Arceus in the user's screenshot is the size standard).
+	public const double BoxSpriteSize = 56;
+	public const double PartySpriteSize = 72;
+	public const double DetailSpriteSize = 72;
+
 	public static T Themed<T>(this T view, BindableProperty property, (Color Light, Color Dark) colors)
 		where T : BindableObject
 	{
@@ -182,11 +193,19 @@ public static class Ui
 
 	public static Image SpriteImage(string? packagePath, double size, string? fallbackPath = null)
 	{
+		// Fixed square display box + AspectFit: the rendered size is
+		// identical for every species/form even though source PNGs
+		// differ (96x96 base vs 68x56 form artwork). InputTransparent
+		// so a scroll/drag starting on the sprite reaches the cell
+		// gestures and the ScrollView instead of stopping on the image.
 		var image = new Image
 		{
 			WidthRequest = size,
 			HeightRequest = size,
 			Aspect = Aspect.AspectFit,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center,
+			InputTransparent = true,
 		};
 		if (packagePath is not null)
 			_ = LoadSpriteAsync(image, packagePath, fallbackPath);
@@ -197,14 +216,11 @@ public static class Ui
 		=> PokemonSprite(species, shiny, size, 0);
 
 	/// <summary>
-	/// Form-aware sprite. CI currently downloads only {id}.png /
-	/// {id}s.png (PokeAPI, ids 1-1025) — there are NO form sprites in
-	/// the bundle, so e.g. Eternal Floette (670 form 5) cannot show its
-	/// real artwork yet. For that form we first try
-	/// sprites/670-5.png / 670-5s.png (works automatically if CI ever
-	/// adds form files) and fall back to the regular Floette sprite;
-	/// BadgeIcons overlays a 永恒之花 label so it is not mistaken for
-	/// the regular form.
+	/// Form-aware sprite. Form artwork is embedded (FormSprites,
+	/// original PKHeX b_{id}-{form}, incl. Eternal Floette 670-5) and
+	/// rendered in the exact same fixed display box as base sprites —
+	/// no form text label is overlaid anywhere. Forms without embedded
+	/// artwork try sprites/{id}-{form}.png, then fall back to base.
 	/// </summary>
 	public static Image PokemonSprite(ushort species, bool shiny, double size, byte form)
 	{
@@ -505,7 +521,7 @@ public sealed class PickerPage : ContentPage
 		{
 			var row = new HorizontalStackLayout { Spacing = 12 };
 			if (item.Species > 0)
-				row.Add(Ui.PokemonSprite(item.Species, item.Shiny, 44));
+				row.Add(Ui.PokemonSprite(item.Species, item.Shiny, 52));
 			else if (item.ItemId > 0)
 				row.Add(Ui.ItemSprite(item.ItemId, 40));
 			else if (item.SpritePath is not null)
@@ -569,6 +585,7 @@ public sealed class SlotPickerPage : ContentPage
 		_hint = hint;
 		_box = startBox;
 		Ui.ApplyPageTheme(this);
+		_layout.Padding = new Thickness(12, 16, 12, 16);
 		Content = new ScrollView { Content = _layout };
 		Refresh();
 	}
@@ -611,22 +628,21 @@ public sealed class SlotPickerPage : ContentPage
 		}
 		catch { /* default name only */ }
 		var label = Ui.Button(
-			string.IsNullOrWhiteSpace(boxName) ? $"盒子 {_box + 1} / {sav.BoxCount}" : $"盒子 {_box + 1} / {sav.BoxCount} · {boxName}",
+			(string.IsNullOrWhiteSpace(boxName) ? $"盒子 {_box + 1} / {sav.BoxCount}" : $"盒子 {_box + 1} / {sav.BoxCount} · {boxName}") + " ▾",
 			small: true);
 		label.HeightRequest = 44;
 		label.FontSize = 16;
 		label.Padding = new Thickness(14, 0);
 		label.VerticalOptions = LayoutOptions.Center;
+		// Tap the box title: HOME-style green numbered cube grid
+		// (BoxOverviewPage), never a text list of boxes.
 		label.Clicked += async (_, _) =>
 		{
-			var items = Enumerable.Range(0, sav.BoxCount)
-				.Select(i => new PickerItem(i, $"盒子 {i + 1}"))
-				.ToList();
-			await Navigation.PushAsync(new PickerPage("选择盒子", items, item =>
+			Ui.Haptic();
+			await Navigation.PushAsync(new BoxOverviewPage(_box, box =>
 			{
-				_box = item.Id;
+				_box = box;
 				Refresh();
-				return Task.CompletedTask;
 			}));
 		};
 		var next = Chevron("›");
@@ -650,7 +666,7 @@ public sealed class SlotPickerPage : ContentPage
 
 		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
 		int rows = (int)Math.Ceiling(sav.BoxSlotCount / (double)columns);
-		var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+		var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
 		for (int c = 0; c < columns; c++)
 			grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
 		for (int r = 0; r < rows; r++)
@@ -673,13 +689,14 @@ public sealed class SlotPickerPage : ContentPage
 		{
 			var plus = Ui.Label("+", 24, color: Ui.Sub);
 			plus.HorizontalTextAlignment = TextAlignment.Center;
-			plus.HeightRequest = 62;
+			plus.HeightRequest = Ui.BoxSpriteSize;
 			plus.VerticalTextAlignment = TextAlignment.Center;
 			stack.Add(plus);
+			stack.Add(Ui.Label(" ", 11, color: Ui.Sub));
 		}
 		else
 		{
-			var sprite = BadgeIcons.BadgedSprite(pk, 52);
+			var sprite = BadgeIcons.BadgedSprite(pk, Ui.BoxSpriteSize);
 			sprite.HorizontalOptions = LayoutOptions.Center;
 			stack.Add(sprite);
 			var level = Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub);
@@ -693,7 +710,7 @@ public sealed class SlotPickerPage : ContentPage
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = 2,
-			HeightRequest = 84,
+			HeightRequest = 78,
 			Opacity = enabled ? 1 : 0.35,
 		};
 		cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
