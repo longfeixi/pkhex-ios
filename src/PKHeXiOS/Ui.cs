@@ -249,36 +249,95 @@ public static class Ui
 		=> PokemonSprite(species, shiny, size, 0);
 
 	/// <summary>
-	/// Form-aware sprite. Form artwork is embedded (FormSprites,
-	/// original PKHeX b_{id}-{form}, incl. Eternal Floette 670-5) and
-	/// rendered in the exact same fixed display box as base sprites —
-	/// no form text label is overlaid anywhere. Both embedded form
-	/// artwork and package sprites/{id}.png are alpha-trimmed +
-	/// integer-upscaled (PokemonPngTrim) so form artwork fills the
-	/// box just like a base sprite instead of rendering at ~28x27
-	/// inside its 68x56 canvas. Forms without embedded artwork try
-	/// sprites/{id}-{form}.png, then fall back to base.
+	/// Form-aware sprite, HD first. Build-time downloaded artwork
+	/// (DownloadHdSprites.py + HdSpriteMap.txt, PokeAPI official-artwork
+	/// with HOME fallback, downscaled to 256px) lives in the package as
+	/// sprites_hd/{id}[-{form}][s].png for every species and 412 forms
+	/// incl. shiny (Arceus Steel 493-8, Eternal Floette 670-5, ZA megas).
+	/// Fallback chain, so a missing/failed HD download never blanks a
+	/// sprite: HD exact form+shiny -> embedded pixel form sprite
+	/// (FormSprites, original PKHeX b_{id}-{form}; still the only source
+	/// for PLA Lord/Lady forms, Arceus Legend, Scatterbug/Spewpa
+	/// patterns) -> HD exact form non-shiny (shiny-locked starter
+	/// Pikachu/Eevee have no shiny artwork) -> package pixel form ->
+	/// HD base -> package pixel base -> non-shiny base. Everything is
+	/// alpha-trimmed (PokemonPngTrim) into the same fixed display box,
+	/// so HD and pixel sprites render at one uniform size.
 	/// </summary>
 	public static Image PokemonSprite(ushort species, bool shiny, double size, byte form)
 	{
 		if (species == 0)
 			return SpriteImage(null, size);
 		string suffix = shiny ? "s" : "";
-		string normal = $"sprites/{species}{suffix}.png";
-		// Form sprites: original PKHeX b_{id}-{form} artwork embedded
-		// (Eternal Floette 670-5, megas, regionals, etc.) so every form
-		// matches its original instead of the base form.
+		string hdExact = form > 0
+			? $"sprites_hd/{species}-{form}{suffix}.png"
+			: $"sprites_hd/{species}{suffix}.png";
+		var steps = new List<(string? Path, string? FormKey, string? B64)>();
+		void AddPath(string path)
+		{
+			if (!steps.Exists(s => s.Path == path))
+				steps.Add((path, null, null));
+		}
+		AddPath(hdExact);
 		string formKey = $"{species}-{form}{suffix}";
 		if (form > 0 && FormSprites.Base64.TryGetValue(formKey, out var b64))
-		{
-			var img = SpriteImage(null, size);
-			var bytes = GetFormSpriteBytes(formKey, b64);
-			img.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
-			return img;
-		}
+			steps.Add((null, formKey, b64));
+		if (shiny)
+			AddPath(form > 0 ? $"sprites_hd/{species}-{form}.png" : $"sprites_hd/{species}.png");
 		if (form > 0)
-			return SpriteImage($"sprites/{species}-{form}{suffix}.png", size, normal);
-		return SpriteImage(normal, size);
+		{
+			AddPath($"sprites/{species}-{form}{suffix}.png");
+			AddPath($"sprites_hd/{species}{suffix}.png");
+		}
+		AddPath($"sprites/{species}{suffix}.png");
+		if (shiny)
+		{
+			AddPath($"sprites_hd/{species}.png");
+			AddPath($"sprites/{species}.png");
+		}
+		var img = SpriteImage(null, size);
+		// Cached HD hit: set synchronously, no placeholder flash in grids.
+		lock (SpriteCache)
+		{
+			if (SpriteCache.TryGetValue(hdExact, out var cached) && cached is not null)
+			{
+				img.Source = cached;
+				return img;
+			}
+		}
+		_ = LoadSpriteChainAsync(img, steps);
+		return img;
+	}
+
+	private static async Task LoadSpriteChainAsync(
+		Image image, List<(string? Path, string? FormKey, string? B64)> steps)
+	{
+		try
+		{
+			foreach (var (path, formKey, b64) in steps)
+			{
+				ImageSource? source = null;
+				if (path is not null)
+				{
+					source = await GetSpriteSourceAsync(path);
+				}
+				else if (formKey is not null && b64 is not null)
+				{
+					var bytes = GetFormSpriteBytes(formKey, b64);
+					if (bytes.Length > 0)
+						source = ImageSource.FromStream(() => new MemoryStream(bytes));
+				}
+				if (source is not null)
+				{
+					MainThread.BeginInvokeOnMainThread(() => image.Source = source);
+					return;
+				}
+			}
+		}
+		catch
+		{
+			// missing sprite -> placeholder (empty)
+		}
 	}
 
 	public static Image ItemSprite(int itemId, double size = 36)
@@ -342,12 +401,17 @@ public static class Ui
 			using var ms = new MemoryStream();
 			await stream.CopyToAsync(ms);
 			var bytes = ms.ToArray();
-			// Pokémon sprites only (sprites/{id}[s].png and
-			// sprites/{id}-{form}[s].png): trim transparent padding
+			// Pokémon sprites only (sprites/... pixel and
+			// sprites_hd/... HD artwork): trim transparent padding
 			// and integer-upscale so the artwork fills the fixed
 			// display box like the circled normal Arceus. Item/ball
-			// sprites (items/...) are never trimmed.
-			if (path.StartsWith("sprites/", StringComparison.Ordinal))
+			// sprites (items/...) are never trimmed. HD artwork has
+			// soft semi-transparent edges, so its alpha bounding box
+			// uses a small threshold instead of >0 (a faint halo
+			// would otherwise shrink the artwork in the box).
+			if (path.StartsWith("sprites_hd/", StringComparison.Ordinal))
+				bytes = PokemonPngTrim.TrimAndUpscale(bytes, alphaThreshold: 16) ?? bytes;
+			else if (path.StartsWith("sprites/", StringComparison.Ordinal))
 				bytes = PokemonPngTrim.TrimAndUpscale(bytes) ?? bytes;
 			source = ImageSource.FromStream(() => new MemoryStream(bytes));
 		}
@@ -381,11 +445,11 @@ public static class Ui
 		private const int MaxFactor = 16;
 		private const int MaxPixels = 4 * 1024 * 1024;
 
-		public static byte[]? TrimAndUpscale(byte[] png)
+		public static byte[]? TrimAndUpscale(byte[] png, int alphaThreshold = 0)
 		{
 			try
 			{
-				return TrimAndUpscaleCore(png);
+				return TrimAndUpscaleCore(png, alphaThreshold);
 			}
 			catch
 			{
@@ -393,7 +457,7 @@ public static class Ui
 			}
 		}
 
-		private static byte[]? TrimAndUpscaleCore(byte[] png)
+		private static byte[]? TrimAndUpscaleCore(byte[] png, int alphaThreshold)
 		{
 			if (png.Length < 8
 				|| png[0] != 0x89 || png[1] != (byte)'P' || png[2] != (byte)'N' || png[3] != (byte)'G'
@@ -528,9 +592,19 @@ public static class Ui
 				trnsB = (trns[4] << 8) | trns[5];
 			}
 
-			// Convert to RGBA8.
+			// Convert to RGBA8. HD artwork is RGBA8: copy scanlines
+			// directly (256x256 per sprite, grids load many at once).
 			var rgba = new byte[width * height * 4];
-			for (int y = 0; y < height; y++)
+			if (colorType == 6 && bitDepth == 8)
+			{
+				Buffer.BlockCopy(scan, 0, rgba, 0, rgba.Length);
+				for (int i = 3; i < rgba.Length; i += 4)
+				{
+					if (rgba[i] == 0)
+						rgba[i - 3] = rgba[i - 2] = rgba[i - 1] = 0;
+				}
+			}
+			else for (int y = 0; y < height; y++)
 			{
 				int row = y * rowBytes;
 				for (int x = 0; x < width; x++)
@@ -598,7 +672,7 @@ public static class Ui
 			{
 				for (int x = 0; x < width; x++)
 				{
-					if (rgba[(y * width + x) * 4 + 3] == 0)
+					if (rgba[(y * width + x) * 4 + 3] <= alphaThreshold)
 						continue;
 					if (x < minX) minX = x;
 					if (x > maxX) maxX = x;
@@ -625,6 +699,11 @@ public static class Ui
 				factor--;
 			if (factor == 1 && cropW == width && cropH == height)
 				return null; // already fills its canvas -> original
+			// HD artwork that already fills >=94% of both canvas
+			// dimensions is uniform enough; skip the decode/re-encode
+			// cost of cropping a few px (256px sprites, grid loads).
+			if (factor == 1 && cropW * 100 >= width * 94 && cropH * 100 >= height * 94)
+				return null;
 
 			// Nearest-neighbor upscale into filtered scanlines.
 			int outW = cropW * factor;
@@ -646,9 +725,13 @@ public static class Ui
 				}
 			}
 
-			// Encode RGBA PNG.
+			// Encode RGBA PNG. Large (HD) outputs use Fastest: the
+			// bytes are transient display data, and Optimal on a
+			// 256x256 RGBA buffer is the slowest part of a grid load.
 			using var compressed = new MemoryStream();
-			using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+			var level = (long)outW * outH > 40000
+				? CompressionLevel.Fastest : CompressionLevel.Optimal;
+			using (var zlib = new ZLibStream(compressed, level, leaveOpen: true))
 				zlib.Write(outRaw, 0, outRaw.Length);
 			using var pngOut = new MemoryStream();
 			pngOut.Write(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A }, 0, 8);
