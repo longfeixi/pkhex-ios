@@ -5,7 +5,7 @@ namespace PKHeXiOS;
 /// <summary>
 /// Pokémon editor with desktop-PKHeX-style tabs (v0.3.0):
 /// 主界面 / 相遇 / 数值 / 招式 / 体貌 / 初训家·杂项.
-/// 体貌 carries 标记/体型/奖章/证章/回忆/华丽大赛 like the desktop
+/// 体貌 carries 来源标记/体型/奖章/证章/回忆/华丽大赛 like the desktop
 /// Cosmetic tab; 初训家·杂项 carries OT/HT/HOME/加密常数.
 /// Edits a clone; 取消 discards, save button writes via callback.
 /// </summary>
@@ -31,6 +31,9 @@ public sealed class EditPage : ContentPage
 	private bool _hyperExpanded;
 	private string? _legalizeNote;
 
+	// Uniform large header sprite for every species/form (incl.
+	// Eternal Floette 670-5 and its shiny variant 670-5s).
+	private const double HeaderSpriteSize = 88;
 	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "初训家·杂项"];
 	private static readonly string[] StatNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 
@@ -42,7 +45,11 @@ public sealed class EditPage : ContentPage
 		Title = Names.Species(_pk.Species);
 		Ui.ApplyPageTheme(this);
 
-		_headerSprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, 72, _pk.Form);
+		_headerSprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
+		_headerSprite.WidthRequest = HeaderSpriteSize;
+		_headerSprite.HeightRequest = HeaderSpriteSize;
+		_headerSprite.Aspect = Aspect.AspectFit;
+		_headerSprite.VerticalOptions = LayoutOptions.Center;
 		_headerName = Ui.Label("", 22, bold: true);
 		_headerSub = Ui.Label("", 13, color: Ui.Sub);
 		var headerTexts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
@@ -386,6 +393,10 @@ public sealed class EditPage : ContentPage
 				{
 					_pk.Form = (byte)id;
 					try { _pk.RefreshAbility(_pk.AbilityNumber >> 1); } catch { }
+					// Header shows the form sprite (e.g. Eternal
+					// Floette 670-5 / shiny 670-5s), no form label.
+					_headerSprite.Source = null;
+					_ = ReloadSprite();
 				});
 			}));
 		}
@@ -507,7 +518,9 @@ public sealed class EditPage : ContentPage
 
 	private async Task ReloadSprite()
 	{
-		var fresh = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, 72, _pk.Form);
+		var fresh = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
+		_headerSprite.WidthRequest = HeaderSpriteSize;
+		_headerSprite.HeightRequest = HeaderSpriteSize;
 		// SpriteImage loads async into itself; mirror by swapping source later.
 		await Task.Delay(50);
 		_headerSprite.Source = fresh.Source;
@@ -520,9 +533,11 @@ public sealed class EditPage : ContentPage
 	}
 
 	private static string LanguageLabel(int language)
-		=> language >= 0 && language < Names.Zh.languageNames.Length && !string.IsNullOrEmpty(Names.Zh.languageNames[language])
-			? Names.Zh.languageNames[language]
-			: $"语言#{language}";
+		=> language <= 0
+			? "（无）"
+			: language < Names.Zh.languageNames.Length && !string.IsNullOrEmpty(Names.Zh.languageNames[language])
+				? Names.Zh.languageNames[language]
+				: $"语言#{language}";
 
 	private void BuildLegality()
 	{
@@ -1999,7 +2014,7 @@ public sealed class EditPage : ContentPage
 	private bool InContext(EntityContext context) => SaveContext == context || _pk.Context == context;
 
 	/// <summary>
-	/// 体貌 (desktop Cosmetic): 标记 shapes + origin mark, 体型 scalars with
+	/// 体貌 (desktop Cosmetic): 来源标记 (colored origin-game icon), 体型 scalars with
 	/// actual size + size class, 奖章 editor, 证章， 训练家回忆， 华丽大赛，
 	/// plus per-game rows (PLA/Z-A 头目/王， LGPE 心情/干劲/CP).
 	/// </summary>
@@ -2090,98 +2105,255 @@ public sealed class EditPage : ContentPage
 		}
 	}
 
-	/// <summary>
-	/// 标记 (box markings ○△□♡☆◇) + 来源标记. Gen7+ markings cycle
-	/// 无 -> 蓝 -> 粉 -> 无 on tap (desktop behavior, incl. GO-origin
-	/// Pokémon which carry the same 6 shapes); Gen3 has 4 shapes,
-	/// Gen4-6 has 6 on/off shapes.
-	/// </summary>
+	// ---- 来源标记 (origin mark) ----
+	// The marking shown here is the Pokémon's own origin-game mark
+	// (OriginMarkUtil over its Version), NOT the current save game.
+	// Colored original-shape icons are embedded in OriginMarkIcons;
+	// generations that never had an origin mark (Gen3-5 originals)
+	// and HOME use colored abbreviation badges instead. There is no
+	// box-marking shape row (○△□♡☆◇) anymore.
+
+	private sealed record OriginOption(
+		OriginMark Mark, int Generation, string Label, string Detail,
+		GameVersion Version, string Badge, string Color);
+
+	private static readonly OriginOption[] OriginOptions =
+	[
+		new(OriginMark.GameBoy, 1, "初代 / 第2世代 VC", "红 / 绿 / 蓝 / 黄 / 金 / 银 / 水晶（VC）", GameVersion.RD, "GB", "#7A8450"),
+		new(OriginMark.None, 3, "第3世代", "红宝石 / 蓝宝石 / 绿宝石 / 火红 / 叶绿", GameVersion.E, "G3", "#D35400"),
+		new(OriginMark.GameBoyAdvance, 3, "第3世代 VC", "火红 / 叶绿（Switch VC）", GameVersion.FRX, "GBA", "#3F51B5"),
+		new(OriginMark.None, 4, "第4世代", "钻石 / 珍珠 / 白金 / 心金 / 魂银", GameVersion.Pt, "G4", "#2471A3"),
+		new(OriginMark.None, 5, "第5世代", "黑 / 白 / 黑2 / 白2", GameVersion.W, "G5", "#424242"),
+		new(OriginMark.Gen6Pentagon, 6, "第6世代", "X / Y / 欧米伽红宝石 / 阿尔法蓝宝石", GameVersion.X, "G6", "#1E88C7"),
+		new(OriginMark.Gen7Clover, 7, "第7世代", "太阳 / 月亮 / 究极之日 / 究极之月", GameVersion.SN, "G7", "#EA7B1E"),
+		new(OriginMark.LetsGo, 7, "去吧！皮卡丘 / 伊布", "Let's Go", GameVersion.GP, "LGPE", "#D9A400"),
+		new(OriginMark.GO, 0, "Pokémon GO", "GO", GameVersion.GO, "GO", "#0E9BB5"),
+		new(OriginMark.Gen8Galar, 8, "剑 / 盾", "伽勒尔", GameVersion.SW, "G8", "#C21847"),
+		new(OriginMark.Gen8Trio, 8, "晶灿钻石 / 明亮珍珠", "神奥重制", GameVersion.BD, "BDSP", "#E06BA7"),
+		new(OriginMark.Gen8Arc, 8, "传说 阿尔宙斯", "洗翠", GameVersion.PLA, "PLA", "#4A7C9B"),
+		new(OriginMark.Gen9Paldea, 9, "朱 / 紫", "帕底亚", GameVersion.SL, "SV", "#9333A6"),
+		new(OriginMark.Gen9ZA, 9, "传说 Z-A", "密阿雷市", GameVersion.ZA, "ZA", "#00A651"),
+	];
+
+	/// <summary>Origin option matching this Pokémon's own origin.</summary>
+	private OriginOption CurrentOriginOption()
+	{
+		var mark = OriginMarkUtil.GetOriginMark(_pk);
+		if (mark != OriginMark.None)
+			return OriginOptions.First(o => o.Mark == mark);
+		// No origin mark: Gen1/2 originals and Gen3-5, by generation.
+		return _pk.Generation switch
+		{
+			1 => new OriginOption(OriginMark.None, 1, "第1世代", "红 / 绿 / 蓝 / 黄", GameVersion.RBY, "GB", "#7A8450"),
+			2 => new OriginOption(OriginMark.None, 2, "第2世代", "金 / 银 / 水晶", GameVersion.GSC, "GBC", "#8E6BA8"),
+			3 or 4 or 5 => OriginOptions.First(o => o.Mark == OriginMark.None && o.Generation == _pk.Generation),
+			_ => new OriginOption(OriginMark.None, 0, "无来源标记", "未知来源", _pk.Version, "—", "#8A8A8A"),
+		};
+	}
+
+	private bool IsCurrentOrigin(OriginOption option)
+	{
+		var mark = OriginMarkUtil.GetOriginMark(_pk);
+		if (option.Mark != OriginMark.None)
+			return option.Mark == mark;
+		return mark == OriginMark.None && option.Generation == _pk.Generation;
+	}
+
+	/// <summary>True when this format actually stores the given origin
+	/// version (Gen1/2 formats have a fixed Version, GC formats remap).</summary>
+	private bool CanSetOrigin(GameVersion version)
+	{
+		try
+		{
+			var clone = _pk.Clone();
+			clone.Version = version;
+			return clone.Version == version;
+		}
+		catch { return false; }
+	}
+
+	/// <summary>Colored origin icon (original shape), or a colored
+	/// abbreviation badge for generations without an origin mark.</summary>
+	private static View OriginMarkView(OriginOption option, double size)
+	{
+		if (option.Mark != OriginMark.None
+			&& OriginMarkIcons.Base64.TryGetValue(option.Mark.ToString(), out var b64))
+		{
+			var bytes = Convert.FromBase64String(b64);
+			return new Image
+			{
+				WidthRequest = size,
+				HeightRequest = size,
+				Aspect = Aspect.AspectFit,
+				VerticalOptions = LayoutOptions.Center,
+				Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+			};
+		}
+		return AbbreviationBadge(option.Badge, option.Color, size);
+	}
+
+	private static Border AbbreviationBadge(string text, string color, double size)
+	{
+		var label = new Label
+		{
+			Text = text,
+			FontSize = Math.Max(9, Math.Min(size * 0.36, size * 1.35 / Math.Max(1, text.Length))),
+			FontAttributes = FontAttributes.Bold,
+			TextColor = Colors.White,
+			HorizontalTextAlignment = TextAlignment.Center,
+			VerticalTextAlignment = TextAlignment.Center,
+		};
+		return new Border
+		{
+			Content = label,
+			WidthRequest = size,
+			HeightRequest = size,
+			Padding = 0,
+			StrokeThickness = 0,
+			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = size * 0.25 },
+			BackgroundColor = Color.FromArgb(color),
+			VerticalOptions = LayoutOptions.Center,
+		};
+	}
+
 	private void BuildMarkingsSection()
 	{
-		string[] shapes = ["○ 圆形", "△ 三角形", "□ 方形", "♡ 心形", "☆ 星形", "◇ 菱形"];
-		_content.Add(Ui.Label("标记", 16, bold: true));
+		_content.Add(Ui.Label("来源标记", 16, bold: true));
+		var option = CurrentOriginOption();
+		bool editable = OriginOptions.Any(o => !IsCurrentOrigin(o) && CanSetOrigin(o.Version));
 
-		string origin = OriginMarkUtil.GetOriginMark(_pk) switch
+		var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+		texts.Add(Ui.Label(option.Label, 15, bold: true));
+		texts.Add(Ui.Label($"来源游戏：{Names.VersionName(_pk.Version)}", 12, color: Ui.Sub));
+		var right = new HorizontalStackLayout { Spacing = 8 };
+		right.Add(OriginMarkView(option, 36));
+		right.Add(texts);
+		// HOME is not an origin game (transferred Pokémon keep their
+		// origin mark); show it as an extra badge when a HOME tracker
+		// is present.
+		if (_pk is IHomeTrack { Tracker: not 0 })
+			right.Add(AbbreviationBadge("HOME", "#E3350D", 36));
+		if (editable)
 		{
-			OriginMark.GO => "Pokémon GO",
-			OriginMark.GameBoy => "初代（GB）",
-			OriginMark.GameBoyAdvance => "第3世代（GBA）",
-			OriginMark.LetsGo => "去吧！皮卡丘/伊布",
-			OriginMark.Gen6Pentagon => "第6世代",
-			OriginMark.Gen7Clover => "第7世代",
-			OriginMark.Gen8Galar => "剑/盾",
-			OriginMark.Gen8Trio => "晶灿钻石/明亮珍珠",
-			OriginMark.Gen8Arc => "传说 阿尔宙斯",
-			OriginMark.Gen9Paldea => "朱/紫",
-			OriginMark.Gen9ZA => "传说 Z-A",
-			_ => "无（早期世代）",
-		};
-		_content.Add(Ui.Row("来源标记", Ui.Label(origin, 15)));
-
-		if (_pk is IAppliedMarkings7 m7)
-		{
-			var grid = new Grid { ColumnSpacing = 6 };
-			for (int i = 0; i < 6; i++)
-				grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-			for (int i = 0; i < 6; i++)
-			{
-				int index = i;
-				var color = m7.GetMarking(index);
-				var button = Ui.Button(shapes[i], small: true);
-				button.BackgroundColor = color switch
-				{
-					MarkingColor.Blue => Ui.Blue,
-					MarkingColor.Pink => Color.FromArgb("#FF7EB6"),
-					_ => button.BackgroundColor,
-				};
-				if (color != MarkingColor.None)
-					button.TextColor = Colors.White;
-				button.Clicked += (_, _) =>
-				{
-					Ui.Haptic();
-					m7.SetMarking(index, m7.GetMarking(index) switch
-					{
-						MarkingColor.None => MarkingColor.Blue,
-						MarkingColor.Blue => MarkingColor.Pink,
-						_ => MarkingColor.None,
-					});
-					Rebuild();
-				};
-				grid.Add(button, i, 0);
-			}
-			_content.Add(grid);
-			_content.Add(Ui.Label("点按切换：无 → 蓝色 → 粉色 → 无。", 12, color: Ui.Sub));
+			var chevron = Ui.Label("›", 18, color: Ui.Sub);
+			chevron.VerticalTextAlignment = TextAlignment.Center;
+			right.Add(chevron);
 		}
-		else if (_pk is IAppliedMarkings<bool> mb)
+		var row = Ui.Row("来源标记", right);
+		if (editable)
 		{
-			int count = Math.Clamp(mb.MarkingCount, 0, 6);
-			var grid = new Grid { ColumnSpacing = 6 };
-			for (int i = 0; i < count; i++)
-				grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-			for (int i = 0; i < count; i++)
+			var tap = new TapGestureRecognizer();
+			tap.Tapped += (_, _) => { Ui.Haptic(); ShowOriginMarkPicker(); };
+			row.GestureRecognizers.Add(tap);
+		}
+		_content.Add(row);
+		var note = Ui.Label(editable
+			? "按宝可梦自身的来源游戏显示，与当前存档无关；点按可修改来源标记。"
+			: "按宝可梦自身的来源游戏显示，与当前存档无关；当前格式来源固定，不可修改。",
+			12, color: Ui.Sub);
+		note.LineBreakMode = LineBreakMode.WordWrap;
+		_content.Add(note);
+	}
+
+	/// <summary>
+	/// Origin-mark selector: every generation's colored icon/badge,
+	/// current origin checked. Picking one sets the Pokémon's Version
+	/// to that origin's representative game (exact version can still
+	/// be changed on the 相遇 tab); origins this format cannot store
+	/// are dimmed.
+	/// </summary>
+	private void ShowOriginMarkPicker()
+	{
+		var warning = Ui.Label("", 14);
+		warning.TextColor = Colors.OrangeRed;
+		warning.LineBreakMode = LineBreakMode.WordWrap;
+		warning.IsVisible = false;
+		var list = new VerticalStackLayout { Spacing = 2 };
+		foreach (var option in OriginOptions)
+		{
+			var captured = option;
+			bool current = IsCurrentOrigin(captured);
+			bool canSet = CanSetOrigin(captured.Version);
+			var check = Ui.Label(current ? "✓" : "", 16, bold: true);
+			check.TextColor = Ui.Green;
+			check.WidthRequest = 24;
+			check.HorizontalTextAlignment = TextAlignment.Center;
+			check.VerticalTextAlignment = TextAlignment.Center;
+			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+			texts.Add(Ui.Label(captured.Label, 15, bold: current));
+			texts.Add(Ui.Label(captured.Detail, 12, color: Ui.Sub));
+			var itemRow = new HorizontalStackLayout
 			{
-				int index = i;
-				bool on = mb.GetMarking(index);
-				var button = Ui.Button(shapes[i], small: true);
-				if (on)
+				Spacing = 8,
+				Padding = new Thickness(6, 6),
+				Opacity = canSet || current ? 1 : 0.4,
+			};
+			if (current)
+				itemRow.Themed(VisualElement.BackgroundColorProperty, Ui.LegalBg);
+			itemRow.Add(check);
+			itemRow.Add(OriginMarkView(captured, 32));
+			itemRow.Add(texts);
+			var tap = new TapGestureRecognizer();
+			tap.Tapped += (_, _) =>
+			{
+				Ui.Haptic();
+				if (current)
 				{
-					button.BackgroundColor = Ui.Blue;
-					button.TextColor = Colors.White;
+					HideOverlay();
+					return;
 				}
-				button.Clicked += (_, _) =>
+				if (!canSet)
 				{
-					Ui.Haptic();
-					mb.SetMarking(index, !mb.GetMarking(index));
-					Rebuild();
-				};
-				grid.Add(button, i, 0);
-			}
-			_content.Add(grid);
+					warning.Text = "⚠ 当前格式不能设置这个来源标记。";
+					warning.IsVisible = true;
+					return;
+				}
+				var old = _pk.Version;
+				try { _pk.Version = captured.Version; } catch { }
+				if (_pk.Version != captured.Version)
+				{
+					try { _pk.Version = old; } catch { }
+					warning.Text = "⚠ 当前格式不能设置这个来源标记。";
+					warning.IsVisible = true;
+					return;
+				}
+				HideOverlay();
+			};
+			itemRow.GestureRecognizers.Add(tap);
+			list.Add(itemRow);
 		}
-		else
-		{
-			_content.Add(Ui.Label("这个世代没有标记字段。", 14, color: Ui.Sub));
-		}
+		// HOME row: informational only, HOME keeps the origin mark.
+		bool hasHome = _pk is IHomeTrack { Tracker: not 0 };
+		var homeCheck = Ui.Label(hasHome ? "✓" : "", 16, bold: true);
+		homeCheck.TextColor = Ui.Green;
+		homeCheck.WidthRequest = 24;
+		homeCheck.HorizontalTextAlignment = TextAlignment.Center;
+		homeCheck.VerticalTextAlignment = TextAlignment.Center;
+		var homeTexts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+		homeTexts.Add(Ui.Label("Pokémon HOME", 15, bold: hasHome));
+		homeTexts.Add(Ui.Label(hasHome
+			? "已经过 HOME（有追踪码），来源标记保持原游戏"
+			: "经 HOME 传输时保留原来源标记，追踪码在「初训家·杂项」", 12, color: Ui.Sub));
+		var homeRow = new HorizontalStackLayout { Spacing = 8, Padding = new Thickness(6, 6) };
+		homeRow.Add(homeCheck);
+		homeRow.Add(AbbreviationBadge("HOME", "#E3350D", 32));
+		homeRow.Add(homeTexts);
+		list.Add(homeRow);
+
+		var header = Ui.Label("来源标记（点选修改）", 16, bold: true);
+		var sub = Ui.Label("修改来源标记会同时修改来源游戏，可能影响合法性；具体版本可在「相遇」页改。", 12, color: Ui.Sub);
+		sub.LineBreakMode = LineBreakMode.WordWrap;
+		var done = Ui.Button("完成", primary: true, small: true);
+		done.Clicked += (_, _) => HideOverlay();
+		var panelStack = new VerticalStackLayout { Spacing = 8 };
+		panelStack.Add(header);
+		panelStack.Add(sub);
+		panelStack.Add(warning);
+		panelStack.Add(new ScrollView { Content = list, HeightRequest = 420 });
+		panelStack.Add(done);
+		var panel = Ui.CardView(panelStack, 12);
+		double pageWidth = Width > 0 ? Width : 390;
+		ShowOverlay(panel, 16, 60, pageWidth - 32, onClose: Rebuild);
 	}
 
 	/// <summary>奖章 row: 已获得 N 个 + floating all-generations editor.</summary>
@@ -2202,6 +2374,19 @@ public sealed class EditPage : ContentPage
 			return Task.CompletedTask;
 		});
 		_content.Add(row);
+		var legalRibbons = Ui.Button("一键奖章合法", primary: true);
+		legalRibbons.Clicked += async (_, _) =>
+		{
+			Ui.Haptic();
+			int set = Names.ApplyAllLegalRibbons(_pk);
+			Rebuild();
+			await DisplayAlert("一键奖章合法",
+				set > 0
+					? $"已设置 {set} 个合法可获得的奖章，不合法的已清除。"
+					: "这只宝可梦没有可合法获得的奖章，不合法的已清除。",
+				"好");
+		};
+		_content.Add(legalRibbons);
 	}
 
 	/// <summary>
@@ -2414,7 +2599,8 @@ public sealed class EditPage : ContentPage
 		return marks;
 	}
 
-	/// <summary>Single 证章 dropdown row: 已选 N 个 + floating ✓ checklist.</summary>
+	/// <summary>证章 row: 已选 N 个 + floating checklist synced with the
+	/// 奖章 editor （获得全部/全部清除/完成 footer, green/red legality rows).</summary>
 	private Border MarksRow(List<MarkEntry> marks)
 	{
 		var countLabel = Ui.Label("", 15);
@@ -2444,7 +2630,14 @@ public sealed class EditPage : ContentPage
 				warning.Text = text ?? "";
 				warning.IsVisible = text is not null;
 			}
+			var panelCount = Ui.Label("", 14, color: Ui.Sub);
+			void RefreshPanelCount() => panelCount.Text =
+				$"已选 {marks.Count(m => m.Get())} / {marks.Count}（绿色底合法可获得，红色底不合法，相遇证章只能选一个）";
+			RefreshPanelCount();
 			var list = new VerticalStackLayout { Spacing = 2 };
+			void BuildRows()
+			{
+			list.Children.Clear();
 			foreach (var mark in marks)
 			{
 				var captured = mark;
@@ -2508,25 +2701,64 @@ public sealed class EditPage : ContentPage
 					check.Text = now ? "✓" : "";
 					label.FontAttributes = now ? FontAttributes.Bold : FontAttributes.None;
 					RefreshCount();
+					RefreshPanelCount();
 					Ui.Haptic();
 				};
 				itemRow.GestureRecognizers.Add(itemTap);
 				list.Add(itemRow);
 			}
-			var header = Ui.Label($"证章（点选切换，共 {marks.Count} 个；绿色底合法可获得，红色底不合法，相遇证章只能选一个）", 15, bold: true);
-			header.LineBreakMode = LineBreakMode.WordWrap;
+			}
+			BuildRows();
+			var header = Ui.Label("证章（点选切换）", 16, bold: true);
+			var footer = new Grid
+			{
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Star),
+				},
+				ColumnSpacing = 8,
+			};
+			// 获得全部 = every legally-obtainable mark (one encounter
+			// mark kept), illegal marks cleared; synced with 奖章 editor.
+			var getAll = Ui.Button("获得全部", small: true);
+			getAll.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				Names.ApplyLegalMarks(_pk);
+				Warn(null);
+				BuildRows();
+				RefreshCount();
+				RefreshPanelCount();
+			};
+			var clearAll = Ui.Button("全部清除", small: true);
+			clearAll.Clicked += (_, _) =>
+			{
+				Ui.Haptic();
+				foreach (var mark in marks)
+					mark.Set(false);
+				Warn(null);
+				BuildRows();
+				RefreshCount();
+				RefreshPanelCount();
+			};
 			var done = Ui.Button("完成", primary: true, small: true);
 			done.Clicked += (_, _) => HideOverlay();
+			footer.Add(getAll, 0, 0);
+			footer.Add(clearAll, 1, 0);
+			footer.Add(done, 2, 0);
 			var panelStack = new VerticalStackLayout { Spacing = 8 };
 			panelStack.Add(header);
+			panelStack.Add(panelCount);
 			panelStack.Add(warning);
 			panelStack.Add(new ScrollView { Content = list, HeightRequest = 330 });
-			panelStack.Add(done);
+			panelStack.Add(footer);
 			var panel = Ui.CardView(panelStack, 12);
 
 			double pageWidth = Width > 0 ? Width : 390;
 			double width = pageWidth - 32;
-			var (x, y) = AnchorBelow(row, width, 460);
+			var (x, y) = AnchorBelow(row, width, 520);
 			ShowOverlay(panel, x, y, width, onClose: Rebuild);
 		};
 		row.GestureRecognizers.Add(tap);
@@ -2818,9 +3050,12 @@ public sealed class EditPage : ContentPage
 			v => _pk.CurrentFriendship = (byte)v));
 		if (_pk is IHandlerLanguage handlerLanguage)
 		{
-			_content.Add(Ui.ValueRow("持有人语言", LanguageLabel(handlerLanguage.HandlingTrainerLanguage), async () =>
+			// HT language is meaningless while the handler is the OT
+			// (and language 0 means none): show （无）, never 语言#0.
+			_content.Add(Ui.ValueRow("持有人语言",
+				_pk.CurrentHandler == 0 ? "（无）" : LanguageLabel(handlerLanguage.HandlingTrainerLanguage), async () =>
 			{
-				var items = new List<PickerItem>();
+				var items = new List<PickerItem> { new(0, "（无）") };
 				for (int i = 1; i < Names.Zh.languageNames.Length; i++)
 				{
 					if (!string.IsNullOrEmpty(Names.Zh.languageNames[i]))
