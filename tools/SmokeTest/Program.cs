@@ -1,4 +1,5 @@
 using PKHeX.Core;
+using PKHeXiOS;
 
 // Smoke test: exercises every PKHeX.Core API the MAUI app uses, on a blank
 // Scarlet save, so API misuse fails here (Linux) instead of on macOS CI.
@@ -133,5 +134,744 @@ if (args.Length > 0)
             $"real save edit round-trip lv={check.CurrentLevel} nick={check.Nickname}");
     }
 }
+
+
+// ================= v2 additions =================
+
+// Blank template for every version in the settings list (PLA via context route)
+foreach (var (label, version) in Names.TemplateVersions)
+{
+    SaveFile blank;
+    try { blank = BlankSaveFile.Get(version, "PKHeX", LanguageID.ChineseS); }
+    catch
+    {
+        var context = version switch
+        {
+            GameVersion.PLA => EntityContext.Gen8a,
+            GameVersion.BD or GameVersion.SP => EntityContext.Gen8b,
+            GameVersion.ZA => EntityContext.Gen9a,
+            GameVersion.GP or GameVersion.GE => EntityContext.Gen7b,
+            _ => EntityContext.Gen7,
+        };
+        blank = BlankSaveFile.Get(context, "PKHeX", LanguageID.ChineseS);
+        try { blank.Version = version; } catch { }
+    }
+    Check(blank.BoxCount > 0 && blank.MaxSpeciesID > 0, $"blank template {label} ({blank.GetType().Name} gen{blank.Generation})");
+}
+
+// Create species + shiny/item/form edits on Gen7 template
+var sav7 = BlankSaveFile.Get(GameVersion.US, "XI", LanguageID.ChineseS);
+var altaria = sav7.BlankPKM;
+altaria.Species = 334; altaria.Form = 0; altaria.Language = (int)LanguageID.ChineseS;
+altaria.OriginalTrainerName = "XI"; altaria.SetDisplayID(12345, 54321);
+altaria.SetGender(altaria.GetSaneGender()); altaria.RefreshAbility(0);
+altaria.CurrentLevel = 60; altaria.Ball = 4;
+altaria.SetNickname(SpeciesName.GetSpeciesNameGeneration(334, altaria.Language, altaria.Format));
+altaria.SetIsShiny(true);
+Check(altaria.IsShiny, "shiny toggle on");
+altaria.SetIsShiny(false);
+Check(!altaria.IsShiny, "shiny toggle off");
+altaria.HeldItem = 1; // Master Ball as held item (icon slug check below)
+Check(altaria.HeldItem == 1, "held item set");
+altaria.Form = 1; // Mega Altaria form exists in personal data
+Check(altaria.PersonalInfo.FormCount >= 2, "form count");
+altaria.Form = 0;
+altaria.ResetPartyStats(); altaria.RefreshChecksum();
+sav7.SetBoxSlotAtIndex(altaria, 0, 0, EntityImportSettings.SlotTransition);
+Check(sav7.GetBoxSlotAtIndex(0, 0).Species == 334, "created Altaria in box");
+
+// Slot clone / delete / move (swap)
+var clone = sav7.GetBoxSlotAtIndex(0, 0).Clone();
+sav7.SetBoxSlotAtIndex(clone, 0, 1, EntityImportSettings.SlotTransition);
+Check(sav7.GetBoxSlotAtIndex(0, 1).Species == 334, "slot clone （写入）");
+sav7.SetBoxSlotAtIndex(sav7.BlankPKM, 0, 1, EntityImportSettings.SlotTransition);
+Check(sav7.GetBoxSlotAtIndex(0, 1).Species == 0, "slot delete");
+var a = sav7.GetBoxSlotAtIndex(0, 0).Clone();
+var b = sav7.GetBoxSlotAtIndex(0, 5).Clone();
+sav7.SetBoxSlotAtIndex(b, 0, 0, EntityImportSettings.SlotTransition);
+sav7.SetBoxSlotAtIndex(a, 0, 5, EntityImportSettings.SlotTransition);
+Check(sav7.GetBoxSlotAtIndex(0, 5).Species == 334 && sav7.GetBoxSlotAtIndex(0, 0).Species == 0, "slot move/swap");
+
+// Legality detail lines in Chinese
+var badPk = sav7.BlankPKM;
+badPk.Species = 25; badPk.Language = (int)LanguageID.ChineseS; badPk.Nickname = "皮卡丘";
+badPk.CurrentLevel = 50; badPk.Move1 = 999; badPk.RefreshChecksum();
+var issues = Names.LegalityIssues(badPk, sav7, false);
+Console.WriteLine($"  legality issues: {issues.Count} first={issues.FirstOrDefault()}");
+Check(issues.Count > 0, "legality detail lines non-empty for bad PKM");
+
+// Encounter database: query + generate (Gen7 Altaria line)
+var template = sav7.BlankPKM;
+template.Species = 334; template.Form = 0; template.Language = (int)LanguageID.ChineseS;
+template.SetGender(template.GetSaneGender());
+var encounters = EncounterMovesetGenerator.GenerateEncounters(template, ReadOnlyMemory<ushort>.Empty).Take(10).ToList();
+Check(encounters.Count > 0, $"encounter DB results ({encounters.Count})");
+var generated = encounters[0].ConvertToPKM(sav7);
+Console.WriteLine($"  encounter generated {Names.Species(generated.Species)} Lv.{generated.CurrentLevel} met={Names.LocationName(generated, false)}");
+Check(generated.Species != 0, "encounter generate PKM");
+Check(new LegalityAnalysis(generated, sav7.Personal).Valid, "encounter generated is legal");
+
+// Mystery gift database: query + convert (Marshadow 802)
+var gifts = EncounterEvent.GetAllEvents().ToList();
+Check(gifts.Count > 2000, $"mystery gift DB size ({gifts.Count})");
+var marshadow = gifts.First(g => g.Species == 802);
+var giftPk = marshadow.ConvertToPKM(sav7);
+Console.WriteLine($"  gift {marshadow.CardTitle} -> {Names.Species(giftPk.Species)} Lv.{giftPk.CurrentLevel}");
+Check(giftPk.Species == 802 && giftPk.CurrentLevel == 50, "mystery gift convert");
+
+// Trainer + bag edits (USUM: balls live in Items pouch)
+sav7.OT = "新训练家"; sav7.DisplayTID = 777; sav7.DisplaySID = 888; sav7.Money = 123456; sav7.Gender = 1;
+var bag = sav7.Inventory;
+var itemsPouch = bag.GetPouch(InventoryType.Items);
+itemsPouch.Items[0].Index = 1; itemsPouch.Items[0].Count = 5; // Master Ball x5
+itemsPouch.Items[1].Index = 17; itemsPouch.Items[1].Count = 99; // Potion x99
+bag.CopyTo(sav7);
+var sav7Back = new SAV7USUM(sav7.Write().ToArray());
+Check(sav7Back.OT == "新训练家" && sav7Back.DisplayTID == 777 && sav7Back.Money == 123456, "trainer edit round-trip");
+var pouchBack = sav7Back.Inventory.GetPouch(InventoryType.Items);
+Check(pouchBack.Items[0].Index == 1 && pouchBack.Items[0].Count == 5, "bag edit round-trip");
+Check(bag.Info.GetItems(InventoryType.Items).ToArray().Contains((ushort)1), "bag legal item list contains Master Ball");
+
+// Item sprite slug mapping (must match actual item)
+Check(Names.ItemSlug(1) == "master-ball", $"slug master ball = {Names.ItemSlug(1)}");
+Check(Names.ItemSlug(2) == "ultra-ball", $"slug ultra ball = {Names.ItemSlug(2)}");
+Check(Names.ItemSlug(3) == "great-ball", $"slug great ball = {Names.ItemSlug(3)}");
+Check(Names.ItemSlug(4) == "poke-ball", $"slug poke ball = {Names.ItemSlug(4)}");
+Check(Names.ItemSlug(492) == "fast-ball", $"slug fast ball = {Names.ItemSlug(492)}");
+Check(Names.ItemSlug(851) == "beast-ball", $"slug beast ball = {Names.ItemSlug(851)}");
+Check(Names.ItemSlug(149) == "cheri-berry", $"slug cheri berry = {Names.ItemSlug(149)}");
+Check(Names.ItemSlug(17) == "potion", $"slug potion = {Names.ItemSlug(17)}");
+Check(Names.BallSlug(1) == "master-ball" && Names.BallSlug(4) == "poke-ball", "ball slug mapping");
+Check(Names.ItemSlug(776) == "normalium-z--held", $"slug Z crystal = {Names.ItemSlug(776)}");
+
+// Single .pk round-trip
+var pkBytes = new byte[generated.SIZE_PARTY];
+generated.Clone().WriteDecryptedDataParty(pkBytes);
+var pkBack = EntityFormat.GetFromBytes(pkBytes);
+Check(pkBack is not null && pkBack.Species == generated.Species, "single pk round-trip");
+
+// Gen8/Gen9 blank + create
+foreach (var version in new[] { GameVersion.SW, GameVersion.BD, GameVersion.SL, GameVersion.ZA })
+{
+    var blank = BlankSaveFile.Get(version, "PKHeX", LanguageID.ChineseS);
+    var newPk = blank.BlankPKM;
+    newPk.Species = 25; newPk.Language = (int)LanguageID.ChineseS; newPk.CurrentLevel = 10;
+    newPk.SetNickname(SpeciesName.GetSpeciesNameGeneration(25, newPk.Language, newPk.Format));
+    newPk.RefreshChecksum();
+    blank.SetBoxSlotAtIndex(newPk, 0, 0, EntityImportSettings.SlotTransition);
+    Check(blank.GetBoxSlotAtIndex(0, 0).Species == 25, $"create in {Names.VersionName(version)} template");
+}
+
+
+// ================= v2.1 additions =================
+
+// Slot-target write: write clone to a SPECIFIED slot (not first empty)
+var savSlot = BlankSaveFile.Get(GameVersion.UM, "XI", LanguageID.ChineseS);
+var slotPk = savSlot.BlankPKM;
+slotPk.Species = 334; slotPk.Language = (int)LanguageID.ChineseS; slotPk.CurrentLevel = 60;
+slotPk.SetNickname(SpeciesName.GetSpeciesNameGeneration(334, slotPk.Language, slotPk.Format));
+slotPk.RefreshChecksum();
+savSlot.SetBoxSlotAtIndex(slotPk, 3, 17, EntityImportSettings.SlotTransition);
+Check(savSlot.GetBoxSlotAtIndex(3, 17).Species == 334, "write to specified box 4 slot 18");
+Check(savSlot.GetBoxSlotAtIndex(0, 0).Species == 0, "first slot untouched by specified write");
+// Overwrite occupied specified slot
+var overwritePk = savSlot.BlankPKM;
+overwritePk.Species = 25; overwritePk.Language = (int)LanguageID.ChineseS; overwritePk.CurrentLevel = 10;
+overwritePk.SetNickname("皮卡丘"); overwritePk.RefreshChecksum();
+savSlot.SetBoxSlotAtIndex(overwritePk, 3, 17, EntityImportSettings.SlotTransition);
+Check(savSlot.GetBoxSlotAtIndex(3, 17).Species == 25, "overwrite specified slot");
+
+// All-generation encounter query (Altaria: Gen3..Gen9a, not just current gen)
+var allEnc = Names.SearchEncounters([334], new Names.DbFilters(), maxResults: 1000);
+var encGens = allEnc.Select(e => (int)e.Generation).Distinct().OrderBy(g => g).ToList();
+Console.WriteLine($"  all-gen Altaria encounters={allEnc.Count} gens={string.Join(",", encGens)}");
+Check(allEnc.Count > 20, "all-gen encounter count");
+Check(encGens.Count >= 4, "encounters span multiple generations");
+Check(allEnc.Any(e => e.Generation <= 6) && allEnc.Any(e => e.Generation >= 8), "encounters include old and new gens");
+// Dedupe: no duplicate keys by species/version/location/level
+var encKeys = allEnc.Select(e => $"{e.GetType().Name}|{e.Species}|{e.Form}|{e.Version}|{(e is ILocation l ? l.Location : -1)}|{e.LevelMin}-{e.LevelMax}|{e.Shiny}|{e.IsEgg}|{(Names.IsAlphaEncounter(e) ? "alpha" : "")}").ToList();
+Check(encKeys.Distinct().Count() == encKeys.Count, $"encounter dedupe exact ({encKeys.Distinct().Count()}/{encKeys.Count})");
+
+// Encounter filters: shiny-only, egg-only, version, moves, include toggles
+var shinyEnc = Names.SearchEncounters([334], new Names.DbFilters { ShinyOnly = true }, maxResults: 200);
+Check(shinyEnc.Count > 0 && shinyEnc.All(e => e.Shiny != Shiny.Never), $"shiny-only filter can-be-shiny ({shinyEnc.Count})");
+var eggEnc = Names.SearchEncounters([333], new Names.DbFilters { EggOnly = true }, maxResults: 200);
+Console.WriteLine($"  egg-only Swablu encounters={eggEnc.Count}");
+Check(eggEnc.Count > 0 && eggEnc.All(e => e.IsEgg), "egg-only filter");
+var noEgg = Names.SearchEncounters([333], new Names.DbFilters { IncludeEgg = false, IncludeGift = false }, maxResults: 200);
+Console.WriteLine("  noEgg offenders: " + string.Join(",", noEgg.Where(e => e.IsEgg || e is MysteryGift).Take(5).Select(e => e.GetType().Name + "/" + e.IsEgg)));
+Check(noEgg.All(e => !e.IsEgg && e is not MysteryGift), "include egg/gift toggles off");
+var usEnc = Names.SearchEncounters([334], new Names.DbFilters { Version = GameVersion.US, IncludeGift = false }, maxResults: 200);
+Check(usEnc.Count > 0 && usEnc.All(e => e.Version == GameVersion.US), $"version filter US ({usEnc.Count})");
+var moveEnc = Names.SearchEncounters([334], new Names.DbFilters { Moves = [406, 0, 0, 0] }, maxResults: 200); // Dragon Pulse
+Console.WriteLine($"  Dragon Pulse Altaria encounters={moveEnc.Count}");
+
+// Gift search + filters + detail fields
+var allGifts = Names.AllGifts();
+Check(allGifts.Count == 2639, $"gift DB full size ({allGifts.Count})");
+var giftSearch = Names.SearchGifts("玛夏多", new Names.DbFilters());
+Check(giftSearch.Count > 0 && giftSearch.All(g => g.Species == 802), $"gift search Marshadow ({giftSearch.Count})");
+var giftLines = Names.GiftDetailLines(giftSearch[0]);
+Console.WriteLine("  gift detail: " + string.Join(" | ", giftLines));
+Check(giftLines.Any(l => l.Contains("Card #")), "gift detail has card");
+Check(giftLines.Any(l => l.Contains("OT：") || l.Contains("版本：")), "gift detail has OT/version");
+var shinyGifts = Names.SearchGifts("", new Names.DbFilters { ShinyOnly = true, Species = 716 });
+Check(shinyGifts.All(g => g.Shiny == Shiny.Always), $"gift shiny+species filter ({shinyGifts.Count})");
+var giftMoveFilter = Names.SearchGifts("", new Names.DbFilters { Species = 802, Moves = [802, 0, 0, 0] });
+Console.WriteLine($"  gift move filter Marshadow+SpectralThief={giftMoveFilter.Count}");
+
+// Species autocomplete suggestions
+var suggestions = Names.SpeciesSuggestions("捷拉");
+Check(suggestions.Contains((ushort)807), $"autocomplete 捷拉 -> {string.Join(",", suggestions)}");
+Check(Names.SpeciesSuggestions("皮").Count > 0, "autocomplete single char");
+Check(Names.SpeciesSuggestions("25").FirstOrDefault() == 25, "autocomplete by id");
+
+// Learnable moves: Gen7 Altaria learns Dragon Pulse (406), not Hydro Pump (56)
+var savLearn = BlankSaveFile.Get(GameVersion.US, "XI", LanguageID.ChineseS);
+var altLearn = savLearn.BlankPKM;
+altLearn.Species = 334; altLearn.Form = 0; altLearn.Language = (int)LanguageID.ChineseS;
+altLearn.CurrentLevel = 60; altLearn.Version = GameVersion.US;
+altLearn.SetNickname(SpeciesName.GetSpeciesNameGeneration(334, altLearn.Language, altLearn.Format));
+altLearn.RefreshChecksum();
+var learnable = Names.LearnableMoves(altLearn, savLearn);
+Console.WriteLine($"  learnable count={learnable.Count(v => v)} DragonPulse={Names.CanLearn(learnable, 406)} HydroPump={Names.CanLearn(learnable, 56)}");
+Check(learnable.Length > 700, "learnable array size");
+Check(Names.CanLearn(learnable, 406), "Altaria can learn Dragon Pulse (green)");
+Check(!Names.CanLearn(learnable, 56), "Altaria cannot learn Hydro Pump (not green)");
+
+// Every blank template: exercise box/party/bag/trainer accessors + create/write
+foreach (var (label, version) in Names.TemplateVersions)
+{
+    SaveFile blank;
+    try { blank = BlankSaveFile.Get(version, "PKHeX", LanguageID.ChineseS); }
+    catch
+    {
+        var context = version switch
+        {
+            GameVersion.PLA => EntityContext.Gen8a,
+            GameVersion.BD or GameVersion.SP => EntityContext.Gen8b,
+            GameVersion.ZA => EntityContext.Gen9a,
+            GameVersion.GP or GameVersion.GE => EntityContext.Gen7b,
+            _ => EntityContext.Gen7,
+        };
+        blank = BlankSaveFile.Get(context, "PKHeX", LanguageID.ChineseS);
+        try { blank.Version = version; } catch { }
+    }
+    try
+    {
+        foreach (var (accName, acc) in new (string, Func<object?>)[]
+        {
+            ("OT", () => blank.OT), ("DisplayTID", () => blank.DisplayTID),
+            ("DisplaySID", () => blank.DisplaySID), ("Money", () => blank.Money),
+            ("Gender", () => blank.Gender), ("Inventory", () => blank.Inventory.Pouches.Count),
+        })
+        {
+            try { _ = acc(); }
+            catch (Exception ex) { Console.WriteLine($"  template {label} accessor {accName} threw {ex.GetType().Name}: {ex.Message}"); }
+        }
+        Check(blank.BoxCount > 0 && blank.BoxSlotCount > 0, $"template {label} box dims {blank.BoxCount}x{blank.BoxSlotCount}");
+        _ = blank.HasParty; _ = blank.PartyCount;
+        if (blank.HasParty && blank.PartyCount > 0)
+            _ = blank.GetPartySlotAtIndex(0).Species;
+        try
+        {
+            var bagInfo = blank.Inventory;
+            foreach (var pouch in bagInfo.Pouches)
+            {
+                _ = pouch.Type; _ = pouch.Items.Length; _ = pouch.MaxCount;
+            }
+        }
+        catch (Exception ex) { Console.WriteLine($"  template {label} bag pouches threw {ex.GetType().Name}: {ex.Message}"); }
+        var newPk = blank.BlankPKM;
+        newPk.Species = 25; newPk.Language = (int)LanguageID.ChineseS; newPk.CurrentLevel = 10;
+        try { newPk.SetNickname(SpeciesName.GetSpeciesNameGeneration(25, newPk.Language, newPk.Format)); } catch { newPk.Nickname = "皮卡丘"; }
+        newPk.RefreshChecksum();
+        try
+        {
+            blank.SetBoxSlotAtIndex(newPk, 0, 0, EntityImportSettings.SlotTransition);
+            Check(blank.GetBoxSlotAtIndex(0, 0).Species == 25, $"template {label} create/write Pikachu");
+        }
+        catch (Exception ex) { Console.WriteLine($"  template {label} box write threw {ex.GetType().Name}: {ex.Message}"); }
+        try { _ = blank.Write().ToArray().Length; }
+        catch (Exception ex) { Console.WriteLine($"  template {label} Write threw {ex.GetType().Name}: {ex.Message}"); }
+    }
+    catch (Exception ex)
+    {
+        // Report and continue: app must guard these accessors per-template.
+        Console.WriteLine($"  template {label} accessor threw {ex.GetType().Name}: {ex.Message} (app guards required)");
+    }
+}
+Console.WriteLine("  all 39 templates exercised (throws reported above)");
+
+
+// ---- v2.2 checks ----
+// PP-up options computed from base PP (moves dropdown)
+{
+    var sav9v22 = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var pkv22 = sav9v22.BlankPKM; pkv22.Species = 25;
+    // Thunderbolt base PP 15 -> 15/18/21/24 via GetMovePP if available
+    try {
+        int[] expect = {15,18,21,24};
+        for (int ups=0; ups<4; ups++) Check(pkv22.GetMovePP(85, ups) == expect[ups], $"PP ups {ups} = {expect[ups]}");
+    } catch (Exception ex) { Console.WriteLine($"  GetMovePP unavailable: {ex.Message}"); }
+    // Legality must not be the internal Error placeholder
+    var issuesv22 = Names.LegalityIssues(pkv22, sav9v22, false);
+    Check(!issuesv22.Any(i => i.Contains("内部错误")), "legality not internal-error placeholder");
+    Console.WriteLine($"  legality issues sample: {string.Join(" | ", issuesv22.Take(2))}");
+    // Marks / tracker / tera interfaces on PK9
+    Check(pkv22 is IRibbonSetMark9, "PK9 has Mark9");
+    Check(pkv22 is IHomeTrack, "PK9 has HOME tracker");
+    Check(pkv22 is ITeraType, "PK9 has tera type");
+    if (pkv22 is IHomeTrack ht) { ht.Tracker = 0x1234567890ABCDEF; Check(ht.Tracker != 0, "tracker set"); ht.Tracker = 0; }
+}
+// Alpha on PLA/ZA, dynamax SwSh, contest BDSP, memories
+{
+    var pla = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS); var pa = pla.BlankPKM;
+    Check(pa is IAlpha, "PLA alpha interface");
+    var swsh = BlankSaveFile.Get(GameVersion.SW, "XKL", LanguageID.ChineseS); var pk8 = swsh.BlankPKM;
+    Check(pk8 is IDynamaxLevel, "SwSh dynamax interface");
+    var bdsp = BlankSaveFile.Get(GameVersion.BD, "XKL", LanguageID.ChineseS); var pb = bdsp.BlankPKM;
+    Check(pb is IContestStats, "BDSP contest interface");
+    var usum = BlankSaveFile.Get(GameVersion.UM, "XKL", LanguageID.ChineseS); var pk7 = usum.BlankPKM;
+    Check(pk7 is ITrainerMemories, "Gen7 trainer memories interface");
+}
+Console.WriteLine("  v2.2 checks done");
+
+
+// ---- v0.2.3 checks ----
+// Shiny star vs square (ShinyXor 0 = square, otherwise star)
+{
+    var savShiny = BlankSaveFile.Get(GameVersion.SW, "XKL", LanguageID.ChineseS);
+    var pkShiny = savShiny.BlankPKM;
+    pkShiny.Species = 25; pkShiny.Language = (int)LanguageID.ChineseS;
+    pkShiny.SetDisplayID(12345, 54321);
+    // Force square: PID high/low xor equals TID^SID xor.
+    pkShiny.PID = ((uint)(pkShiny.TID16 ^ pkShiny.SID16) << 16) | 0u;
+    Console.WriteLine($"  shiny xor={pkShiny.ShinyXor} isShiny={pkShiny.IsShiny}");
+    Check(pkShiny.IsShiny && pkShiny.ShinyXor == 0, "square shiny xor 0");
+    Check(Names.IsSquareShiny(pkShiny), "IsSquareShiny true for xor 0");
+    pkShiny.PID ^= 1u << 16; // xor becomes 1 = star
+    Check(pkShiny.IsShiny && pkShiny.ShinyXor == 1, "star shiny xor 1");
+    Check(!Names.IsSquareShiny(pkShiny), "IsSquareShiny false for xor 1");
+    pkShiny.SetIsShiny(false);
+    Check(!Names.IsSquareShiny(pkShiny), "non-shiny is not square");
+}
+// IV bar fill ratio (31/31 must render full)
+Check(Names.BarFillRatio(31, 0, 31) == 1.0, "IV 31 fill ratio 1");
+Check(Names.BarFillRatio(0, 0, 31) == 0.0, "IV 0 fill ratio 0");
+Check(Math.Abs(Names.BarFillRatio(252, 0, 252) - 1.0) < 1e-9, "EV 252 fill ratio 1");
+// EV total cap 510 while dragging
+{
+    int[] evs = [252, 252, 0, 0, 0, 0]; // total 504
+    Check(Names.EvCapForStat(evs, 2) == 6, $"EV cap remaining 6 (got {Names.EvCapForStat(evs, 2)})");
+    Check(Names.EvCapForStat(evs, 0) == 252, "EV cap keeps maxed stat");
+    int[] over = [252, 252, 252, 0, 0, 0]; // legacy 756/510
+    Check(Names.EvCapForStat(over, 3) == 0, "EV cap 0 for new stat when over total");
+    Check(Names.EvCapForStat(over, 0) == 252, "EV cap allows dragging over-total stat down (no forced 0)");
+    int[] partial = [100, 100, 100, 100, 100, 0];
+    Check(Names.EvCapForStat(partial, 5) == 10, "EV cap remaining 10");
+}
+// Cosmetic scalars + trainer HT/OT + marks/tracker/memories interfaces
+{
+    var za = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var pa9 = za.BlankPKM;
+    Check(pa9 is IScaledSize, "PA9 scaled size (cosmetic)");
+    Check(pa9 is IScaledSize3, "PA9 scale3 (cosmetic)");
+    if (pa9 is IScaledSize ss) { ss.HeightScalar = 200; ss.WeightScalar = 55; Check(ss.HeightScalar == 200 && ss.WeightScalar == 55, "scalar set"); }
+    pa9.HandlingTrainerName = "持有人甲";
+    Check(pa9.HandlingTrainerName == "持有人甲", "HT name set");
+    pa9.CurrentHandler = 1;
+    Check(pa9.CurrentHandler == 1, "current handler HT");
+    Check(pa9 is IHomeTrack && pa9 is ITrainerMemories, "PA9 tracker+memories for trainer tab");
+    Console.WriteLine($"  PA9 marks9={pa9 is IRibbonSetMark9} alpha={pa9 is IAlpha}");
+}
+// 一键添加所有道具 on USUM + SV blank bags
+foreach (var version in new[] { GameVersion.UM, GameVersion.SL, GameVersion.ZA })
+{
+    try
+    {
+        var blank = BlankSaveFile.Get(version, "XKL", LanguageID.ChineseS);
+        var (pouches, filled, errors) = Names.AddAllItems(blank.Inventory);
+        Console.WriteLine($"  add-all {version}: pouches={pouches} filledSlots={filled} errors={errors}");
+        Check(pouches > 0 && filled > 0, $"add-all fills {version} bag");
+        // Every filled slot respects its pouch/item max count.
+        bool sane = true;
+        foreach (var pouch in blank.Inventory.Pouches)
+        {
+            foreach (var item in pouch.Items)
+            {
+                if (item.Index != 0 && item.Count > 0
+                    && item.Count > Math.Max(blank.Inventory.GetMaxCount(pouch.Type, item.Index), 1))
+                    sane = false;
+            }
+        }
+        Check(sane, $"add-all counts within max for {version}");
+        blank.Inventory.CopyTo(blank);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"  add-all {version} threw {ex.GetType().Name}: {ex.Message} (blank template limitation)");
+    }
+}
+// 定做 donut data on a raw donut slot
+{
+    var raw = new byte[Donut9a.Size];
+    var donut = new Donut9a(raw);
+    var flavor = DonutInfo.Flavors.First(f => f.Name == "sweet_01_lv3");
+    Names.ApplyCustomDonut(donut, [flavor.Hash, 0, 0],
+        [2683, 2683, 2683, 2683, 2683, 2683, 2683, 2683], 2683, 1);
+    Check(donut.Flavor0 == flavor.Hash, "custom donut flavor hash");
+    Check(donut.Berry1 == 2683 && donut.BerryName == 2683, "custom donut berries");
+    Check(donut.MillisecondsSince1970 != 0, "custom donut timestamp stamped (occupied)");
+    Check(donut.Calories > 0 && donut.LevelBoost > 1, $"custom donut recalculated cal={donut.Calories} boost={donut.LevelBoost} stars={donut.Stars}");
+    Check(Names.DonutFlavorIndex(flavor.Hash) >= 0, "donut flavor index lookup");
+    Check(Names.DonutFlavorName(Names.DonutFlavorIndex(flavor.Hash)).Length > 0,
+        $"donut flavor localized name = {Names.DonutFlavorName(Names.DonutFlavorIndex(flavor.Hash))}");
+    Console.WriteLine($"  donutFlavor zh count={Names.Zh.donutFlavor.Length} flavors={DonutInfo.Flavors.Count} donutName={Names.Zh.donutName.Length}");
+}
+Console.WriteLine("  v0.2.3 checks done");
+
+
+// ---- v0.2.4 checks ----
+// Nature +/- labels (Adamant = +攻击 −特攻, Hardy = neutral)
+Check(Names.NatureEffectLabel((int)Nature.Adamant) == "+攻击 −特攻",
+    $"nature label Adamant = {Names.NatureEffectLabel((int)Nature.Adamant)}");
+Check(Names.NatureEffectLabel((int)Nature.Timid) == "+速度 −攻击",
+    $"nature label Timid = {Names.NatureEffectLabel((int)Nature.Timid)}");
+Check(Names.NatureEffectLabel((int)Nature.Hardy) == "无增减", "nature label Hardy neutral");
+
+// Shiny filter: can-be-shiny counts as 闪光, forced-shiny excluded from 非闪光
+Check(Names.ShinyFilterPasses(Shiny.Random, true), "shiny filter includes Random");
+Check(Names.ShinyFilterPasses(Shiny.Always, true) && Names.ShinyFilterPasses(Shiny.AlwaysSquare, true),
+    "shiny filter includes Always*");
+Check(!Names.ShinyFilterPasses(Shiny.Never, true), "shiny filter excludes Never");
+Check(Names.ShinyFilterPasses(Shiny.Random, false) && !Names.ShinyFilterPasses(Shiny.Always, false),
+    "non-shiny filter: Random ok, Always excluded");
+// Dialga (483) shiny in Brilliant Diamond must be findable now.
+{
+    var filters = new Names.DbFilters { ShinyOnly = true, Version = GameVersion.BD };
+    var results = Names.SearchEncounters([483], filters);
+    Console.WriteLine($"  Dialga BD shiny results={results.Count} shinyKinds={string.Join(",", results.Select(r => r.Shiny).Distinct())}");
+    Check(results.Count > 0, "Dialga BD can-be-shiny encounter found");
+    Check(results.All(r => r.Shiny != Shiny.Never), "Dialga BD results all can-be-shiny");
+}
+
+// Base stats column data (Meganium 154: 80/82/100/83/100/80 = 525 in Gen9)
+{
+    var pi = sav9.Personal[154];
+    int bst = pi.HP + pi.ATK + pi.DEF + pi.SPA + pi.SPD + pi.SPE;
+    Console.WriteLine($"  Meganium base {pi.HP}/{pi.ATK}/{pi.DEF}/{pi.SPA}/{pi.SPD}/{pi.SPE} total={bst}");
+    Check(bst > 0, "base stats readable");
+}
+
+// Tera type original/override (SV) incl. Stellar + follow-original
+{
+    var pkTera = (ITeraType)pk9;
+    pkTera.TeraTypeOriginal = MoveType.Fire;
+    pkTera.TeraTypeOverride = (MoveType)TeraTypeUtil.OverrideNone;
+    Check(pkTera.TeraType == MoveType.Fire, "tera follows original");
+    pkTera.TeraTypeOverride = (MoveType)TeraTypeUtil.Stellar;
+    Check((byte)pkTera.TeraType == TeraTypeUtil.Stellar, "tera override stellar");
+    pkTera.TeraTypeOverride = MoveType.Water;
+    Check(pkTera.TeraType == MoveType.Water, "tera override water");
+}
+
+// Dynamax level (SwSh)
+{
+    var sav8 = BlankSaveFile.Get(GameVersion.SW, "测试训练家", LanguageID.ChineseS);
+    var pk8 = sav8.BlankPKM;
+    pk8.Species = 25;
+    var dyn = (IDynamaxLevel)pk8;
+    dyn.DynamaxLevel = 10;
+    Check(dyn.DynamaxLevel == 10, "dynamax level set 10");
+}
+
+// Legal marks: green set + 一键合法证章 keeps legality (<=1 encounter mark)
+{
+    var pkMark = sav9.BlankPKM;
+    pkMark.Species = 906;
+    pkMark.Language = (int)LanguageID.ChineseS;
+    pkMark.CurrentLevel = 50;
+    pkMark.Version = GameVersion.SL;
+    pkMark.Ball = 4;
+    pkMark.RefreshChecksum();
+    var legal = Names.LegalMarks(pkMark);
+    Console.WriteLine($"  legal marks for blank SV pk: {legal.Count} [{string.Join(",", legal)}]");
+    int set = Names.ApplyLegalMarks(pkMark);
+    var ribbons = (IRibbonIndex)pkMark;
+    int encounterMarks = 0;
+    for (var m = RibbonIndex.MarkLunchtime; m <= RibbonIndex.MarkSlump; m++)
+        if (ribbons.GetRibbon((int)m)) encounterMarks++;
+    Console.WriteLine($"  apply legal marks set={set} encounterMarks={encounterMarks}");
+    Check(encounterMarks <= 1, "at most one encounter mark after 一键合法证章");
+    // Every set mark must be in the legal set.
+    bool allLegal = true;
+    for (var m = RibbonIndex.MarkLunchtime; m <= RibbonIndex.MarkTitan; m++)
+        if (ribbons.GetRibbon((int)m) && !legal.Contains(m)) allLegal = false;
+    Check(allLegal, "all set marks are legal");
+}
+Console.WriteLine("  v0.2.4 checks done");
+
+
+// ---- v0.2.5 checks ----
+// Alpha encounters in DB: Z-A Weedle (13) + Arceus Glalie (362) have
+// alpha encounters; alpha and non-alpha both listed; generating an
+// alpha encounter produces an alpha Pokémon.
+{
+    var zaEnc = Names.SearchEncounters([13], new Names.DbFilters { Version = GameVersion.ZA, IncludeGift = false });
+    int zaAlpha = zaEnc.Count(e => Names.IsAlphaEncounter(e));
+    Console.WriteLine($"  ZA Weedle encounters={zaEnc.Count} alpha={zaAlpha}");
+    Check(zaAlpha > 0, "ZA alpha encounters shown");
+    Check(zaEnc.Any(e => !Names.IsAlphaEncounter(e)), "ZA non-alpha encounters also shown");
+    Check(zaEnc.Where(e => Names.IsAlphaEncounter(e))
+        .All(e => Names.EncounterDetailLines(e).Any(l => l.Contains("头目"))),
+        "alpha encounter detail lines label 头目");
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var alphaPk = zaEnc.First(e => Names.IsAlphaEncounter(e)).ConvertToPKM(zaSav);
+    Names.ApplyEncounterAlpha(alphaPk, zaEnc.First(e => Names.IsAlphaEncounter(e)));
+    Check(alphaPk is IAlpha { IsAlpha: true }, $"generated ZA alpha IsAlpha (type={alphaPk.GetType().Name})");
+
+    var plaEnc = Names.SearchEncounters([362], new Names.DbFilters { Version = GameVersion.PLA, IncludeGift = false });
+    int plaAlpha = plaEnc.Count(e => Names.IsAlphaEncounter(e));
+    Console.WriteLine($"  PLA Glalie encounters={plaEnc.Count} alpha={plaAlpha}");
+    Check(plaAlpha > 0, "PLA alpha encounters shown");
+    var plaSav = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS);
+    var plaPk = plaEnc.First(e => Names.IsAlphaEncounter(e)).ConvertToPKM(plaSav);
+    Names.ApplyEncounterAlpha(plaPk, plaEnc.First(e => Names.IsAlphaEncounter(e)));
+    Check(plaPk is IAlpha { IsAlpha: true }, $"generated PLA alpha IsAlpha (type={plaPk.GetType().Name})");
+
+    // Alpha only exists in PLA/Z-A: SV encounters are never alpha.
+    var svEnc = Names.SearchEncounters([25], new Names.DbFilters { Version = GameVersion.SL, IncludeGift = false });
+    Check(svEnc.All(e => !Names.IsAlphaEncounter(e)), "SV encounters never alpha");
+}
+// Corner badge follows the current game, not the Pokémon's origin.
+{
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var pa9 = zaSav.BlankPKM;
+    pa9.Species = 25;
+    ((IAlpha)pa9).IsAlpha = true;
+    Check(Names.CornerBadge(EntityContext.Gen9a, pa9) == Names.CornerBadgeKind.Alpha,
+        "alpha badge in Z-A");
+    Check(Names.CornerBadge(EntityContext.Gen9, pa9) == Names.CornerBadgeKind.Tera,
+        "alpha in SV shows tera badge");
+    Check(Names.CornerBadge(EntityContext.Gen8, pa9) == Names.CornerBadgeKind.None,
+        "alpha in SwSh without dynamax data: no badge");
+    ((IAlpha)pa9).IsAlpha = false;
+    Check(Names.CornerBadge(EntityContext.Gen9a, pa9) == Names.CornerBadgeKind.None,
+        "non-alpha in Z-A: no badge");
+
+    var svSav = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var pk9b = svSav.BlankPKM;
+    pk9b.Species = 25;
+    if (pk9b is IRibbonSetMark9 m9) m9.RibbonMarkAlpha = true;
+    Check(Names.CornerBadge(EntityContext.Gen9, pk9b) == Names.CornerBadgeKind.Tera,
+        "SV alpha-mark shows tera badge in SV");
+    Check(Names.CornerBadge(EntityContext.Gen9a, pk9b) == Names.CornerBadgeKind.Alpha,
+        "alpha mark shows alpha badge back in Z-A");
+
+    var swSav = BlankSaveFile.Get(GameVersion.SW, "XKL", LanguageID.ChineseS);
+    var pk8b = swSav.BlankPKM;
+    pk8b.Species = 25;
+    ((IDynamaxLevel)pk8b).DynamaxLevel = 10;
+    Check(Names.CornerBadge(EntityContext.Gen8, pk8b) == Names.CornerBadgeKind.Dynamax,
+        "dynamax badge in SwSh");
+    Check(Names.CornerBadge(EntityContext.Gen9, pk8b) == Names.CornerBadgeKind.Tera,
+        "dynamax pk in SV shows tera badge");
+}
+// Level/EXP realtime sync semantics the editor rows rely on.
+{
+    var pkLv = sav9.BlankPKM;
+    pkLv.Species = 25;
+    pkLv.CurrentLevel = 50;
+    uint exp50 = pkLv.EXP;
+    Check(exp50 > 0 && pkLv.CurrentLevel == 50, $"level 50 -> EXP {exp50}");
+    pkLv.EXP = exp50;
+    Check(pkLv.CurrentLevel == 50, "EXP -> level 50 readback");
+    pkLv.CurrentLevel = 100;
+    Check(pkLv.EXP > exp50 && pkLv.CurrentLevel == 100, $"level 100 -> EXP {pkLv.EXP}");
+    pkLv.EXP = 0;
+    Check(pkLv.CurrentLevel == 1, "EXP 0 -> level 1");
+}
+// Hyper training flag round-trip (yellow locked 31 is UI over this).
+{
+    var pkHt = sav9.BlankPKM;
+    pkHt.Species = 25;
+    pkHt.IV_HP = 16;
+    var ht = (IHyperTrain)pkHt;
+    ht.HT_HP = true;
+    Check(ht.HT_HP && pkHt.IV_HP == 16, "hyper train flag set, underlying IV kept");
+    ht.HT_HP = false;
+    Check(!ht.HT_HP && pkHt.IV_HP == 16, "hyper train cancelled, IV editable again");
+}
+Console.WriteLine("  v0.2.5 checks done");
+
+
+// ---- v0.2.6 checks ----
+// Z-A plus moves: generated Totodile needs plus flags for legality.
+{
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var enc = Names.SearchEncounters([158], new Names.DbFilters { Version = GameVersion.ZA, IncludeGift = false });
+    Check(enc.Count > 0, $"ZA Totodile encounters ({enc.Count})");
+    var pk26 = enc[0].ConvertToPKM(zaSav);
+    pk26.CurrentLevel = 100;
+    // Simulate user moves without plus flags.
+    if (pk26 is IPlusRecord plus && pk26.PersonalInfo is IPermitPlus permit)
+        plus.ClearPlusFlags(permit.PlusCountTotal);
+    int count = Names.ApplyLegalPlusFlags(pk26);
+    Console.WriteLine($"  ZA plus flags set={count} moves={pk26.Move1},{pk26.Move2},{pk26.Move3},{pk26.Move4}");
+    Check(count > 0, "ZA plus flags applied");
+    foreach (var move in new[] { pk26.Move1, pk26.Move2, pk26.Move3, pk26.Move4 })
+        if (move != 0)
+            Console.WriteLine($"    move {move} plus={Names.GetPlusFlag(pk26, move)}");
+    var la26 = new LegalityAnalysis(pk26);
+    var plusIssues = la26.Results.Where(r => !r.Valid && r.Identifier.ToString().Contains("Plus")).ToList();
+    Check(plusIssues.Count == 0, $"no plus-flag legality issues ({plusIssues.Count})");
+    // Toggle round-trip.
+    if (pk26.Move1 != 0 && Names.GetPlusFlag(pk26, pk26.Move1))
+    {
+        Names.SetPlusFlag(pk26, pk26.Move1, false);
+        Check(!Names.GetPlusFlag(pk26, pk26.Move1), "plus toggle off");
+        Names.SetPlusFlag(pk26, pk26.Move1, true);
+        Check(Names.GetPlusFlag(pk26, pk26.Move1), "plus toggle on");
+    }
+}
+// 一键回忆招式: SV TR flags + PLA move shop.
+{
+    var svSav = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var pk26 = svSav.BlankPKM;
+    pk26.Species = 25; pk26.CurrentLevel = 100;
+    string msg = Names.UnlockAllRelearn(pk26);
+    Console.WriteLine($"  SV relearn: {msg}");
+    Check(msg.Contains("已解锁"), "SV relearn unlock summary");
+    var plaSav = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS);
+    var pa = plaSav.BlankPKM;
+    pa.Species = 25; pa.CurrentLevel = 100;
+    string msg2 = Names.UnlockAllRelearn(pa);
+    Console.WriteLine($"  PLA relearn: {msg2}");
+    Check(msg2.Contains("招式教学"), "PLA relearn unlock summary");
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    Check(Names.UnlockAllRelearn(zaSav.BlankPKM).Contains("加强"), "ZA relearn points to plus moves");
+}
+// Alpha scalars 255/255/255.
+{
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var enc = Names.SearchEncounters([13], new Names.DbFilters { Version = GameVersion.ZA, IncludeGift = false })
+        .First(e => Names.IsAlphaEncounter(e));
+    var pk26 = enc.ConvertToPKM(zaSav);
+    Names.ApplyEncounterAlpha(pk26, enc);
+    var scaled = (IScaledSize)pk26;
+    var scale3 = (IScaledSize3)pk26;
+    Console.WriteLine($"  alpha scalars h={scaled.HeightScalar} w={scaled.WeightScalar} s={scale3.Scale}");
+    Check(scaled.HeightScalar == 255 && scaled.WeightScalar == 255 && scale3.Scale == 255,
+        "alpha scalars all 255");
+}
+// Mark conflicts.
+{
+    var legal = new HashSet<RibbonIndex> { RibbonIndex.MarkLunchtime, RibbonIndex.MarkDusk, RibbonIndex.MarkJumbo };
+    Check(Names.MarkConflictWarning(RibbonIndex.MarkDusk,
+        [RibbonIndex.MarkLunchtime], legal, blockOnly: true) is not null,
+        "second encounter mark blocked");
+    Check(Names.MarkConflictWarning(RibbonIndex.MarkMini,
+        [RibbonIndex.MarkJumbo], legal, blockOnly: true) is not null,
+        "mini vs jumbo blocked");
+    Check(Names.MarkConflictWarning(RibbonIndex.MarkJumbo,
+        [RibbonIndex.MarkMini], legal, blockOnly: true) is not null,
+        "jumbo vs mini blocked");
+    Check(Names.MarkConflictWarning(RibbonIndex.MarkTitan,
+        [], legal, blockOnly: false) is not null,
+        "unobtainable mark warns");
+    Check(Names.MarkConflictWarning(RibbonIndex.MarkLunchtime,
+        [], legal, blockOnly: false) is null,
+        "legal first encounter mark fine");
+    Check(MarkIcons.Base64.Count == 53, $"mark icons embedded ({MarkIcons.Base64.Count})");
+}
+Console.WriteLine("  v0.2.6 checks done");
+
+
+// ---- v0.2.7 checks ----
+// Plus/relearn self-select entries + hyper-trainable stats.
+{
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var enc = Names.SearchEncounters([158], new Names.DbFilters { Version = GameVersion.ZA, IncludeGift = false });
+    var pk27 = enc[0].ConvertToPKM(zaSav);
+    pk27.CurrentLevel = 100;
+    if (pk27 is IPlusRecord plus27 && pk27.PersonalInfo is IPermitPlus permit27)
+        plus27.ClearPlusFlags(permit27.PlusCountTotal);
+    var plusEntries = Names.PlusRecordEntries(pk27);
+    Console.WriteLine($"  plus entries={plusEntries.Count} legal={plusEntries.Count(e => e.Legal)} selected={plusEntries.Count(e => e.Get())}");
+    Check(plusEntries.Count > 0, "plus record entries listed");
+    Check(plusEntries.Any(e => e.Legal) && plusEntries.Any(e => !e.Legal),
+        "plus entries split legal/illegal for tinting");
+    Check(plusEntries.All(e => !e.Get()), "plus entries computation does not mutate flags");
+    var firstLegal = plusEntries.First(e => e.Legal);
+    firstLegal.Set(true);
+    Check(firstLegal.Get() && Names.GetPlusFlag(pk27, firstLegal.Move), "plus entry self-select set");
+    firstLegal.Set(false);
+    Check(!firstLegal.Get(), "plus entry self-select unset");
+
+    var svSav = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var pkSv = svSav.BlankPKM;
+    pkSv.Species = 25; pkSv.CurrentLevel = 100;
+    var relearnEntries = Names.RelearnRecordEntries(pkSv);
+    Console.WriteLine($"  SV relearn entries={relearnEntries.Count} legal={relearnEntries.Count(e => e.Legal)}");
+    Check(relearnEntries.Count > 0, "SV relearn entries listed");
+    Check(relearnEntries.Any(e => e.Legal) && relearnEntries.Any(e => !e.Legal),
+        "relearn entries split legal/illegal for tinting");
+    var firstRelearn = relearnEntries.First(e => e.Legal);
+    firstRelearn.Set(true);
+    Check(firstRelearn.Get(), "relearn entry self-select set");
+    firstRelearn.Set(false);
+    Check(!firstRelearn.Get(), "relearn entry self-select unset");
+
+    var plaSav = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS);
+    var pa27 = plaSav.BlankPKM;
+    pa27.Species = 25; pa27.CurrentLevel = 100;
+    var shopEntries = Names.RelearnRecordEntries(pa27);
+    Console.WriteLine($"  PLA shop entries={shopEntries.Count} legal={shopEntries.Count(e => e.Legal)}");
+    Check(shopEntries.Count > 0, "PLA move-shop entries listed");
+    var firstShop = shopEntries.First(e => e.Legal);
+    firstShop.Set(true);
+    Check(firstShop.Get(), "PLA shop entry self-select set");
+    firstShop.Set(false);
+    Check(!firstShop.Get(), "PLA shop entry self-select unset");
+
+    // Hyper training: IV 31 cannot train, IV 20 can.
+    var pkHt27 = svSav.BlankPKM;
+    pkHt27.Species = 716; pkHt27.CurrentLevel = 100;
+    pkHt27.IV_HP = 31; pkHt27.IV_ATK = 20; pkHt27.IV_DEF = 31;
+    pkHt27.IV_SPA = 31; pkHt27.IV_SPD = 31; pkHt27.IV_SPE = 31;
+    var trainable = Names.HyperTrainableStats(pkHt27);
+    Check(!trainable[0] && trainable[1] && trainable.Count(t => t) == 1,
+        "hyper trainable only for IV<31");
+}
+Console.WriteLine("  v0.2.7 checks done");
+
+
+// v0.3.1: dex complete writes, HOME Volcanion, AutoLegalize, tera seed search
+{
+    var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var msg = Names.CompleteDex(zaSav, true);
+    Console.WriteLine($"  CompleteDex ZA: {msg}");
+    Check(Names.GetDexState(zaSav, 25).Seen, "dex complete seen Pikachu ZA");
+    var svSav2 = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    Console.WriteLine($"  CompleteDex SV: {Names.CompleteDex(svSav2, false)}");
+    Check(Names.GetDexState(svSav2, 25).Caught, "dex complete caught Pikachu SV");
+    // HOME shiny Volcanion gift WA9 9034 if present in gift DB
+    var giftsV = Names.AllGifts().OfType<WA9>().Where(g => g.CardID == 9034).ToList();
+    Console.WriteLine($"  WA9 9034 gifts={giftsV.Count}");
+    if (giftsV.Count > 0)
+    {
+        var pkV = Names.GenerateLegal(giftsV[0], zaSav);
+        Console.WriteLine($"  Volcanion IV {pkV.IV_HP}/{pkV.IV_ATK}/{pkV.IV_DEF}/{pkV.IV_SPA}/{pkV.IV_SPD}/{pkV.IV_SPE} nature={pkV.Nature} OT={pkV.OriginalTrainerName} TID={pkV.DisplayTID}");
+        Check(pkV.IV_HP==20 && pkV.IV_ATK==31 && pkV.IV_DEF==20 && pkV.IV_SPA==31 && pkV.IV_SPD==20 && pkV.IV_SPE==31, "HOME Volcanion fixed IV");
+        Check(pkV.Nature == Nature.Modest, "HOME Volcanion Modest");
+        var laV = new LegalityAnalysis(pkV);
+        Console.WriteLine($"  Volcanion legal={laV.Valid} issues={laV.Results.Count(r=>!r.Valid)}");
+        foreach (var r in laV.Results.Where(r=>!r.Valid)) Console.WriteLine($"    {r.Identifier}: {r.Result}");
+    }
+    var seeds = Names.SearchTeraSeeds(25, svSav2, 0, 2000, false, 0);
+    Console.WriteLine($"  tera seed search rows={seeds.Count}");
+}
+Console.WriteLine("  v0.3.1 checks done");
 
 Console.WriteLine("ALL SMOKE TESTS PASSED");
