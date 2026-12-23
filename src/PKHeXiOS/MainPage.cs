@@ -100,7 +100,6 @@ public sealed class MainPage : ContentPage
 			{
 				Text = icons[i] + "\n" + TabNames[i],
 				FontSize = 13,
-				LineHeight = 1.0,
 				CornerRadius = 14,
 				Margin = new Thickness(3, 0),
 				FontAttributes = i == tab ? FontAttributes.Bold : FontAttributes.None,
