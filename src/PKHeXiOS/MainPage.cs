@@ -1121,7 +1121,7 @@ public sealed class BoxOverviewPage : ContentPage
 		grid.Add(Poly("#1E7A34", new Point(28, 38), new Point(46, 28), new Point(46, 42), new Point(28, 52)));
 		if (occupied)
 		{
-			// Partial: Poké Ball = has Pokémon but not full.
+			// Partial: ball = has Pokémon, not full.
 			var ball = Ui.BallSprite(4, 28);
 			ball.HorizontalOptions = LayoutOptions.Center;
 			ball.VerticalOptions = LayoutOptions.Start;
