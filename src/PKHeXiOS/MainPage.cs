@@ -2387,6 +2387,75 @@ internal sealed class SlotDragController
 		};
 		cell.GestureRecognizers.Add(doubleTap);
 
+#if IOS
+		// Native iOS long-press + pan (restore earlier in-box drag):
+		// MAUI Pointer/Pan recognizers lose to the ScrollView pan on
+		// device (long-press timer cancelled / touches cancelled, so
+		// drag never lifts -- v0.3.6 video). UILongPressGestureRecognizer
+		// is not cancelled by scrolling intent the same way, and its
+		// pan keeps tracking after lift while ScrollLock stops scroll.
+		void AttachNative()
+		{
+			if (cell.Handler?.PlatformView is not UIView view)
+				return;
+			if (view.GestureRecognizers?.Any(r => r is UILongPressGestureRecognizer) == true)
+				return;
+			var longPress = new UILongPressGestureRecognizer(rec =>
+			{
+				if (Container.Handler?.PlatformView is not UIView containerView)
+					return;
+				var loc = rec.LocationInView(containerView);
+				switch (rec.State)
+				{
+					case UIGestureRecognizerState.Began:
+						if (_dragging || !CanDrag(slot))
+							return;
+						_pressSlot = slot;
+						_pressCell = cell;
+						_pressed = true;
+						_pressMoved = false;
+						_pressPoint = new Point(loc.X, loc.Y);
+						_currentPoint = _pressPoint;
+						Lift(slot);
+						break;
+					case UIGestureRecognizerState.Changed:
+						if (_dragging && _pressSlot == slot)
+						{
+							_currentPoint = new Point(loc.X, loc.Y);
+							UpdateHover();
+						}
+						break;
+					case UIGestureRecognizerState.Ended:
+						if (_dragging && _pressSlot == slot)
+						{
+							_currentPoint = new Point(loc.X, loc.Y);
+							FinishRelease();
+						}
+						break;
+					case UIGestureRecognizerState.Cancelled:
+					case UIGestureRecognizerState.Failed:
+						if (_dragging && _pressSlot == slot)
+							EndDrag(commit: false);
+						break;
+				}
+			})
+			{
+				MinimumPressDuration = 0.35,
+				AllowableMovement = 30,
+				CancelsTouchesInView = true,
+			};
+			longPress.ShouldRecognizeSimultaneously = (_, _) => true;
+			view.AddGestureRecognizer(longPress);
+			// Taps must wait for long-press to fail, else release after
+			// a drag also selects/edits.
+			foreach (var r in view.GestureRecognizers ?? [])
+				if (r is UITapGestureRecognizer tapRec)
+					tapRec.RequireGestureRecognizerToFail(longPress);
+		}
+		cell.HandlerChanged += (_, _) => AttachNative();
+		AttachNative();
+		return;
+#endif
 		var pointer = new PointerGestureRecognizer();
 		pointer.PointerPressed += (_, e) => OnPressed(cell, slot, e);
 		pointer.PointerMoved += (_, e) => OnPointerMoved(slot, e);
