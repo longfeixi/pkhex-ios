@@ -1102,8 +1102,7 @@ public sealed class BoxOverviewPage : ContentPage
 				StrokeThickness = 1,
 				InputTransparent = true,
 			};
-			foreach (var point in points)
-				polygon.Points.Add(point);
+			polygon.Points = new PointCollection(points);
 			return polygon;
 		}
 		if (full)
