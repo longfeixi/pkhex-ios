@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Devices;
@@ -160,19 +161,25 @@ public sealed class BoxesView : ContentView
 	// (rebuilding the whole page would kill the in-flight drag).
 	private Grid? _grid;
 	private Button? _boxLabel;
+	// Box selector （‹ 盒子 X/N ▾ ›) pinned between the header and the
+	// scroll area, so the box title is always visible/tappable and a
+	// drag can reach the title area to switch boxes mid-drag.
+	private readonly ContentView _selectorHost = new();
 
 	public BoxesView(Page page)
 	{
 		_page = page;
-		// Tight top spacing: trainer line fully visible, no clipped blank area.
-		_layout.Padding = new Thickness(16, 10, 16, 16);
+		// Tight spacing; narrow side padding so the 6-column cells are
+		// wide enough for the large (56pt) sprites to fill the cell.
+		_layout.Padding = new Thickness(12, 10, 12, 16);
 		_layout.Spacing = 8;
 		_scroll = new ScrollView { Content = _layout };
 
-		// Header pinned ABOVE the scroll area: title + 导入/导出存档
-		// stay visible no matter how far the box page is scrolled
-		// (they used to scroll off-screen inside the ScrollView, and
-		// vanished entirely for saves with no box data).
+		// Header pinned ABOVE the scroll area in its own grid row:
+		// title + 导入/导出存档 never scroll away and never overlap the
+		// content below (separate rows, opaque themed background).
+		// The title keeps its own star column and never wraps/truncates
+		// under the buttons.
 		var header = new Grid
 		{
 			ColumnDefinitions =
@@ -182,12 +189,15 @@ public sealed class BoxesView : ContentView
 				new ColumnDefinition(GridLength.Auto),
 			},
 			ColumnSpacing = 8,
-			Padding = new Thickness(16, 10, 16, 0),
+			Padding = new Thickness(16, 10, 16, 8),
 		};
-		var title = Ui.Label("PKHeX iOS", 26, bold: true);
+		header.Themed(VisualElement.BackgroundColorProperty, Ui.Bg);
+		var title = Ui.Label("PKHeX iOS", 24, bold: true);
+		title.LineBreakMode = LineBreakMode.NoWrap;
 		title.VerticalTextAlignment = TextAlignment.Center;
 		header.Add(title, 0, 0);
 		var import = Ui.Button("导入存档", primary: true, small: true);
+		import.VerticalOptions = LayoutOptions.Center;
 		import.Clicked += async (_, _) =>
 		{
 			await Flows.ImportSaveAsync(_page);
@@ -196,32 +206,43 @@ public sealed class BoxesView : ContentView
 			Refresh();
 		};
 		var export = Ui.Button("导出存档", small: true);
+		export.VerticalOptions = LayoutOptions.Center;
 		export.Clicked += async (_, _) => await Flows.ExportSaveAsync(_page);
 		header.Add(import, 1, 0);
 		header.Add(export, 2, 0);
+
+		_selectorHost.Padding = new Thickness(12, 0, 12, 8);
+		_selectorHost.Themed(VisualElement.BackgroundColorProperty, Ui.Bg);
 
 		var root = new Grid
 		{
 			RowDefinitions =
 			{
 				new RowDefinition(GridLength.Auto),
+				new RowDefinition(GridLength.Auto),
 				new RowDefinition(GridLength.Star),
 			},
 		};
 		root.Add(header, 0, 0);
-		root.Add(_scroll, 0, 1);
+		root.Add(_selectorHost, 0, 1);
+		root.Add(_scroll, 0, 2);
 		Content = root;
 		Refresh();
 	}
 
 	public void Refresh()
 	{
+		// A rebuild is never mid-drag: scrolling must be on. This also
+		// clears any stale ScrollLock left by an interrupted drag, so
+		// the page stays scrollable with a Pokémon selected.
+		ScrollLock.SetEnabled(_scroll, true);
 		var sav = SaveSession.EnsureLoaded();
 		_layout.Children.Clear();
 		_cellList.Clear();
 		_moveHint = null;
 		if (sav.BoxCount <= 0 || sav.BoxSlotCount <= 0)
 		{
+			_selectorHost.Content = null;
 			_layout.Add(Ui.Label("当前存档没有盒子数据。", 15, color: Ui.Sub));
 			return;
 		}
@@ -268,6 +289,7 @@ public sealed class BoxesView : ContentView
 		var prev = Chevron("‹");
 		prev.Clicked += (_, _) =>
 		{
+			Ui.Haptic();
 			_box = (_box - 1 + sav.BoxCount) % sav.BoxCount;
 			_selected = null;
 			Refresh();
@@ -278,22 +300,22 @@ public sealed class BoxesView : ContentView
 		boxLabel.FontSize = 17;
 		boxLabel.Padding = new Thickness(14, 0);
 		boxLabel.VerticalOptions = LayoutOptions.Center;
+		// Tap the box title: HOME-style green numbered cube grid
+		// (BoxOverviewPage) to switch boxes — not a text list.
 		boxLabel.Clicked += async (_, _) =>
 		{
-			var items = Enumerable.Range(0, sav.BoxCount)
-				.Select(i => new PickerItem(i, $"盒子 {i + 1}"))
-				.ToList();
-			await _page.Navigation.PushAsync(new PickerPage("选择盒子", items, item =>
+			Ui.Haptic();
+			await _page.Navigation.PushAsync(new BoxOverviewPage(_box, box =>
 			{
-				_box = item.Id;
+				_box = box;
 				_selected = null;
 				Refresh();
-				return Task.CompletedTask;
 			}));
 		};
 		var next = Chevron("›");
 		next.Clicked += (_, _) =>
 		{
+			Ui.Haptic();
 			_box = (_box + 1) % sav.BoxCount;
 			_selected = null;
 			Refresh();
@@ -307,22 +329,10 @@ public sealed class BoxesView : ContentView
 		selectorButtons.Add(prev);
 		selectorButtons.Add(boxLabel);
 		selectorButtons.Add(next);
-		_layout.Add(selectorButtons);
-
-		var overview = Ui.Button("盒子一览", small: true);
-		overview.HorizontalOptions = LayoutOptions.Center;
-		overview.Padding = new Thickness(18, 6);
-		overview.Clicked += async (_, _) =>
-		{
-			Ui.Haptic();
-			await _page.Navigation.PushAsync(new BoxOverviewPage(_box, box =>
-			{
-				_box = box;
-				_selected = null;
-				Refresh();
-			}));
-		};
-		_layout.Add(overview);
+		// Pinned above the scroll area (see _selectorHost): the title
+		// stays tappable and reachable by a cross-box drag. Tapping it
+		// opens the cube grid, so no separate 盒子一览 button is needed.
+		_selectorHost.Content = selectorButtons;
 
 		if (_moveSource is not null)
 		{
@@ -335,7 +345,7 @@ public sealed class BoxesView : ContentView
 		// 6-column sprite grid + drag overlay (floating sprite follows finger).
 		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
 		int rows = (int)Math.Ceiling(sav.BoxSlotCount / (double)columns);
-		var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+		var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
 		for (int c = 0; c < columns; c++)
 			grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
 		for (int r = 0; r < rows; r++)
@@ -353,9 +363,10 @@ public sealed class BoxesView : ContentView
 			Overlay = overlay,
 			Targets = () => _cellList,
 			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
+			FloatingSize = 64,
 			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
-				? BadgeIcons.BadgedSprite(pk, 56)
-				: new BoxView { WidthRequest = 56, HeightRequest = 56, Color = Colors.Transparent },
+				? BadgeIcons.BadgedSprite(pk, 64)
+				: new BoxView { WidthRequest = 64, HeightRequest = 64, Color = Colors.Transparent },
 			OnTap = slot => { _ = OnCellTapped(slot); },
 			OnDoubleTap = slot => { _ = OnCellDoubleTapped(slot); },
 			OnSwap = (source, target) =>
@@ -375,9 +386,13 @@ public sealed class BoxesView : ContentView
 				ScrollLock.SetEnabled(_scroll, false);
 			},
 			OnDragEnd = () => ScrollLock.SetEnabled(_scroll, true),
-			// Drag to the left/right edge (or over the ‹ / › header
-			// buttons) and hold: switch box mid-drag, drop there.
+			// Drag to the left/right edge (or up over the pinned box
+			// title / ‹ › area) and hold: switch box mid-drag, then
+			// drop into a slot of the new box.
 			OnEdgeHover = SwitchBoxDuringDrag,
+			// Dropped while still over the title/edge after switching:
+			// put it in the first empty slot of the now-visible box.
+			OnDropNoTarget = DropIntoCurrentBox,
 		};
 
 		BuildCells(sav, columns);
@@ -399,9 +414,9 @@ public sealed class BoxesView : ContentView
 				name = named.GetBoxName(_box);
 		}
 		catch { /* number only */ }
-		return string.IsNullOrWhiteSpace(name)
+		return (string.IsNullOrWhiteSpace(name)
 			? $"盒子 {_box + 1} / {sav.BoxCount}"
-			: $"盒子 {_box + 1} / {sav.BoxCount} · {name}";
+			: $"盒子 {_box + 1} / {sav.BoxCount} · {name}") + " ▾";
 	}
 
 	/// <summary>(Re)build the slot cells for the current box in place.</summary>
@@ -443,6 +458,33 @@ public sealed class BoxesView : ContentView
 		return true;
 	}
 
+	/// <summary>
+	/// Cross-box drag dropped over the title/edge zone (no slot under
+	/// the finger) after the visible box already switched: swap into
+	/// the first empty slot of the current box; if it is full, keep
+	/// the Pokémon where it was and say so.
+	/// </summary>
+	private void DropIntoCurrentBox(SlotRef source)
+	{
+		var sav = SaveSession.EnsureLoaded();
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			var target = new SlotRef(false, _box, slot);
+			if (target == source || SaveSession.SafeGetSlot(target) is not null)
+				continue;
+			try { SaveSession.SwapSlots(source, target); }
+			catch (Exception ex) { _ = _page.DisplayAlert("移动失败", ex.Message, "好"); }
+			_selected = target;
+			_moveSource = null;
+			Ui.Haptic();
+			Refresh();
+			return;
+		}
+		_selected = null;
+		Refresh();
+		_ = _page.DisplayAlert("盒子已满", $"盒子 {_box + 1} 没有空位，宝可梦留在原位置。", "好");
+	}
+
 	private Border Cell(SlotRef slotRef, PKM? pk)
 	{
 		// Content transparent so touches/scroll starting on the sprite
@@ -452,20 +494,24 @@ public sealed class BoxesView : ContentView
 		{
 			var plus = Ui.Label("+", 24, color: Ui.Sub);
 			plus.HorizontalTextAlignment = TextAlignment.Center;
-			plus.HeightRequest = 62;
+			plus.HeightRequest = Ui.BoxSpriteSize;
 			plus.VerticalTextAlignment = TextAlignment.Center;
 			stack.Add(plus);
+			var spacer = Ui.Label(" ", 11, color: Ui.Sub);
+			spacer.HorizontalTextAlignment = TextAlignment.Center;
+			stack.Add(spacer);
 		}
 		else
 		{
-			var spriteArea = new Grid { HeightRequest = 62 };
-			var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, 52, pk.Form);
+			// Fixed 56x56 display box for every species/form (base and
+			// form sprites alike), ~filling the cell width. Badges:
+			// tera/alpha/dynamax top-right, held item bottom-right.
+			var sprite = BadgeIcons.BadgedSprite(pk, Ui.BoxSpriteSize);
 			sprite.HorizontalOptions = LayoutOptions.Center;
-			sprite.VerticalOptions = LayoutOptions.Center;
-			spriteArea.Add(sprite);
-			BadgeIcons.AddBadges(spriteArea, pk);
-			stack.Add(spriteArea);
-			stack.Add(Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub));
+			stack.Add(sprite);
+			var level = Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub);
+			level.HorizontalTextAlignment = TextAlignment.Center;
+			stack.Add(level);
 		}
 
 		var cell = new Border
@@ -473,7 +519,7 @@ public sealed class BoxesView : ContentView
 			Content = stack,
 			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
 			Padding = 2,
-			HeightRequest = 84,
+			HeightRequest = 78,
 		};
 		cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
 		ApplyCellStroke(cell, slotRef);
@@ -582,9 +628,9 @@ public sealed class BoxesView : ContentView
 			},
 			ColumnSpacing = 12,
 		};
-		header.Add(BadgeIcons.BadgedSprite(pk, 64), 0, 0);
-		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(BadgeIcons.IsEternalFloette(pk) ? " · 永恒之花" : "")}{(pk.IsShiny ? " ✦闪光" : "")}{(pk.IsEgg ? " · 蛋" : "")}", 19, bold: true));
+		header.Add(BadgeIcons.BadgedSprite(pk, Ui.DetailSpriteSize), 0, 0);
+		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center, InputTransparent = true };
+		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ✦闪光" : "")}{(pk.IsEgg ? " · 蛋" : "")}", 19, bold: true));
 		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.NatureName((int)pk.Nature)} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
 		if (pk.IsNicknamed && !string.IsNullOrWhiteSpace(pk.Nickname))
 			texts.Add(Ui.Label($"昵称：{pk.Nickname}", 13, color: Ui.Sub));
@@ -857,14 +903,16 @@ public sealed class BoxesView : ContentView
 /// </summary>
 public sealed class BoxOverviewPage : ContentPage
 {
-	public BoxOverviewPage(int currentBox, Action<int> onJump)
+	public BoxOverviewPage(int currentBox, Action<int> onJump,
+		string title = "盒子一览", string? hintText = null)
 	{
-		Title = "盒子一览";
+		Title = title;
 		Ui.ApplyPageTheme(this);
 		var sav = SaveSession.EnsureLoaded();
 		var layout = Ui.PageLayout();
-		layout.Add(Ui.Label("盒子一览", 22, bold: true));
-		var hint = Ui.Label("点一个盒子跳转过去；有宝可梦的盒子带精灵球标记。", 13, color: Ui.Sub);
+		layout.Padding = new Thickness(12, 16, 12, 16);
+		layout.Add(Ui.Label(title, 22, bold: true));
+		var hint = Ui.Label(hintText ?? "点一个盒子跳转过去；有宝可梦的盒子带精灵球标记。", 13, color: Ui.Sub);
 		hint.LineBreakMode = LineBreakMode.WordWrap;
 		layout.Add(hint);
 
@@ -892,8 +940,8 @@ public sealed class BoxOverviewPage : ContentPage
 				preview.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 			var pk = SaveSession.SafeGetSlot(new SlotRef(false, current, slot));
 			View cell = pk is null
-				? new BoxView { HeightRequest = 40, Color = Colors.Transparent }
-				: BadgeIcons.BadgedSprite(pk, 40);
+				? new BoxView { WidthRequest = 52, HeightRequest = 52, Color = Colors.Transparent }
+				: BadgeIcons.BadgedSprite(pk, 52);
 			cell.HorizontalOptions = LayoutOptions.Center;
 			preview.Add(cell, slot % previewColumns, slot / previewColumns);
 		}
@@ -993,6 +1041,7 @@ public sealed class PartyView : ContentView
 
 	public void Refresh()
 	{
+		ScrollLock.SetEnabled(_scroll, true); // never leave a stale drag lock
 		var sav = SaveSession.EnsureLoaded();
 		_layout.Children.Clear();
 		_rowList.Clear();
@@ -1017,9 +1066,10 @@ public sealed class PartyView : ContentView
 			Overlay = overlay,
 			Targets = () => _rowList,
 			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
+			FloatingSize = Ui.PartySpriteSize,
 			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
-				? BadgeIcons.BadgedSprite(pk, 56, isParty: true)
-				: new BoxView { WidthRequest = 56, HeightRequest = 56, Color = Colors.Transparent },
+				? BadgeIcons.BadgedSprite(pk, Ui.PartySpriteSize, isParty: true)
+				: new BoxView { WidthRequest = Ui.PartySpriteSize, HeightRequest = Ui.PartySpriteSize, Color = Colors.Transparent },
 			OnTap = slot =>
 			{
 				if (SaveSession.SafeGetSlot(slot) is null)
@@ -1084,10 +1134,13 @@ public sealed class PartyView : ContentView
 			return card;
 		}
 
-		var row = new HorizontalStackLayout { Spacing = 12 };
-		row.Add(BadgeIcons.BadgedSprite(pk, 60, isParty: true));
-		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(BadgeIcons.IsEternalFloette(pk) ? " · 永恒之花" : "")}{(pk.IsShiny ? " ✦" : "")}", 17, bold: true));
+		// Sprite/texts transparent so scroll & drag gestures starting
+		// on them reach the card / ScrollView; buttons stay tappable
+		// via CascadeInputTransparent=false on the outer stack.
+		var row = new HorizontalStackLayout { Spacing = 12, InputTransparent = true };
+		row.Add(BadgeIcons.BadgedSprite(pk, Ui.PartySpriteSize, isParty: true));
+		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center, InputTransparent = true };
+		texts.Add(Ui.Label($"{Names.Species(pk.Species)}{(pk.IsShiny ? " ✦" : "")}", 17, bold: true));
 		texts.Add(Ui.Label($"Lv.{pk.CurrentLevel} · {Names.NatureName((int)pk.Nature)} · {Names.Ability(pk.Ability)}", 13, color: Ui.Sub));
 		row.Add(texts);
 		row.Add(new Microsoft.Maui.Controls.BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand });
@@ -1095,7 +1148,7 @@ public sealed class PartyView : ContentView
 		chevron.VerticalTextAlignment = TextAlignment.Center;
 		row.Add(chevron);
 
-		var stack = new VerticalStackLayout { Spacing = 8 };
+		var stack = new VerticalStackLayout { Spacing = 8, InputTransparent = true, CascadeInputTransparent = false };
 		stack.Add(row);
 		// Weighted columns: 与盒子交换 gets the widest share so its
 		// final 换 is never truncated (equal quarters clipped it).
@@ -1130,9 +1183,14 @@ public sealed class PartyView : ContentView
 		AddButton("与盒子交换", false, async () => await PickBoxSlotAsync(slot, swap: true));
 		AddButton("删除", false, async () =>
 		{
+			// The party must always keep at least one Pokémon.
+			if (!await EnsurePartyKeepsOneAsync("删除"))
+				return;
 			bool confirm = await _page.DisplayAlert("删除宝可梦",
 				$"删除队伍里的{Names.Species(pk.Species)}？", "删除", "取消");
 			if (!confirm)
+				return;
+			if (!await EnsurePartyKeepsOneAsync("删除"))
 				return;
 			SaveSession.DeleteSlot(slot);
 			Refresh();
@@ -1141,6 +1199,34 @@ public sealed class PartyView : ContentView
 		var partyCard = Ui.CardView(stack);
 		_controller?.Attach(partyCard, slot);
 		return partyCard;
+	}
+
+	/// <summary>Occupied party slots (PartyCount can include gaps).</summary>
+	private static int PartyOccupiedCount()
+	{
+		int count = 0;
+		for (int i = 0; i < 6; i++)
+		{
+			if (SaveSession.SafeGetSlot(new SlotRef(true, 0, i)) is not null)
+				count++;
+		}
+		return count;
+	}
+
+	/// <summary>
+	/// Party must keep at least 1 Pokémon: the last one cannot be
+	/// deleted or moved out to a box. Shows a prompt and returns
+	/// false when the action would empty the party. (写入盒子 copies
+	/// and 与盒子交换 with an occupied slot keep the count, so they
+	/// are not blocked.)
+	/// </summary>
+	private async Task<bool> EnsurePartyKeepsOneAsync(string action)
+	{
+		if (PartyOccupiedCount() > 1)
+			return true;
+		await _page.DisplayAlert("队伍至少保留一只",
+			$"队伍里只剩最后一只宝可梦，不能{action}。先从盒子移入另一只，再{action}它。", "好");
+		return false;
 	}
 
 	/// <summary>
@@ -1155,12 +1241,18 @@ public sealed class PartyView : ContentView
 			return;
 		await _page.Navigation.PushAsync(new SlotPickerPage(
 			swap ? "选择盒子宝可梦交换" : "选择盒子宝可梦移入", 0,
-			boxSlot =>
+			async boxSlot =>
 			{
+				// Swapping the last party Pokémon into an EMPTY box
+				// slot would move it out and empty the party: block.
+				// (Picker only enables occupied slots today; this
+				// keeps the invariant if that ever changes.)
+				if (swap && SaveSession.SafeGetSlot(boxSlot) is null
+					&& !await EnsurePartyKeepsOneAsync("移出队伍"))
+					return;
 				try { SaveSession.SwapSlots(partySlot, boxSlot); }
 				catch (Exception ex) { _ = _page.DisplayAlert("交换失败", ex.Message, "好"); }
 				Refresh();
-				return Task.CompletedTask;
 			},
 			slotEnabled: pk => pk is not null,
 			confirmOverwrite: false,
@@ -1327,39 +1419,64 @@ public sealed class SettingsView : ContentView
 			Refresh();
 		}));
 
-		// 保存PKM: first party member, else first box occupant.
-		PKM? first = null;
-		string firstWhere = "";
-		if (sav.HasParty && sav.PartyCount > 0)
+		// 保存PKM: open the box picker and export the chosen Pokémon
+		// (occupied slots only), instead of silently taking the first.
+		int boxOccupied = 0;
+		for (int box = 0; box < sav.BoxCount; box++)
 		{
-			first = SaveSession.SafeGetSlot(new SlotRef(true, 0, 0));
-			firstWhere = "队伍第一只";
-		}
-		if (first is null)
-		{
-			for (int box = 0; box < sav.BoxCount && first is null; box++)
+			for (int slot = 0; slot < sav.BoxSlotCount; slot++)
 			{
-				for (int slot = 0; slot < sav.BoxSlotCount; slot++)
-				{
-					first = SaveSession.SafeGetSlot(new SlotRef(false, box, slot));
-					if (first is not null)
-					{
-						firstWhere = $"盒子 {box + 1} 位置 {slot + 1}";
-						break;
-					}
-				}
+				if (SaveSession.SafeGetSlot(new SlotRef(false, box, slot)) is not null)
+					boxOccupied++;
 			}
 		}
-		if (first is { } exportPk)
-		{
-			_layout.Add(Ui.ValueRow("保存PKM（单只）",
-				$"{Names.Species(exportPk.Species)} · {firstWhere}",
-				async () => await Flows.ExportPkAsync(_page, exportPk)));
-		}
-		else
-		{
-			_layout.Add(Ui.ValueRow("保存PKM（单只）", "队伍/盒子为空", () => Task.CompletedTask));
-		}
+		_layout.Add(Ui.ValueRow("保存PKM（单只）",
+			boxOccupied > 0 ? "选择盒子里的宝可梦" : "盒子为空",
+			async () =>
+			{
+				if (boxOccupied == 0)
+				{
+					await _page.DisplayAlert("保存PKM",
+						"盒子里没有宝可梦。队伍里的宝可梦可先在「队伍」页「写入盒子」，再到这里保存。", "好");
+					return;
+				}
+				await _page.Navigation.PushAsync(new SlotPickerPage(
+					"选择要保存的宝可梦", 0,
+					async slot =>
+					{
+						if (SaveSession.SafeGetSlot(slot) is { } pk)
+							await Flows.ExportPkAsync(_page, pk);
+					},
+					slotEnabled: pk => pk is not null,
+					confirmOverwrite: false,
+					hint: "用 ‹ › 翻盒子，点标题打开盒子一览，点一只宝可梦保存为单只文件（空位不可选）。"));
+			}));
+
+		// 保存箱子信息: export every box, or one chosen box, as a zip
+		// of single-Pokémon files (one .pk* per occupied slot).
+		_layout.Add(Ui.ValueRow("保存箱子信息",
+			boxOccupied > 0 ? $"全部盒子 / 选择一个盒子 · 共 {boxOccupied} 只" : "盒子为空",
+			async () =>
+			{
+				if (boxOccupied == 0)
+				{
+					await _page.DisplayAlert("保存箱子信息", "盒子里没有宝可梦，无可导出。", "好");
+					return;
+				}
+				string choice = await _page.DisplayActionSheet(
+					"保存箱子信息", "取消", null, "全部盒子", "选择一个盒子");
+				if (choice == "全部盒子")
+				{
+					await ExportBoxesZipAsync(sav, null);
+				}
+				else if (choice == "选择一个盒子")
+				{
+					await _page.Navigation.PushAsync(new BoxOverviewPage(0,
+						box => { _ = ExportBoxesZipAsync(sav, box); },
+						title: "选择要导出的盒子",
+						hintText: "点一个绿色盒子，导出该盒子的全部宝可梦（zip）。"));
+				}
+			}));
 
 		// 验证校验值
 		string checksumText;
@@ -1490,14 +1607,10 @@ public sealed class SettingsView : ContentView
 			_layoutBox = Math.Clamp(_layoutBox, 0, sav.BoxCount - 1);
 			_layout.Add(Ui.ValueRow("盒子布局 · 选择盒子", $"盒子 {_layoutBox + 1} / {sav.BoxCount}", async () =>
 			{
-				var items = Enumerable.Range(0, sav.BoxCount)
-					.Select(i => new PickerItem(i, $"盒子 {i + 1}"))
-					.ToList();
-				await _page.Navigation.PushAsync(new PickerPage("选择盒子", items, item =>
+				await _page.Navigation.PushAsync(new BoxOverviewPage(_layoutBox, box =>
 				{
-					_layoutBox = item.Id;
+					_layoutBox = box;
 					Refresh();
-					return Task.CompletedTask;
 				}));
 			}));
 			if (sav is IBoxDetailName named)
@@ -1533,6 +1646,66 @@ public sealed class SettingsView : ContentView
 					catch { /* unsupported range on this version */ }
 				}, Keyboard.Numeric));
 			}
+		}
+	}
+
+	/// <summary>
+	/// 保存箱子信息 implementation (no shared helper existed): zip of
+	/// one .pk* file per occupied slot — all boxes when
+	/// <paramref name="onlyBox"/> is null, else just that box — shared
+	/// via the system share sheet, same as 保存BAK/导出存档.
+	/// Entry names are box/slot-prefixed so they never collide.
+	/// </summary>
+	private async Task ExportBoxesZipAsync(SaveFile sav, int? onlyBox)
+	{
+		try
+		{
+			int firstBox = onlyBox ?? 0;
+			int lastBox = onlyBox ?? sav.BoxCount - 1;
+			string fileName = onlyBox is { } b
+				? $"PKHeX-box-{b + 1}.zip"
+				: "PKHeX-boxes-all.zip";
+			string path = Path.Combine(FileSystem.CacheDirectory, fileName);
+			int count = 0;
+			using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write))
+			using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+			{
+				for (int box = firstBox; box <= lastBox; box++)
+				{
+					for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+					{
+						var pk = SaveSession.SafeGetSlot(new SlotRef(false, box, slot));
+						if (pk is null)
+							continue;
+						string entryName =
+							$"box{box + 1:00}/slot{slot + 1:00}-{Names.Species(pk.Species)}.{pk.Extension}";
+						foreach (var c in Path.GetInvalidFileNameChars())
+						{
+							if (c != '/')
+								entryName = entryName.Replace(c, '_');
+						}
+						var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+						using var entryStream = entry.Open();
+						var bytes = SaveSession.ExportPkBytes(pk);
+						await entryStream.WriteAsync(bytes);
+						count++;
+					}
+				}
+			}
+			if (count == 0)
+			{
+				await _page.DisplayAlert("保存箱子信息", "所选盒子没有宝可梦，无可导出。", "好");
+				return;
+			}
+			await Share.Default.RequestAsync(new ShareFileRequest
+			{
+				Title = onlyBox is { } bb ? $"保存盒子 {bb + 1} 信息（{count} 只）" : $"保存全部盒子信息（{count} 只）",
+				File = new ShareFile(path),
+			});
+		}
+		catch (Exception ex)
+		{
+			await _page.DisplayAlert("保存箱子信息失败", ex.Message, "好");
 		}
 	}
 
@@ -1794,16 +1967,16 @@ internal static class BadgeIcons
 		catch { return 0; }
 	}
 
-	/// <summary>Eternal Floette = species 670 form 5 (Z-A gift form).</summary>
+	/// <summary>Eternal Floette = species 670 form 5. No label is shown for it anywhere (real form sprite).</summary>
 	public static bool IsEternalFloette(PKM pk) => pk.Species == 670 && pk.Form == 5;
 
 	/// <summary>
 	/// Corner badges on a sprite grid:
 	/// top-left shiny (star/square), top-right per-version
-	/// (alpha/dynamax/tera), bottom-right held-item icon,
-	/// bottom-left illegal warning (⚠, lazily computed + cached),
-	/// bottom-center 永恒之花 label for Eternal Floette (no form
-	/// sprite exists in the bundle; see Ui.PokemonSprite).
+	/// (alpha/dynamax/tera — tera gem stays top-right in SV),
+	/// bottom-right held-item icon, bottom-left illegal warning
+	/// (⚠, lazily computed + cached). No form text label: form
+	/// sprites are embedded now, incl. Eternal Floette.
 	/// </summary>
 	public static void AddBadges(Grid grid, PKM pk, bool isParty = false)
 	{
@@ -1824,22 +1997,6 @@ internal static class BadgeIcons
 			grid.Add(item);
 		}
 		AddIllegalBadge(grid, pk, isParty);
-		if (IsEternalFloette(pk))
-		{
-			var label = new Label
-			{
-				Text = "永恒之花",
-				FontSize = 9,
-				FontAttributes = FontAttributes.Bold,
-				TextColor = Colors.White,
-				BackgroundColor = Color.FromArgb("#B8860B"),
-				Padding = new Thickness(4, 1),
-				HorizontalOptions = LayoutOptions.Center,
-				VerticalOptions = LayoutOptions.End,
-				InputTransparent = true,
-			};
-			grid.Add(label);
-		}
 	}
 
 	// ---- Illegal warning: legality is too heavy to run synchronously
@@ -1976,10 +2133,16 @@ internal static class BadgeIcons
 		}
 	}
 
-	/// <summary>Sprite with corner badges, in a square grid of the given size.</summary>
+	/// <summary>
+	/// Sprite with corner badges, in a fixed square grid of exactly
+	/// <paramref name="size"/> pt — same display box for base and
+	/// form sprites regardless of source PNG dimensions.
+	/// InputTransparent so scroll/drag starting on it reaches the
+	/// cell gestures and the ScrollView.
+	/// </summary>
 	public static Grid BadgedSprite(PKM pk, double size, bool isParty = false)
 	{
-		var grid = new Grid { WidthRequest = size, HeightRequest = size };
+		var grid = new Grid { WidthRequest = size, HeightRequest = size, InputTransparent = true };
 		var sprite = Ui.PokemonSprite(pk.Species, pk.IsShiny, size, pk.Form);
 		sprite.HorizontalOptions = LayoutOptions.Center;
 		sprite.VerticalOptions = LayoutOptions.Center;
@@ -2048,10 +2211,17 @@ internal sealed class SlotDragController
 	/// and the drop swaps source &lt;-&gt; target across boxes.
 	/// </summary>
 	public Func<int, bool>? OnEdgeHover { get; init; }
+	/// <summary>
+	/// Called on drop when the box switched mid-drag but the finger
+	/// is over no slot (title/edge zone): the owner puts the Pokémon
+	/// into the now-visible box (e.g. first empty slot).
+	/// </summary>
+	public Action<SlotRef>? OnDropNoTarget { get; init; }
+	/// <summary>Floating sprite size; must match FloatingContent's size.</summary>
+	public double FloatingSize { get; init; } = 64;
 
 	private const int LongPressMs = 450;
 	private const double MoveCancelThreshold = 14;
-	private const double FloatingSize = 56;
 
 	private SlotRef? _pressSlot;
 	private Border? _pressCell;
@@ -2066,6 +2236,7 @@ internal sealed class SlotDragController
 	private CancellationTokenSource? _timer;
 	private DateTime _suppressTapUntil = DateTime.MinValue;
 	private int _edgeDirection;
+	private bool _switchedBoxDuringDrag;
 	private DateTime _edgeSince = DateTime.MinValue;
 	private DateTime _lastEdgeSwitch = DateTime.MinValue;
 	private CancellationTokenSource? _edgeTimer;
@@ -2093,12 +2264,75 @@ internal sealed class SlotDragController
 
 		var pointer = new PointerGestureRecognizer();
 		pointer.PointerPressed += (_, e) => OnPressed(cell, slot, e);
+		pointer.PointerMoved += (_, e) => OnPointerMoved(slot, e);
 		pointer.PointerReleased += (_, _) => OnReleased(slot);
 		cell.GestureRecognizers.Add(pointer);
 
 		var pan = new PanGestureRecognizer();
 		pan.PanUpdated += (_, e) => OnPan(slot, e);
 		cell.GestureRecognizers.Add(pan);
+
+#if IOS
+		// Scroll fix: a UIPanGestureRecognizer on every cell otherwise
+		// wins over the ScrollView's pan, so the box page cannot be
+		// scrolled starting on a cell (very visible once a Pokémon is
+		// selected and the detail card makes the page overflow).
+		// Recognize simultaneously with the scroll pan and don't
+		// cancel touches: before the long-press lifts, movement is
+		// scrolling (and cancels the lift); once lifted, OnLift locks
+		// the ScrollView so the same pan becomes the drag.
+		void MakeSimultaneous()
+		{
+			if (cell.Handler?.PlatformView is not UIView view)
+				return;
+			foreach (var recognizer in view.GestureRecognizers ?? [])
+			{
+				recognizer.CancelsTouchesInView = false;
+				if (recognizer is UIPanGestureRecognizer)
+					recognizer.ShouldRecognizeSimultaneously = (_, _) => true;
+			}
+		}
+		cell.HandlerChanged += (_, _) => MakeSimultaneous();
+		MakeSimultaneous();
+#endif
+	}
+
+	private void OnPointerMoved(SlotRef slot, PointerEventArgs e)
+	{
+		if (_pressSlot != slot || !_pressed)
+			return;
+		if (e.GetPosition(Container) is not { } point)
+			return;
+		_currentPoint = point;
+		if (!_dragging)
+		{
+			// Movement before the long-press fires = scroll intent.
+			double dx = point.X - _pressPoint.X;
+			double dy = point.Y - _pressPoint.Y;
+			if (Math.Sqrt(dx * dx + dy * dy) > MoveCancelThreshold)
+			{
+				_pressMoved = true;
+				_timer?.Cancel();
+			}
+			return;
+		}
+		// Backup tracking while dragging (pan is primary; pointer
+		// moved keeps hover/floating current if pan updates pause,
+		// e.g. holding over the pinned title area).
+		PositionFloating();
+		UpdateHover();
+	}
+
+	private void UpdateHover()
+	{
+		var target = HitTest(_currentPoint);
+		if (target == _hover)
+			return;
+		RestoreHover();
+		_hover = target;
+		HighlightHover();
+		if (target is not null)
+			TouchFeedback.Click();
 	}
 
 	private void OnPressed(Border cell, SlotRef slot, PointerEventArgs e)
@@ -2183,20 +2417,13 @@ internal sealed class SlotDragController
 			return;
 		}
 		PositionFloating();
-		var target = HitTest(_currentPoint);
-		if (target != _hover)
-		{
-			RestoreHover();
-			_hover = target;
-			HighlightHover();
-			if (target is not null)
-				TouchFeedback.Click();
-		}
+		UpdateHover();
 	}
 
 	private void Lift(SlotRef slot)
 	{
 		_dragging = true;
+		_switchedBoxDuringDrag = false;
 		_hover = slot;
 		TouchFeedback.Lift();
 		OnLift?.Invoke();
@@ -2214,7 +2441,7 @@ internal sealed class SlotDragController
 	/// <summary>
 	/// Polls the finger position while dragging (holding still at an
 	/// edge produces no pan updates, so a timer is required): dwell
-	/// ~650ms in an edge zone switches box, then a cooldown before
+	/// ~500ms in an edge/title zone switches box, then a cooldown before
 	/// the next switch so holding at the edge walks box by box.
 	/// </summary>
 	private void StartEdgeWatcher()
@@ -2251,16 +2478,18 @@ internal sealed class SlotDragController
 					_edgeSince = now;
 					return;
 				}
-				if (now - _edgeSince < TimeSpan.FromMilliseconds(650)
-					|| now - _lastEdgeSwitch < TimeSpan.FromMilliseconds(800))
+				if (now - _edgeSince < TimeSpan.FromMilliseconds(500)
+					|| now - _lastEdgeSwitch < TimeSpan.FromMilliseconds(700))
 					return;
 				_edgeSince = now; // next switch needs a fresh dwell
 				if (OnEdgeHover(direction))
 				{
 					_lastEdgeSwitch = now;
-					_hover = null; // old cells are gone; re-hit-test on move
-					TouchFeedback.Click();
+					_switchedBoxDuringDrag = true;
+					_hover = null; // old cells are gone
+					TouchFeedback.Click(); // haptic on box switch
 					PositionFloating();
+					UpdateHover(); // re-hit-test against the new box
 				}
 			});
 		}
@@ -2272,19 +2501,18 @@ internal sealed class SlotDragController
 		double width = Container.Width;
 		if (width <= 0)
 			return 0;
-		const double edge = 30;
+		// Left/right edges of the grid (prev/next), any height.
+		const double edge = 36;
 		if (point.X <= edge)
 			return -1;
 		if (point.X >= width - edge)
 			return 1;
-		// Over the header row above the grid (‹ button left, › right).
-		if (point.Y < -8)
-		{
-			if (point.X < width * 0.35)
-				return -1;
-			if (point.X > width * 0.65)
-				return 1;
-		}
+		// Up over the pinned box-title area (‹ left, title center,
+		// › right): left half = previous box, right half = next box.
+		// The -24 threshold keeps a small move above the top row from
+		// counting; the finger must reach toward the title row.
+		if (point.Y < -24)
+			return point.X < width / 2 ? -1 : 1;
 		return 0;
 	}
 
@@ -2368,14 +2596,24 @@ internal sealed class SlotDragController
 		}
 		if (hover is { } h && h != source && FindCell(h) is { } hoverCell)
 			RestoreVisual(hoverCell, h);
+		bool switchedBox = _switchedBoxDuringDrag;
+		_switchedBoxDuringDrag = false;
 		_hover = null;
 		_pressSlot = null;
 		_pressCell = null;
 		OnDragEnd?.Invoke();
 		if (commit && source is { } from && hover is { } to && from != to)
 		{
-			TouchFeedback.Click();
+			TouchFeedback.Click(); // haptic on drop
 			OnSwap(from, to);
+		}
+		else if (commit && switchedBox && hover is null
+			&& source is { } dropped && OnDropNoTarget is not null)
+		{
+			// Released over the title/edge after switching boxes:
+			// drop into the now-visible box instead of cancelling.
+			TouchFeedback.Click();
+			OnDropNoTarget(dropped);
 		}
 	}
 }
