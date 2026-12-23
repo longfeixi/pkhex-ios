@@ -163,18 +163,13 @@ public sealed class BoxesView : ContentView
 	private DateTime _lastNavigation = DateTime.MinValue;
 	private readonly List<(SlotRef Slot, Border Cell)> _cellList = [];
 	private SlotDragController? _controller;
-	// Kept so a cross-box drag can swap the visible box in place
-	// (rebuilding the whole page would kill the in-flight drag).
+	// Current box grid (rebuilt in place on Refresh).
 	private Grid? _grid;
-	private Button? _boxLabel;
 	// Box selector （‹ 盒子 X/N ▾ ›) pinned between the header and the
-	// scroll area, so the box title is always visible/tappable and a
-	// drag can reach the title area to switch boxes mid-drag.
+	// scroll area, so the box title is always visible/tappable.
 	private readonly ContentView _selectorHost = new();
-	// Floating carried Pokémon lives in an overlay spanning the
-	// WHOLE main screen (header + selector + grid), never clipped
-	// by the ScrollView: long-press lifts it here, then it can be
-	// dragged to a slot or carried into the HOME overview.
+	// Drag visual overlay spanning the main screen (in-box drag
+	// only; no floating carry / cross-box since v0.3.5).
 	private readonly Grid _rootGrid = new();
 	private readonly AbsoluteLayout _dragOverlay = new() { InputTransparent = true };
 
@@ -241,7 +236,6 @@ public sealed class BoxesView : ContentView
 
 	public void Refresh()
 	{
-		_controller?.ClearCarry(); // rebuild drops any floating carry
 		// A rebuild is never mid-drag: scrolling must be on. This also
 		// clears any stale ScrollLock left by an interrupted drag, so
 		// the page stays scrollable with a Pokémon selected.
@@ -305,7 +299,6 @@ public sealed class BoxesView : ContentView
 			Refresh();
 		};
 		var boxLabel = Ui.Button(BoxLabelText(sav), small: true);
-		_boxLabel = boxLabel;
 		boxLabel.HeightRequest = 44;
 		boxLabel.FontSize = 17;
 		boxLabel.Padding = new Thickness(14, 0);
@@ -315,16 +308,12 @@ public sealed class BoxesView : ContentView
 		boxLabel.Clicked += async (_, _) =>
 		{
 			Ui.Haptic();
-			// Carrying a lifted Pokémon: take it into the HOME
-			// overview floating, tap a box there to drop it in.
-			var carried = _controller?.CarriedSlot;
 			await _page.Navigation.PushAsync(new BoxOverviewPage(_box, box =>
 			{
 				_box = box;
 				_selected = null;
 				Refresh();
-			}, enableDrag: true, carriedSlot: carried,
-				onCarriedResolved: () => { _controller?.ClearCarry(); Refresh(); }));
+			}));
 		};
 		var next = Chevron("›");
 		next.Clicked += (_, _) =>
@@ -344,7 +333,7 @@ public sealed class BoxesView : ContentView
 		selectorButtons.Add(boxLabel);
 		selectorButtons.Add(next);
 		// Pinned above the scroll area (see _selectorHost): the title
-		// stays tappable and reachable by a cross-box drag. Tapping it
+		// stays tappable. Tapping it
 		// opens the cube grid, so no separate 盒子一览 button is needed.
 		_selectorHost.Content = selectorButtons;
 
@@ -398,13 +387,6 @@ public sealed class BoxesView : ContentView
 				ScrollLock.SetEnabled(_scroll, false);
 			},
 			OnDragEnd = () => ScrollLock.SetEnabled(_scroll, true),
-			// Drag to the left/right edge (or up over the pinned box
-			// title / ‹ › area) and hold: switch box mid-drag, then
-			// drop into a slot of the new box.
-			OnEdgeHover = SwitchBoxDuringDrag,
-			// Dropped while still over the title/edge after switching:
-			// put it in the first empty slot of the now-visible box.
-			OnDropNoTarget = DropIntoCurrentBox,
 		};
 
 		BuildCells(sav, columns);
@@ -446,55 +428,6 @@ public sealed class BoxesView : ContentView
 			_cellList.Add((slotRef, cell));
 			_grid.Add(cell, slot % columns, slot / columns);
 		}
-	}
-
-	/// <summary>
-	/// Edge-hover during a drag: switch the visible box WITHOUT a full
-	/// Refresh (the drag controller, floating sprite and source slot
-	/// must survive). Clamps at the first/last box (no wrap while
-	/// dragging). Returns false when already at the end.
-	/// </summary>
-	private bool SwitchBoxDuringDrag(int direction)
-	{
-		var sav = SaveSession.EnsureLoaded();
-		int next = _box + direction;
-		if (next < 0 || next >= sav.BoxCount)
-			return false;
-		_box = next;
-		_selected = null;
-		if (_boxLabel is not null)
-			_boxLabel.Text = BoxLabelText(sav);
-		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
-		BuildCells(sav, columns);
-		UpdateDetail();
-		return true;
-	}
-
-	/// <summary>
-	/// Cross-box drag dropped over the title/edge zone (no slot under
-	/// the finger) after the visible box already switched: swap into
-	/// the first empty slot of the current box; if it is full, keep
-	/// the Pokémon where it was and say so.
-	/// </summary>
-	private void DropIntoCurrentBox(SlotRef source)
-	{
-		var sav = SaveSession.EnsureLoaded();
-		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
-		{
-			var target = new SlotRef(false, _box, slot);
-			if (target == source || SaveSession.SafeGetSlot(target) is not null)
-				continue;
-			try { SaveSession.SwapSlots(source, target); }
-			catch (Exception ex) { _ = _page.DisplayAlert("移动失败", ex.Message, "好"); }
-			_selected = target;
-			_moveSource = null;
-			Ui.Haptic();
-			Refresh();
-			return;
-		}
-		_selected = null;
-		Refresh();
-		_ = _page.DisplayAlert("盒子已满", $"盒子 {_box + 1} 没有空位，宝可梦留在原位置。", "好");
 	}
 
 	private Border Cell(SlotRef slotRef, PKM? pk)
@@ -572,7 +505,7 @@ public sealed class BoxesView : ContentView
 			_detailHost.Content = DetailCard(selected, pk);
 		else
 		{
-			var hint = Ui.Label("点一只查看，双击编辑；长按宝可梦浮起悬浮，拖到格子或点目标格交换，浮起后点盒子标题可带到一览放进别的盒子；点空格新增。", 13, color: Ui.Sub);
+			var hint = Ui.Label("点一只查看，双击编辑；长按拖动在盒子内交换位置；点盒子标题查看盒子一览；点空格新增。", 13, color: Ui.Sub);
 			hint.LineBreakMode = LineBreakMode.WordWrap;
 			_detailHost.Content = hint;
 		}
@@ -916,76 +849,37 @@ public sealed class BoxesView : ContentView
 /// tap the same cube again to enter it (pop + onJump). The initial
 /// preview is the current box.
 ///
-/// With enableDrag (main box page only): HOME video-style long-press
-/// drag — drag a Pokémon from the preview onto another box cube to
-/// move it into that box's first empty slot, drag it within the
-/// preview to swap slots, or drag a whole box cube onto another
-/// cube to swap the two boxes. Other callers (export / box layout /
-/// slot picker) keep drag off but still get preview-then-enter.
+/// Viewing only: no drag / cross-box / whole-box swap (removed
+/// in v0.3.5 due to bugs). Preview-then-enter is unchanged.
 /// </summary>
 public sealed class BoxOverviewPage : ContentPage
 {
-	private enum DragKind { None, Pokemon, Box }
-
-	private const int LongPressMs = 450;
-	private const double MoveCancelThreshold = 14;
-
 	private readonly Action<int> _onJump;
 	private readonly int _currentBox;
-	private readonly bool _enableDrag;
 	private int _previewBox;
 	private bool _entering;
 
 	private readonly Grid _root = new();
 	private readonly ScrollView _scroll = new();
-	private readonly AbsoluteLayout _overlay = new() { InputTransparent = true };
 	private readonly ContentView _previewHost = new();
 	private readonly Label _previewTitle = Ui.Label("", 15, bold: true);
 	private readonly Grid _cubeGrid = new() { ColumnSpacing = 8, RowSpacing = 8 };
 	private readonly List<(int Slot, Border Cell)> _previewCells = [];
 	private readonly List<(int Box, Border Cube)> _cubes = [];
 
-	// Long-press drag state (enableDrag only).
-	private DragKind _pressKind = DragKind.None;
-	private int _pressIndex = -1; // preview slot (Pokemon) or box (Box)
-	private Border? _pressView;
-	private Point _pressPoint;
-	private Point _currentPoint;
-	private bool _pressed;
-	private bool _pressMoved;
-	private bool _panRunning;
-	private bool _dragging;
-	private bool _carried;
-	private SlotRef? _carriedFromMain;
-	private readonly Action? _onCarriedResolved;
-	private int _pressId;
-	private CancellationTokenSource? _timer;
-	private DateTime _suppressTapUntil = DateTime.MinValue;
-	private View? _floating;
-	private double _floatingSize = 64;
-	private int? _hoverSlot;
-	private int? _hoverBox;
-	private Border? _hoverView;
-
 	private static SaveFile Sav => SaveSession.EnsureLoaded();
 
 	public BoxOverviewPage(int currentBox, Action<int> onJump,
-		string title = "盒子一览", string? hintText = null,
-		bool enableDrag = false, SlotRef? carriedSlot = null,
-		Action? onCarriedResolved = null)
+		string title = "盒子一览", string? hintText = null)
 	{
 		Title = title;
 		Ui.ApplyPageTheme(this);
 		_onJump = onJump;
-		_enableDrag = enableDrag;
-		_carriedFromMain = carriedSlot;
-		_onCarriedResolved = onCarriedResolved;
 		var sav = Sav;
 		_currentBox = Math.Clamp(currentBox, 0, Math.Max(0, sav.BoxCount - 1));
 		_previewBox = _currentBox;
 
-		// Preview fixed on top, cubes scroll below, floating drag
-		// visual in an overlay spanning the whole page.
+		// Preview fixed on top, cubes scroll below.
 		_root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 		_root.RowDefinitions.Add(new RowDefinition(GridLength.Star));
 
@@ -997,9 +891,7 @@ public sealed class BoxOverviewPage : ContentPage
 		top.Add(Ui.Label(title, 22, bold: true));
 		string hint = hintText is not null
 			? hintText + " 点一次先预览，再点同一盒子确认。"
-			: enableDrag
-				? "点盒子预览，再点同一盒子进入。长按宝可梦/盒子浮起悬浮：松手保持悬浮，点目标盒子/格子放下（也可拖过去松手）；点原位置取消。"
-				: "点盒子预览，再点同一盒子进入；有宝可梦的盒子带精灵球标记。";
+			: "点盒子预览，再点同一盒子进入。状态：已满=满盒，空盒=没有宝可梦，未满=还有空位。";
 		var hintLabel = Ui.Label(hint, 13, color: Ui.Sub);
 		hintLabel.LineBreakMode = LineBreakMode.WordWrap;
 		top.Add(hintLabel);
@@ -1017,42 +909,15 @@ public sealed class BoxOverviewPage : ContentPage
 		_scroll.Content = cubeLayout;
 		_root.Add(_scroll, 0, 1);
 
-		Grid.SetRowSpan(_overlay, 2);
-		_root.Add(_overlay, 0, 0);
 		Content = _root;
 
 		RefreshPreview();
 		RefreshCubes();
-		if (_carriedFromMain is { } carried)
-		{
-			// Carried in floating from the main screen: pin it over
-			// this page; tap a box cube to drop it into that box,
-			// tap a preview slot to swap, tap ✕ hint area title to
-			// cancel via back. Resolved -> main clears its carry.
-			_pressKind = DragKind.Pokemon;
-			_pressIndex = carried.Slot;
-			_previewBox = carried.Box;
-			RefreshPreview();
-			UpdateCubeHighlights();
-			_floating = BuildFloating(DragKind.Pokemon, carried.Slot);
-			if (_floating is not null)
-			{
-				_dragging = true;
-				_carried = true;
-				_overlay.Add(_floating);
-				_currentPoint = new Point(200, 120);
-				PositionFloating();
-				_previewTitle.Text = "悬浮中：点下方盒子放进该盒子，点预览格子交换，返回取消";
-			}
-		}
 	}
 
 	protected override void OnDisappearing()
 	{
 		base.OnDisappearing();
-		_timer?.Cancel();
-		if (_dragging)
-			EndDrag(commit: false); // also resolves main carry
 		ScrollLock.SetEnabled(_scroll, true);
 	}
 
@@ -1067,6 +932,10 @@ public sealed class BoxOverviewPage : ContentPage
 		}
 		return count;
 	}
+
+	/// <summary>Clear box state: 已满 / 空盒 / 未满.</summary>
+	private static string BoxStateLabel(int count, int total)
+		=> total > 0 && count >= total ? "已满" : count <= 0 ? "空盒" : "未满";
 
 	private void UpdatePreviewTitle()
 	{
@@ -1084,7 +953,7 @@ public sealed class BoxOverviewPage : ContentPage
 		}
 		catch { /* number only */ }
 		_previewTitle.Text =
-			$"预览：盒子 {_previewBox + 1} · {CountInBox(_previewBox)}/{sav.BoxSlotCount}" +
+			$"预览：盒子 {_previewBox + 1} · {BoxStateLabel(CountInBox(_previewBox), sav.BoxSlotCount)} {CountInBox(_previewBox)}/{sav.BoxSlotCount}" +
 			(string.IsNullOrWhiteSpace(name) ? "" : $" · {name}") +
 			(_previewBox == _currentBox ? "（当前盒子）" : "") +
 			" · 再点该盒子进入";
@@ -1136,13 +1005,6 @@ public sealed class BoxOverviewPage : ContentPage
 			};
 			cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card2);
 			ApplyPreviewStroke(cell);
-			if (_enableDrag)
-			{
-				AttachDrag(cell, DragKind.Pokemon, captured);
-				var tap = new TapGestureRecognizer();
-				tap.Tapped += (_, _) => OnPreviewCellTapped(captured);
-				cell.GestureRecognizers.Add(tap);
-			}
 			_previewCells.Add((captured, cell));
 			preview.Add(cell, slot % columns, slot / columns);
 		}
@@ -1176,32 +1038,13 @@ public sealed class BoxOverviewPage : ContentPage
 		}
 	}
 
-	/// <summary>
-	/// RefreshCubes after a drop, keeping the cube list scrolled
-	/// where the user dropped (rebuilding children can otherwise
-	/// bounce the ScrollView back to the top).
-	/// </summary>
-	private void RefreshCubesPreservingScroll()
-	{
-		double scrollY = _scroll.ScrollY;
-		RefreshCubes();
-		if (scrollY > 0)
-			_ = RestoreScrollAsync(scrollY);
-	}
-
-	private async Task RestoreScrollAsync(double scrollY)
-	{
-		// Let the rebuilt grid lay out before scrolling back.
-		await Task.Delay(50);
-		try { await _scroll.ScrollToAsync(0, scrollY, animated: false); }
-		catch { /* page already gone */ }
-	}
-
 	private Border BuildCube(int box)
 	{
 		var sav = Sav;
 		int count = CountInBox(box);
 		bool occupied = count > 0;
+		bool full = sav.BoxSlotCount > 0 && count >= sav.BoxSlotCount;
+		string state = BoxStateLabel(count, sav.BoxSlotCount);
 
 		var cubeContent = new Grid { InputTransparent = true };
 		var number = new Label
@@ -1214,6 +1057,30 @@ public sealed class BoxOverviewPage : ContentPage
 			VerticalTextAlignment = TextAlignment.Center,
 		};
 		cubeContent.Add(number);
+		// Clear state pill, top-left: 已满 / 空盒 / 未满.
+		var stateLabel = new Label
+		{
+			Text = state,
+			FontSize = 11,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = Colors.White,
+			HorizontalTextAlignment = TextAlignment.Center,
+			VerticalTextAlignment = TextAlignment.Center,
+		};
+		var statePill = new Border
+		{
+			Content = stateLabel,
+			Padding = new Thickness(5, 1),
+			StrokeThickness = 0,
+			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 7 },
+			BackgroundColor = full
+				? Color.FromArgb("#B3261E")
+				: occupied ? Color.FromArgb("#1565C0") : Color.FromArgb("#616161"),
+			HorizontalOptions = LayoutOptions.Start,
+			VerticalOptions = LayoutOptions.Start,
+			InputTransparent = true,
+		};
+		cubeContent.Add(statePill);
 		if (occupied)
 		{
 			var ball = Ui.BallSprite(4, 20);
@@ -1224,7 +1091,7 @@ public sealed class BoxOverviewPage : ContentPage
 		}
 		var countLabel = new Label
 		{
-			Text = $"{count}/{sav.BoxSlotCount}",
+			Text = $"{state} {count}/{sav.BoxSlotCount}",
 			FontSize = 11,
 			TextColor = Colors.White,
 			HorizontalTextAlignment = TextAlignment.Center,
@@ -1235,13 +1102,14 @@ public sealed class BoxOverviewPage : ContentPage
 		var cube = new Border
 		{
 			Content = cubeContent,
-			HeightRequest = 68,
+			HeightRequest = 76,
 			Padding = new Thickness(4),
 			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
-			// HOME green cubes: occupied = rich green, empty = pale green.
-			BackgroundColor = occupied
-				? Color.FromArgb("#2E9E4F")
-				: Color.FromArgb("#9CCB86"),
+			// HOME green cubes by state: full = dark green,
+			// partial = rich green, empty = pale green.
+			BackgroundColor = full
+				? Color.FromArgb("#1E7A34")
+				: occupied ? Color.FromArgb("#2E9E4F") : Color.FromArgb("#9CCB86"),
 		};
 		ApplyCubeStroke(box, cube);
 
@@ -1249,8 +1117,6 @@ public sealed class BoxOverviewPage : ContentPage
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += (_, _) => OnCubeTapped(captured);
 		cube.GestureRecognizers.Add(tap);
-		if (_enableDrag)
-			AttachDrag(cube, DragKind.Box, captured);
 		return cube;
 	}
 
@@ -1269,42 +1135,13 @@ public sealed class BoxOverviewPage : ContentPage
 			ApplyCubeStroke(box, cube);
 	}
 
-	private void OnPreviewCellTapped(int slot)
-	{
-		if (!_carried || DateTime.UtcNow < _suppressTapUntil)
-			return;
-		if (_pressKind != DragKind.Pokemon)
-			return;
-		if (slot == _pressIndex && _carriedFromMain is null)
-			EndDrag(commit: false); // tap source = cancel
-		else
-		{
-			_hoverSlot = slot;
-			_hoverBox = null;
-			EndDrag(commit: true);
-		}
-	}
-
 	/// <summary>
 	/// Tap once = preview that box on top and stay; tap the same
 	/// (already previewed) cube again = enter it.
 	/// </summary>
 	private async void OnCubeTapped(int box)
 	{
-		if (_carried && DateTime.UtcNow >= _suppressTapUntil)
-		{
-			// Tap target box while floating = drop there.
-			if (_pressKind == DragKind.Box && box == _pressIndex)
-				EndDrag(commit: false);
-			else
-			{
-				_hoverBox = box;
-				_hoverSlot = null;
-				EndDrag(commit: true);
-			}
-			return;
-		}
-		if (_dragging || _entering || DateTime.UtcNow < _suppressTapUntil)
+		if (_entering)
 			return;
 		Ui.Haptic();
 		if (box != _previewBox)
@@ -1326,536 +1163,6 @@ public sealed class BoxOverviewPage : ContentPage
 		}
 	}
 
-	// ---- HOME long-press drag (enableDrag only) ----
-
-	private void AttachDrag(Border view, DragKind kind, int index)
-	{
-		var pointer = new PointerGestureRecognizer();
-		pointer.PointerPressed += (_, e) => OnPressed(view, kind, index, e);
-		pointer.PointerMoved += (_, e) => OnPointerMoved(kind, index, e);
-		pointer.PointerReleased += (_, _) => OnReleased(kind, index);
-		view.GestureRecognizers.Add(pointer);
-
-		var pan = new PanGestureRecognizer();
-		pan.PanUpdated += (_, e) => OnPan(kind, index, e);
-		view.GestureRecognizers.Add(pan);
-
-#if IOS
-		// Same scroll fix as SlotDragController: the pan recognizer on
-		// a cube must not win over the ScrollView's pan before the
-		// long-press lifts (movement then = scrolling, cancels lift);
-		// once lifted, the ScrollView is locked and the pan drags.
-		void MakeSimultaneous()
-		{
-			if (view.Handler?.PlatformView is not UIView platform)
-				return;
-			foreach (var recognizer in platform.GestureRecognizers ?? [])
-			{
-				recognizer.CancelsTouchesInView = false;
-				if (recognizer is UIPanGestureRecognizer)
-					recognizer.ShouldRecognizeSimultaneously = (_, _) => true;
-			}
-		}
-		view.HandlerChanged += (_, _) => MakeSimultaneous();
-		MakeSimultaneous();
-#endif
-	}
-
-	private bool CanDrag(DragKind kind, int index) => kind switch
-	{
-		DragKind.Pokemon => SaveSession.SafeGetSlot(
-			new SlotRef(false, _previewBox, index)) is not null,
-		DragKind.Box => index >= 0 && index < Sav.BoxCount,
-		_ => false,
-	};
-
-	private void OnPressed(Border view, DragKind kind, int index, PointerEventArgs e)
-	{
-		if (!_enableDrag || _dragging || _carried || !CanDrag(kind, index))
-			return;
-		_pressKind = kind;
-		_pressIndex = index;
-		_pressView = view;
-		_pressed = true;
-		_pressMoved = false;
-		_panRunning = false;
-		var bounds = BoundsInRoot(view);
-		_pressPoint = e.GetPosition(_root)
-			?? new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
-		_currentPoint = _pressPoint;
-		_timer?.Cancel();
-		var cts = new CancellationTokenSource();
-		_timer = cts;
-		int pressId = ++_pressId;
-		_ = LongPressTimerAsync(kind, index, pressId, cts.Token);
-	}
-
-	private async Task LongPressTimerAsync(DragKind kind, int index,
-		int pressId, CancellationToken token)
-	{
-		try { await Task.Delay(LongPressMs, token); }
-		catch (TaskCanceledException) { return; }
-		MainThread.BeginInvokeOnMainThread(() =>
-		{
-			if (token.IsCancellationRequested)
-				return;
-			if (_pressed && !_pressMoved && !_dragging && _pressId == pressId
-				&& _pressKind == kind && _pressIndex == index && CanDrag(kind, index))
-				Lift(kind, index);
-		});
-	}
-
-	private void OnPointerMoved(DragKind kind, int index, PointerEventArgs e)
-	{
-		if (_pressKind != kind || _pressIndex != index || !_pressed)
-			return;
-		if (e.GetPosition(_root) is not { } point)
-			return;
-		_currentPoint = point;
-		if (!_dragging)
-		{
-			// Movement before the long-press fires = scroll intent.
-			double dx = point.X - _pressPoint.X;
-			double dy = point.Y - _pressPoint.Y;
-			if (Math.Sqrt(dx * dx + dy * dy) > MoveCancelThreshold)
-			{
-				_pressMoved = true;
-				_timer?.Cancel();
-			}
-			return;
-		}
-		// Backup tracking while dragging (pan is primary).
-		PositionFloating();
-		UpdateHover();
-	}
-
-	private void OnReleased(DragKind kind, int index)
-	{
-		if (_pressKind != kind || _pressIndex != index)
-			return;
-		_pressed = false;
-		_timer?.Cancel();
-		if (_dragging && !_carried)
-			FinishRelease();
-	}
-
-	private void FinishRelease()
-	{
-		if (!_dragging || _carried)
-			return;
-		UpdateHover();
-		double dx = _currentPoint.X - _pressPoint.X;
-		double dy = _currentPoint.Y - _pressPoint.Y;
-		bool moved = Math.Sqrt(dx * dx + dy * dy) > 24;
-		bool hasTarget = _hoverSlot is { } slot && slot != _pressIndex
-			|| _hoverBox is { } box && box != (_pressKind == DragKind.Box ? _pressIndex : _previewBox);
-		if (moved && hasTarget)
-			EndDrag(commit: true);
-		else
-			EnterCarry();
-	}
-
-	private void EnterCarry()
-	{
-		_carried = true;
-		_pressed = false;
-		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
-		ScrollLock.SetEnabled(_scroll, true);
-		if (_root.Width > 0)
-			_currentPoint = new Point(_root.Width / 2, 120);
-		PositionFloating();
-		_previewTitle.Text = _pressKind == DragKind.Box
-			? $"盒子 {_pressIndex + 1} 悬浮中：点另一个盒子整盒交换，点原盒子取消"
-			: "宝可梦悬浮中：点下方盒子放进该盒子，点预览格子交换，点原位置取消";
-		TouchFeedback.Click();
-	}
-
-	private void OnPan(DragKind kind, int index, PanUpdatedEventArgs e)
-	{
-		if (_pressKind != kind || _pressIndex != index)
-			return;
-		switch (e.StatusType)
-		{
-			case GestureStatus.Started:
-				_panRunning = true;
-				UpdatePoint(e);
-				break;
-			case GestureStatus.Running:
-				UpdatePoint(e);
-				break;
-			case GestureStatus.Completed:
-				_panRunning = false;
-				if (_dragging && !_carried)
-				{
-					UpdatePoint(e);
-					FinishRelease();
-				}
-				break;
-			case GestureStatus.Canceled:
-				_panRunning = false;
-				if (_dragging && !_carried)
-					EnterCarry();
-				break;
-		}
-	}
-
-	private void UpdatePoint(PanUpdatedEventArgs e)
-	{
-		_currentPoint = new Point(_pressPoint.X + e.TotalX, _pressPoint.Y + e.TotalY);
-		if (!_dragging)
-		{
-			if (Math.Sqrt(e.TotalX * e.TotalX + e.TotalY * e.TotalY) > MoveCancelThreshold)
-			{
-				_pressMoved = true;
-				_timer?.Cancel();
-			}
-			return;
-		}
-		PositionFloating();
-		UpdateHover();
-	}
-
-	private void Lift(DragKind kind, int index)
-	{
-		_floating = BuildFloating(kind, index);
-		if (_floating is null)
-			return;
-		_dragging = true;
-		TouchFeedback.Lift();
-		ScrollLock.SetEnabled(_scroll, false);
-		if (_pressView is not null)
-			_pressView.Opacity = 0.35;
-		_overlay.Add(_floating);
-		PositionFloating();
-		// Start hovered on the source itself (drop there = no-op).
-		if (kind == DragKind.Pokemon)
-			SetHover(slot: index, box: null, _pressView, haptic: false);
-		else
-			SetHover(slot: null, box: index, _pressView, haptic: false);
-		UpdateDragStatus();
-	}
-
-	private View? BuildFloating(DragKind kind, int index)
-	{
-		var shadow = new Shadow
-		{
-			Brush = new SolidColorBrush(Colors.Black),
-			Offset = new Point(0, 4),
-			Radius = 10,
-			Opacity = 0.35f,
-		};
-		if (kind == DragKind.Pokemon)
-		{
-			var pk = SaveSession.SafeGetSlot(new SlotRef(false, _previewBox, index));
-			if (pk is null)
-				return null;
-			_floatingSize = 64;
-			return new Border
-			{
-				Content = BadgeIcons.BadgedSprite(pk, 64),
-				WidthRequest = 64,
-				HeightRequest = 64,
-				Padding = new Thickness(0),
-				BackgroundColor = Colors.Transparent,
-				Stroke = Colors.Transparent,
-				StrokeThickness = 0,
-				Opacity = 0.92,
-				Scale = 1.05,
-				InputTransparent = true,
-				Shadow = shadow,
-			};
-		}
-		// Whole-box drag: a floating mini cube.
-		_floatingSize = 68;
-		int count = CountInBox(index);
-		var content = new Grid { InputTransparent = true };
-		content.Add(new Label
-		{
-			Text = (index + 1).ToString(),
-			FontSize = 22,
-			FontAttributes = FontAttributes.Bold,
-			TextColor = Colors.White,
-			HorizontalTextAlignment = TextAlignment.Center,
-			VerticalTextAlignment = TextAlignment.Center,
-		});
-		content.Add(new Label
-		{
-			Text = $"{count}/{Sav.BoxSlotCount}",
-			FontSize = 11,
-			TextColor = Colors.White,
-			HorizontalTextAlignment = TextAlignment.Center,
-			VerticalOptions = LayoutOptions.End,
-		});
-		return new Border
-		{
-			Content = content,
-			WidthRequest = 68,
-			HeightRequest = 68,
-			Padding = new Thickness(4),
-			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
-			Stroke = Ui.Blue,
-			StrokeThickness = 3,
-			BackgroundColor = count > 0
-				? Color.FromArgb("#2E9E4F")
-				: Color.FromArgb("#9CCB86"),
-			Opacity = 0.92,
-			Scale = 1.05,
-			InputTransparent = true,
-			Shadow = shadow,
-		};
-	}
-
-	private void PositionFloating()
-	{
-		if (_floating is null)
-			return;
-		AbsoluteLayout.SetLayoutBounds(_floating, new Rect(
-			_currentPoint.X - _floatingSize / 2,
-			_currentPoint.Y - _floatingSize / 2,
-			_floatingSize, _floatingSize));
-	}
-
-	/// <summary>
-	/// Bounds in page-root coordinates: walk the parents summing X/Y,
-	/// subtracting each ScrollView ancestor's scroll offset (the cube
-	/// grid's MAUI coordinates do not include how far it is scrolled).
-	/// </summary>
-	private Rect BoundsInRoot(VisualElement view)
-	{
-		double x = 0, y = 0;
-		VisualElement? current = view;
-		while (current is not null && current != _root)
-		{
-			x += current.X;
-			y += current.Y;
-			if (current.Parent is ScrollView scroll)
-			{
-				x -= scroll.ScrollX;
-				y -= scroll.ScrollY;
-			}
-			current = current.Parent as VisualElement;
-		}
-		return new Rect(x, y, view.Width, view.Height);
-	}
-
-	private static bool Contains(Rect rect, Point point)
-		=> point.X >= rect.X && point.X <= rect.X + rect.Width
-			&& point.Y >= rect.Y && point.Y <= rect.Y + rect.Height;
-
-	/// <summary>
-	/// Hit-test the finger (root coordinates): preview cells first for
-	/// a Pokémon drag (swap within the preview), then box cubes
-	/// inside the ScrollView viewport (move to box / swap boxes).
-	/// Gaps fall back to the nearest centre inside that grid.
-	/// </summary>
-	private (int? Slot, int? Box, Border? View) HitTest(Point point)
-	{
-		if (_pressKind == DragKind.Pokemon
-			&& Contains(BoundsInRoot(_previewHost), point))
-		{
-			foreach (var (slot, cell) in _previewCells)
-			{
-				if (Contains(BoundsInRoot(cell), point))
-					return (slot, null, cell);
-			}
-			var nearest = Nearest(_previewCells.Select(c => (c.Slot, c.Cell)), point);
-			if (nearest is { } hit)
-				return (hit.Index, null, hit.View);
-			return (null, null, null);
-		}
-
-		// Cubes only count inside the visible ScrollView viewport:
-		// scrolled-away cubes' root bounds can overlap the preview.
-		if (Contains(BoundsInRoot(_scroll), point))
-		{
-			foreach (var (box, cube) in _cubes)
-			{
-				if (Contains(BoundsInRoot(cube), point))
-					return (null, box, cube);
-			}
-			if (Contains(BoundsInRoot(_cubeGrid), point))
-			{
-				var nearest = Nearest(_cubes.Select(c => (c.Box, c.Cube)), point);
-				if (nearest is { } hit)
-					return (null, hit.Index, hit.View);
-			}
-		}
-		return (null, null, null);
-	}
-
-	private (int Index, Border View)? Nearest(
-		IEnumerable<(int Index, Border View)> items, Point point)
-	{
-		(int Index, Border View)? best = null;
-		double bestDistance = double.MaxValue;
-		foreach (var item in items)
-		{
-			var bounds = BoundsInRoot(item.View);
-			double dx = bounds.X + bounds.Width / 2 - point.X;
-			double dy = bounds.Y + bounds.Height / 2 - point.Y;
-			double distance = dx * dx + dy * dy;
-			if (distance < bestDistance)
-			{
-				bestDistance = distance;
-				best = item;
-			}
-		}
-		return best;
-	}
-
-	private void UpdateHover()
-	{
-		var (slot, box, view) = HitTest(_currentPoint);
-		SetHover(slot, box, view);
-	}
-
-	private void SetHover(int? slot, int? box, Border? view, bool haptic = true)
-	{
-		if (slot == _hoverSlot && box == _hoverBox && view == _hoverView)
-			return;
-		RestoreHover();
-		_hoverSlot = slot;
-		_hoverBox = box;
-		_hoverView = view;
-		if (view is not null)
-		{
-			// Red outline = this target box is full (drop will alert).
-			bool full = _pressKind == DragKind.Pokemon && box is { } target
-				&& target != _previewBox
-				&& CountInBox(target) >= Sav.BoxSlotCount;
-			view.Stroke = full ? Ui.Accent : Ui.Blue;
-			view.StrokeThickness = 4;
-			if (haptic)
-				TouchFeedback.Click();
-		}
-		UpdateDragStatus();
-	}
-
-	private void RestoreHover()
-	{
-		if (_hoverView is null)
-			return;
-		if (_hoverBox is { } box)
-			ApplyCubeStroke(box, _hoverView);
-		else
-			ApplyPreviewStroke(_hoverView);
-	}
-
-	/// <summary>Drag status in the pinned title row while lifted.</summary>
-	private void UpdateDragStatus()
-	{
-		if (!_dragging)
-			return;
-		_previewTitle.Text = _pressKind switch
-		{
-			DragKind.Pokemon when _hoverSlot is { } slot && slot != _pressIndex
-				=> $"松手与预览位置 {slot + 1} 交换",
-			DragKind.Pokemon when _hoverBox is { } box && box != _previewBox
-				=> CountInBox(box) >= Sav.BoxSlotCount
-					? $"盒子 {box + 1} 已满，松手取消"
-					: $"松手移入盒子 {box + 1} 的第一个空位",
-			DragKind.Box when _hoverBox is { } box && box != _pressIndex
-				=> $"松手交换盒子 {_pressIndex + 1} ↔ 盒子 {box + 1}",
-			_ => _pressKind == DragKind.Box
-				? "拖到另一个盒子上松手，整盒交换"
-				: "拖到下方盒子移入，或拖到预览内交换位置",
-		};
-	}
-
-	private void EndDrag(bool commit)
-	{
-		var kind = _pressKind;
-		int source = _pressIndex;
-		int previewBox = _carriedFromMain?.Box ?? _previewBox;
-		bool wasCarriedFromMain = _carriedFromMain is not null;
-		_carriedFromMain = null;
-		_carried = false;
-		int? hoverSlot = _hoverSlot;
-		int? hoverBox = _hoverBox;
-
-		_dragging = false;
-		_pressed = false;
-		_timer?.Cancel();
-		// The tap recognizer fires on release; swallow it after a drag
-		// so dropping on a cube does not also preview/enter it.
-		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
-		if (_floating is not null)
-		{
-			_overlay.Remove(_floating);
-			_floating = null;
-		}
-		if (_pressView is not null)
-			_pressView.Opacity = 1;
-		RestoreHover();
-		_hoverSlot = null;
-		_hoverBox = null;
-		_hoverView = null;
-		_pressKind = DragKind.None;
-		_pressIndex = -1;
-		_pressView = null;
-		ScrollLock.SetEnabled(_scroll, true);
-		UpdatePreviewTitle();
-
-		if (!commit)
-		{
-			if (wasCarriedFromMain)
-				_onCarriedResolved?.Invoke();
-			return;
-		}
-
-		try
-		{
-			if (kind == DragKind.Pokemon && hoverSlot is { } slot && slot != source)
-			{
-				// Within the preview: swap slots (either may be empty).
-				SaveSession.SwapSlots(
-					new SlotRef(false, previewBox, source),
-					new SlotRef(false, previewBox, slot));
-				TouchFeedback.Click();
-				RefreshPreview();
-				RefreshCubesPreservingScroll();
-			}
-			else if (kind == DragKind.Pokemon && hoverBox is { } targetBox
-				&& targetBox != previewBox)
-			{
-				// Onto another box cube: first empty slot there;
-				// a non-null message (e.g. box full) is alerted.
-				string? message = Names.MoveBoxSlotToBox(
-					Sav, previewBox, source, targetBox);
-				if (message is null)
-				{
-					SaveSession.Edited = true;
-					TouchFeedback.Click();
-					RefreshPreview();
-					RefreshCubesPreservingScroll();
-				}
-				else
-				{
-					_ = DisplayAlert("无法移动", message, "好");
-				}
-			}
-			else if (kind == DragKind.Box && hoverBox is { } otherBox
-				&& otherBox != source)
-			{
-				// Cube onto cube: swap the two whole boxes
-				// (Names.SwapBoxes is void; failures throw and are
-				// alerted by the catch below).
-				Names.SwapBoxes(Sav, source, otherBox);
-				SaveSession.Edited = true;
-				TouchFeedback.Click();
-				RefreshPreview();
-				RefreshCubesPreservingScroll();
-			}
-		}
-		catch (Exception ex)
-		{
-			_ = DisplayAlert("移动失败", ex.Message, "好");
-			RefreshPreview();
-			RefreshCubesPreservingScroll();
-		}
-		if (wasCarriedFromMain)
-			_onCarriedResolved?.Invoke();
-	}
 }
 
 /// <summary>
@@ -1881,7 +1188,6 @@ public sealed class PartyView : ContentView
 
 	public void Refresh()
 	{
-		_controller?.ClearCarry();
 		ScrollLock.SetEnabled(_scroll, true); // never leave a stale drag lock
 		var sav = SaveSession.EnsureLoaded();
 		_layout.Children.Clear();
@@ -3051,20 +2357,6 @@ internal sealed class SlotDragController
 	public required Action<Border, SlotRef> RestoreVisual { get; init; }
 	public Action? OnLift { get; init; }
 	public Action? OnDragEnd { get; init; }
-	/// <summary>
-	/// Cross-box drag: called with -1/+1 when the finger dwells at the
-	/// left/right edge (or over the ‹ / › header area above the grid)
-	/// during a drag. Return true if the visible box switched; the
-	/// drag (source slot, floating sprite) continues into the new box
-	/// and the drop swaps source &lt;-&gt; target across boxes.
-	/// </summary>
-	public Func<int, bool>? OnEdgeHover { get; init; }
-	/// <summary>
-	/// Called on drop when the box switched mid-drag but the finger
-	/// is over no slot (title/edge zone): the owner puts the Pokémon
-	/// into the now-visible box (e.g. first empty slot).
-	/// </summary>
-	public Action<SlotRef>? OnDropNoTarget { get; init; }
 	/// <summary>Floating sprite size; must match FloatingContent's size.</summary>
 	public double FloatingSize { get; init; } = 64;
 
@@ -3079,56 +2371,19 @@ internal sealed class SlotDragController
 	private bool _pressMoved;
 	private bool _panRunning;
 	private bool _dragging;
-	private bool _carried;
 	private SlotRef? _hover;
 	private View? _floating;
 	private CancellationTokenSource? _timer;
 	private DateTime _suppressTapUntil = DateTime.MinValue;
-	private int _edgeDirection;
-	private readonly List<View> _dragHintViews = [];
-	private BoxView? _leftEdgeHint;
-	private BoxView? _rightEdgeHint;
-	private Label? _dragHintLabel;
-	private bool _switchedBoxDuringDrag;
-	private DateTime _edgeSince = DateTime.MinValue;
-	private DateTime _lastEdgeSwitch = DateTime.MinValue;
-	private CancellationTokenSource? _edgeTimer;
 
 	/// <summary>True while dragging and briefly after drop (ignore taps/clicks).</summary>
 	public bool SuppressActions => _dragging || DateTime.UtcNow < _suppressTapUntil;
-
-	/// <summary>
-	/// Carry mode: long-press lifts the Pokémon into a floating
-	/// overlay on the main screen and it STAYS floating after the
-	/// finger lifts (pinned top-center). Tap a target slot to drop
-	/// /swap, tap the source slot to cancel, or (box page) tap the
-	/// box title to carry it into the HOME overview. Dragging and
-	/// releasing over a target still drops immediately.
-	/// </summary>
-	public SlotRef? CarriedSlot => _carried ? _pressSlot : null;
-
-	public void ClearCarry()
-	{
-		if (_carried)
-			EndDrag(commit: false);
-	}
 
 	public void Attach(Border cell, SlotRef slot)
 	{
 		var tap = new TapGestureRecognizer { NumberOfTapsRequired = 1 };
 		tap.Tapped += (_, _) =>
 		{
-			if (_carried && DateTime.UtcNow >= _suppressTapUntil)
-			{
-				if (slot == _pressSlot)
-					EndDrag(commit: false); // tap source = cancel carry
-				else
-				{
-					_hover = slot;
-					EndDrag(commit: true); // tap target = drop/swap
-				}
-				return;
-			}
 			if (!SuppressActions)
 				OnTap(slot);
 		};
@@ -3179,7 +2434,7 @@ internal sealed class SlotDragController
 
 	private void OnPointerMoved(SlotRef slot, PointerEventArgs e)
 	{
-		if (_carried || _pressSlot != slot || !_pressed)
+		if (_pressSlot != slot || !_pressed)
 			return;
 		if (e.GetPosition(Container) is not { } point)
 			return;
@@ -3252,38 +2507,21 @@ internal sealed class SlotDragController
 			return;
 		_pressed = false;
 		_timer?.Cancel();
-		if (_dragging && !_carried)
+		if (_dragging)
 			FinishRelease();
 	}
 
 	private void FinishRelease()
 	{
-		if (!_dragging || _carried)
+		if (!_dragging)
 			return;
 		UpdateHover();
 		double dx = _currentPoint.X - _pressPoint.X;
 		double dy = _currentPoint.Y - _pressPoint.Y;
 		bool moved = Math.Sqrt(dx * dx + dy * dy) > 24;
-		if (moved && _hover is { } hover && hover != _pressSlot)
-			EndDrag(commit: true);
-		else if (moved && _switchedBoxDuringDrag && _hover is null)
-			EndDrag(commit: true); // drop into switched-to box
-		else
-			EnterCarry();
-	}
-
-	private void EnterCarry()
-	{
-		_carried = true;
-		_pressed = false;
-		_edgeTimer?.Cancel();
-		HideCrossBoxHint();
-		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
-		OnDragEnd?.Invoke(); // unlock scrolling while carried
-		if (Container.Width > 0)
-			_currentPoint = new Point(Container.Width / 2, 124);
-		PositionFloating();
-		TouchFeedback.Click();
+		// In-box swap only: release over another slot swaps,
+		// anything else cancels. No floating carry / cross-box.
+		EndDrag(commit: moved && _hover is { } hover && hover != _pressSlot);
 	}
 
 	private void OnPan(SlotRef slot, PanUpdatedEventArgs e)
@@ -3301,7 +2539,7 @@ internal sealed class SlotDragController
 				break;
 			case GestureStatus.Completed:
 				_panRunning = false;
-				if (_dragging && !_carried)
+				if (_dragging)
 				{
 					UpdatePoint(e);
 					FinishRelease();
@@ -3309,8 +2547,8 @@ internal sealed class SlotDragController
 				break;
 			case GestureStatus.Canceled:
 				_panRunning = false;
-				if (_dragging && !_carried)
-					EnterCarry();
+				if (_dragging)
+					EndDrag(commit: false);
 				break;
 		}
 	}
@@ -3335,7 +2573,6 @@ internal sealed class SlotDragController
 	private void Lift(SlotRef slot)
 	{
 		_dragging = true;
-		_switchedBoxDuringDrag = false;
 		_hover = slot;
 		TouchFeedback.Lift();
 		OnLift?.Invoke();
@@ -3351,98 +2588,6 @@ internal sealed class SlotDragController
 		Overlay.Add(_floating);
 		PositionFloating();
 		HighlightHover();
-		StartEdgeWatcher();
-	}
-
-	/// <summary>
-	/// Polls the finger position while dragging (holding still at an
-	/// edge produces no pan updates, so a timer is required): dwell
-	/// ~350ms in an edge/title zone switches box, then a short
-	/// cooldown before the next switch so holding at the edge walks
-	/// box by box.
-	/// </summary>
-	private void StartEdgeWatcher()
-	{
-		if (OnEdgeHover is null)
-			return;
-		_edgeTimer?.Cancel();
-		var cts = new CancellationTokenSource();
-		_edgeTimer = cts;
-		_edgeDirection = 0;
-		_ = EdgeWatcherAsync(cts.Token);
-	}
-
-	private async Task EdgeWatcherAsync(CancellationToken token)
-	{
-		while (!token.IsCancellationRequested)
-		{
-			try { await Task.Delay(80, token); }
-			catch (TaskCanceledException) { return; }
-			MainThread.BeginInvokeOnMainThread(() =>
-			{
-				if (token.IsCancellationRequested || !_dragging || OnEdgeHover is null)
-					return;
-				int direction = EdgeDirection(_currentPoint);
-				var now = DateTime.UtcNow;
-				if (direction == 0)
-				{
-					_edgeDirection = 0;
-					return;
-				}
-				if (direction != _edgeDirection)
-				{
-					_edgeDirection = direction;
-					_edgeSince = now;
-					return;
-				}
-				if (now - _edgeSince < TimeSpan.FromMilliseconds(600)
-					|| now - _lastEdgeSwitch < TimeSpan.FromMilliseconds(500))
-					return;
-				_edgeSince = now; // next switch needs a fresh dwell
-				if (OnEdgeHover(direction))
-				{
-					_lastEdgeSwitch = now;
-					_switchedBoxDuringDrag = true;
-					_hover = null; // old cells are gone
-					TouchFeedback.Click(); // haptic on box switch
-					PositionFloating();
-					UpdateHover(); // re-hit-test against the new box
-				}
-			});
-		}
-	}
-
-	/// <summary>-1 = prev-box zone, +1 = next-box zone, 0 = neither.</summary>
-	private int EdgeDirection(Point point)
-	{
-		double width = Container.Width;
-		if (width <= 0)
-			return 0;
-		// Left/right edges of the grid (prev/next), any height.
-		// Wide 56pt zones so they are easy to hit and hold.
-		const double edge = 20;
-		if (point.X <= edge)
-			return -1;
-		if (point.X >= width - edge)
-			return 1;
-		// Up over the pinned box-title area (‹ left, title center,
-		// › right): left half = previous box, right half = next box.
-		// Y is relative to the grid, so Y < 10 (at/above the grid's
-		// top edge, toward the title row) already counts — no need
-		// to push far up over the title itself.
-		if (point.Y < 150)
-			return point.X < width / 2 ? -1 : 1;
-		return 0;
-	}
-
-	private void HideCrossBoxHint()
-	{
-		foreach (var view in _dragHintViews)
-			Overlay.Remove(view);
-		_dragHintViews.Clear();
-		_leftEdgeHint = null;
-		_rightEdgeHint = null;
-		_dragHintLabel = null;
 	}
 
 	private void PositionFloating()
@@ -3530,12 +2675,9 @@ internal sealed class SlotDragController
 
 	private void EndDrag(bool commit)
 	{
-		_edgeTimer?.Cancel();
-		_edgeDirection = 0;
 		var source = _pressSlot;
 		var hover = _hover;
 		_dragging = false;
-		_carried = false;
 		_pressed = false;
 		_timer?.Cancel();
 		// The tap recognizer fires on release; swallow it after a drag.
@@ -3545,7 +2687,6 @@ internal sealed class SlotDragController
 			Overlay.Remove(_floating);
 			_floating = null;
 		}
-		HideCrossBoxHint();
 		if (_pressCell is not null)
 		{
 			_pressCell.Opacity = 1;
@@ -3554,8 +2695,6 @@ internal sealed class SlotDragController
 		}
 		if (hover is { } h && h != source && FindCell(h) is { } hoverCell)
 			RestoreVisual(hoverCell, h);
-		bool switchedBox = _switchedBoxDuringDrag;
-		_switchedBoxDuringDrag = false;
 		_hover = null;
 		_pressSlot = null;
 		_pressCell = null;
@@ -3564,14 +2703,6 @@ internal sealed class SlotDragController
 		{
 			TouchFeedback.Click(); // haptic on drop
 			OnSwap(from, to);
-		}
-		else if (commit && switchedBox && hover is null
-			&& source is { } dropped && OnDropNoTarget is not null)
-		{
-			// Released over the title/edge after switching boxes:
-			// drop into the now-visible box instead of cancelling.
-			TouchFeedback.Click();
-			OnDropNoTarget(dropped);
 		}
 	}
 }
