@@ -1108,7 +1108,7 @@ public sealed class BoxOverviewPage : ContentPage
 		}
 		if (full)
 		{
-			// Full: closed cube, top / left / right faces.
+			// Full: closed cube (top / left / right faces).
 			grid.Add(Poly("#7AC74F", new Point(28, 4), new Point(48, 14), new Point(28, 24), new Point(8, 14)));
 			grid.Add(Poly("#2E9E4F", new Point(8, 14), new Point(28, 24), new Point(28, 48), new Point(8, 38)));
 			grid.Add(Poly("#1E7A34", new Point(28, 24), new Point(48, 14), new Point(48, 38), new Point(28, 48)));
