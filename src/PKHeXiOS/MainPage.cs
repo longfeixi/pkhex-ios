@@ -168,10 +168,7 @@ public sealed class BoxesView : ContentView
 	// Box selector （‹ 盒子 X/N ▾ ›) pinned between the header and the
 	// scroll area, so the box title is always visible/tappable.
 	private readonly ContentView _selectorHost = new();
-	// Drag visual overlay spanning the main screen (in-box drag
-	// only; no floating carry / cross-box since v0.3.5).
 	private readonly Grid _rootGrid = new();
-	private readonly AbsoluteLayout _dragOverlay = new() { InputTransparent = true };
 
 	public BoxesView(Page page)
 	{
@@ -228,8 +225,6 @@ public sealed class BoxesView : ContentView
 		root.Add(header, 0, 0);
 		root.Add(_selectorHost, 0, 1);
 		root.Add(_scroll, 0, 2);
-		Grid.SetRowSpan(_dragOverlay, 3);
-		root.Add(_dragOverlay, 0, 0);
 		Content = root;
 		Refresh();
 	}
@@ -345,7 +340,8 @@ public sealed class BoxesView : ContentView
 			_layout.Add(_moveHint);
 		}
 
-		// 6-column sprite grid + drag overlay (floating sprite follows finger).
+		// 6-column sprite grid. No floating sprite / overlay (v0.3.6):
+		// long-press drag swaps in-box with hover highlight only.
 		int columns = sav.BoxSlotCount % 6 == 0 ? 6 : 5;
 		int rows = (int)Math.Ceiling(sav.BoxSlotCount / (double)columns);
 		var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
@@ -361,13 +357,8 @@ public sealed class BoxesView : ContentView
 		_controller = new SlotDragController
 		{
 			Container = _rootGrid,
-			Overlay = _dragOverlay,
 			Targets = () => _cellList,
 			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
-			FloatingSize = 64,
-			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
-				? BadgeIcons.BadgedSprite(pk, 64)
-				: new BoxView { WidthRequest = 64, HeightRequest = 64, Color = Colors.Transparent },
 			OnTap = slot => { _ = OnCellTapped(slot); },
 			OnDoubleTap = slot => { _ = OnCellDoubleTapped(slot); },
 			OnSwap = (source, target) =>
@@ -1213,21 +1204,14 @@ public sealed class PartyView : ContentView
 		}
 
 		var partyList = new VerticalStackLayout { Spacing = 8 };
-		var overlay = new AbsoluteLayout { InputTransparent = true };
 		var host = new Grid();
 		host.Add(partyList);
-		host.Add(overlay);
 
 		_controller = new SlotDragController
 		{
 			Container = host,
-			Overlay = overlay,
 			Targets = () => _rowList,
 			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
-			FloatingSize = Ui.PartySpriteSize,
-			FloatingContent = slot => SaveSession.SafeGetSlot(slot) is { } pk
-				? BadgeIcons.BadgedSprite(pk, Ui.PartySpriteSize, isParty: true)
-				: new BoxView { WidthRequest = Ui.PartySpriteSize, HeightRequest = Ui.PartySpriteSize, Color = Colors.Transparent },
 			OnTap = slot =>
 			{
 				if (SaveSession.SafeGetSlot(slot) is null)
@@ -2350,7 +2334,7 @@ internal static class BadgeIcons
 /// (box grid cells or party rows). MAUI has no built-in long-press, so it
 /// is timer-based: PointerPressed starts a 450ms timer, early movement
 /// (scroll intent) cancels it, PanGestureRecognizer tracks the drag.
-/// While dragging, a floating sprite follows the finger, the hovered
+/// While dragging (no floating sprite), the hovered
 /// target slot is highlighted, and haptics fire on lift, on every
 /// hover-target change, and on drop. Cell bounds and pointer positions
 /// are both in Container coordinates (the grid/list sits at its origin).
@@ -2358,18 +2342,14 @@ internal static class BadgeIcons
 internal sealed class SlotDragController
 {
 	public required View Container { get; init; }
-	public required AbsoluteLayout Overlay { get; init; }
 	public required Func<IReadOnlyList<(SlotRef Slot, Border Cell)>> Targets { get; init; }
 	public required Func<SlotRef, bool> CanDrag { get; init; }
-	public required Func<SlotRef, View> FloatingContent { get; init; }
 	public required Action<SlotRef> OnTap { get; init; }
 	public required Action<SlotRef> OnDoubleTap { get; init; }
 	public required Action<SlotRef, SlotRef> OnSwap { get; init; }
 	public required Action<Border, SlotRef> RestoreVisual { get; init; }
 	public Action? OnLift { get; init; }
 	public Action? OnDragEnd { get; init; }
-	/// <summary>Floating sprite size; must match FloatingContent's size.</summary>
-	public double FloatingSize { get; init; } = 64;
 
 	private const int LongPressMs = 450;
 	private const double MoveCancelThreshold = 14;
@@ -2383,7 +2363,6 @@ internal sealed class SlotDragController
 	private bool _panRunning;
 	private bool _dragging;
 	private SlotRef? _hover;
-	private View? _floating;
 	private CancellationTokenSource? _timer;
 	private DateTime _suppressTapUntil = DateTime.MinValue;
 
@@ -2464,8 +2443,7 @@ internal sealed class SlotDragController
 		}
 		// Backup tracking while dragging (pan is primary; pointer
 		// moved keeps hover/floating current if pan updates pause,
-		// e.g. holding over the pinned title area).
-		PositionFloating();
+		// e.g. holding still).
 		UpdateHover();
 	}
 
@@ -2577,7 +2555,6 @@ internal sealed class SlotDragController
 			}
 			return;
 		}
-		PositionFloating();
 		UpdateHover();
 	}
 
@@ -2589,33 +2566,18 @@ internal sealed class SlotDragController
 		OnLift?.Invoke();
 		if (_pressCell is not null)
 			_pressCell.Opacity = 0.35;
-		// No overlay mask/hint zones: only the floating Pokémon
-		// sprite is shown. Full-screen hint views in the overlay
-		// corrupted the root grid layout on device (header pushed
-		// mid-screen, cells off-screen, swap impossible).
-		_floating = FloatingContent(slot);
-		_floating.Opacity = 0.9;
-		_floating.InputTransparent = true;
-		Overlay.Add(_floating);
-		PositionFloating();
+		// No floating sprite / overlay at all (user: 不用浮起).
+		// The overlay in the root grid shifted the whole layout on
+		// long-press; drag feedback is source dim + hover highlight.
 		HighlightHover();
 	}
 
-	private void PositionFloating()
-	{
-		if (_floating is null)
-			return;
-		AbsoluteLayout.SetLayoutBounds(_floating, new Rect(
-			_currentPoint.X - FloatingSize / 2,
-			_currentPoint.Y - FloatingSize / 2,
-			FloatingSize, FloatingSize));
-	}
 
 	/// <summary>
 	/// Cell bounds in Container coordinates (walk parents, subtract
 	/// ScrollView offsets). Container may be the whole main screen
 	/// while cells live inside the scrolled grid — using raw cell
-	/// X/Y there was the drag disorder (floating/hover offset from
+	/// X/Y there was the drag disorder (hover offset from
 	/// the finger by the header + scroll amount).
 	/// </summary>
 	private Rect BoundsInContainer(VisualElement view)
@@ -2693,11 +2655,6 @@ internal sealed class SlotDragController
 		_timer?.Cancel();
 		// The tap recognizer fires on release; swallow it after a drag.
 		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
-		if (_floating is not null)
-		{
-			Overlay.Remove(_floating);
-			_floating = null;
-		}
 		if (_pressCell is not null)
 		{
 			_pressCell.Opacity = 1;
