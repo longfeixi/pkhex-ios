@@ -69,7 +69,7 @@ public sealed class EditPage : ContentPage
 		headerRow.Add(_headerSprite);
 		headerRow.Add(headerTexts);
 		var header = Ui.CardView(headerRow, 12);
-		header.Margin = new Thickness(16, 96, 16, 0);
+		header.Margin = new Thickness(16, 10, 16, 0);
 		// Swipe the Pokémon card to switch within the same box/party:
 		// right swipe = next, left swipe = previous (empty slots skipped).
 		foreach (var dir in new[] { SwipeDirection.Right, SwipeDirection.Left })
@@ -78,6 +78,22 @@ public sealed class EditPage : ContentPage
 			swipe.Swiped += (_, e) => SwitchSlot(e.Direction == SwipeDirection.Right ? 1 : -1);
 			header.GestureRecognizers.Add(swipe);
 		}
+#if IOS
+		// Native recognizers on the card view: MAUI swipe on a Border is
+		// swallowed by its children, so it never fired on device.
+		header.HandlerChanged += (_, _) =>
+		{
+			try
+			{
+				if (header.Handler?.PlatformView is UIView hv && hv.GestureRecognizers?.OfType<UISwipeGestureRecognizer>().Any() != true)
+				{
+					var right = new UISwipeGestureRecognizer(() => SwitchSlot(1)) { Direction = UISwipeGestureRecognizerDirection.Right };
+					var left = new UISwipeGestureRecognizer(() => SwitchSlot(-1)) { Direction = UISwipeGestureRecognizerDirection.Left };
+					hv.AddGestureRecognizer(right); hv.AddGestureRecognizer(left);
+				}
+			} catch { }
+		};
+#endif
 
 		var cancel = Ui.Button("取消");
 		cancel.Clicked += async (_, _) => await Navigation.PopAsync();
@@ -177,9 +193,17 @@ public sealed class EditPage : ContentPage
 	{
 		try
 		{
+			// MAUI Page handler PlatformView is a UIViewController, not a
+			// UIView — the old cast always failed, so pop stayed enabled.
+			if (Handler?.PlatformView is UIViewController vc)
+				return vc.NavigationController ?? vc as UINavigationController;
 			if (Handler?.PlatformView is UIView view)
-				return view.Window?.RootViewController as UINavigationController
-					?? view.Window?.RootViewController?.PresentedViewController as UINavigationController;
+			{
+				for (var v = view; v is not null; v = v.Superview)
+					if (v.NextResponder is UIViewController c && c.NavigationController is { } n) return n;
+				var root = view.Window?.RootViewController;
+				return root as UINavigationController ?? root?.PresentedViewController as UINavigationController;
+			}
 		}
 		catch { }
 		return null;
