@@ -12,15 +12,49 @@ namespace PKHeXiOS;
 /// </summary>
 public static class Ui
 {
-	public static readonly Color Accent = Color.FromArgb("#EE4250");
+	public static Color Accent => ThemeAccent;
+	public static string ThemeKey
+	{
+		get
+		{
+			try
+			{
+				return SaveSession.Save?.Version switch
+				{
+					GameVersion.ZA => "za",
+					GameVersion.SL or GameVersion.VL => "sv",
+					GameVersion.SW or GameVersion.SH => "swsh",
+					GameVersion.BD or GameVersion.SP => "bdsp",
+					GameVersion.PLA => "pla",
+					_ => "sv",
+				};
+			}
+			catch { return "sv"; }
+		}
+	}
+	public static Color ThemeAccent => ThemeKey switch
+	{
+		"za" => Color.FromArgb("#159A63"),
+		"pla" => Color.FromArgb("#A63A32"),
+		_ => Color.FromArgb("#E63B47"),
+	};
+	public static ImageSource ThemeBackground() => ImageSource.FromStream(() =>
+		new MemoryStream(Convert.FromBase64String(ThemeKey switch
+		{
+			"za" => ThemeImages.Za,
+			"swsh" => ThemeImages.Swsh,
+			"bdsp" => ThemeImages.Bdsp,
+			"pla" => ThemeImages.Pla,
+			_ => ThemeImages.Sv,
+		})));
 	public static readonly Color Blue = Color.FromArgb("#007AFF");
 	public static readonly Color Green = Color.FromArgb("#34C759");
 	public static readonly Color Gold = Color.FromArgb("#F5A600");
 
 	// Light / dark pairs
 	public static readonly (Color Light, Color Dark) Bg = (Color.FromArgb("#F4F6FA"), Color.FromArgb("#0F1420"));
-	public static readonly (Color Light, Color Dark) Card = (Colors.White, Color.FromArgb("#1A2233"));
-	public static readonly (Color Light, Color Dark) Card2 = (Color.FromArgb("#EEF1F7"), Color.FromArgb("#212B40"));
+	public static readonly (Color Light, Color Dark) Card = (Color.FromArgb("#C7FFFFFF"), Color.FromArgb("#C71A2233"));
+	public static readonly (Color Light, Color Dark) Card2 = (Color.FromArgb("#A6EEF1F7"), Color.FromArgb("#A6212B40"));
 	public static readonly (Color Light, Color Dark) Line = (Color.FromArgb("#DEE4EE"), Color.FromArgb("#34415C"));
 	public static readonly (Color Light, Color Dark) Text = (Color.FromArgb("#181E2C"), Color.FromArgb("#F0F4FF"));
 	public static readonly (Color Light, Color Dark) Sub = (Color.FromArgb("#6E7890"), Color.FromArgb("#96A3BE"));
@@ -71,7 +105,7 @@ public static class Ui
 		var button = new Button
 		{
 			Text = text,
-			CornerRadius = small ? 8 : 12,
+			CornerRadius = small ? 20 : 16,
 			Padding = small ? new Thickness(10, 6) : new Thickness(14, 10),
 			FontSize = small ? 14 : 16,
 			FontAttributes = FontAttributes.Bold,
@@ -160,7 +194,7 @@ public static class Ui
 		var chip = new Button
 		{
 			Text = text,
-			CornerRadius = 10,
+			CornerRadius = 18,
 			Padding = new Thickness(12, 7),
 			FontSize = 14,
 			FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None,
@@ -185,7 +219,10 @@ public static class Ui
 	};
 
 	public static void ApplyPageTheme(ContentPage page)
-		=> page.Themed(VisualElement.BackgroundColorProperty, Bg);
+	{
+		page.Themed(VisualElement.BackgroundColorProperty, Bg);
+		try { page.BackgroundImageSource = ThemeBackground(); } catch { }
+	}
 
 	public static void Haptic()
 	{
