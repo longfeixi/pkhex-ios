@@ -2270,27 +2270,17 @@ public sealed class PokedexEditorPage : ContentPage
 }
 
 /// <summary>
-/// 插件： AutoMod-style 一键自动合法 (slot picker → Names.AutoLegalize),
-/// TeraFinder-like SV raid seed list + exact seed generation, and
-/// SeedFinder-like seed scan / per-Pokémon seed info. Limits are
-/// stated in-page: PKHeX.Core does not expose the full raid table
-/// publicly, so seed scans are per-species.
+/// 插件： AutoMod-style 一键自动合法 (slot picker → Names.AutoLegalize).
 /// </summary>
 public sealed class PluginsPage : ContentPage
 {
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
-	private readonly Entry _seedEntry;
-	private readonly Entry _speciesEntry;
 	private readonly Label _result;
-	private bool _scanShiny;
-	private int _scanMinPerfect = 4;
 
 	public PluginsPage()
 	{
 		Title = "插件";
 		Ui.ApplyPageTheme(this);
-		_seedEntry = Ui.Entry("", "种子（十六进制，如 1A2B3C4D）");
-		_speciesEntry = Ui.Entry("", "种类名 / 编号，如 皮卡丘、25");
 		_result = Ui.Label("", 13, color: Ui.Sub);
 		_result.LineBreakMode = LineBreakMode.WordWrap;
 		Content = new ScrollView { Content = _layout };
@@ -2330,152 +2320,9 @@ public sealed class PluginsPage : ContentPage
 		};
 		_layout.Add(autoButton);
 
-		// ---- Seed info ----
-		var seedInfoButton = Ui.Button("查看宝可梦种子信息", small: true);
-		seedInfoButton.Clicked += async (_, _) =>
-		{
-			await Navigation.PushAsync(new SlotPickerPage("选择宝可梦", 0, slot =>
-			{
-				var pk = SaveSession.SafeGetSlot(slot);
-				if (pk is not null)
-					_result.Text = string.Join("\n", Names.SeedInfoLines(pk));
-				return Task.CompletedTask;
-			}, slotEnabled: pk => pk is not null, confirmOverwrite: false,
-				hint: "点一只宝可梦查看 PID/EC/种子信息。"));
-		};
-		_layout.Add(seedInfoButton);
-
-		// ---- TeraFinder ----
-		_layout.Add(Ui.Label("太晶团战（TeraFinder 式）", 17, bold: true));
-		var raids = Names.ListTeraRaids(Sav);
-		if (Sav is SAV9SV)
-		{
-			_layout.Add(Ui.Label($"当前存档团战水晶 {raids.Count} 个（点一个填入种子）：", 13, color: Ui.Sub));
-			foreach (var raid in raids.Take(30))
-			{
-				var captured = raid;
-				_layout.Add(Ui.ValueRow(
-					$"{raid.Map} #{raid.Index + 1} · {raid.Content}",
-					$"种子 {raid.Seed:X8}", () =>
-					{
-						_seedEntry.Text = captured.Seed.ToString("X8");
-						Ui.Haptic();
-						return Task.CompletedTask;
-					}));
-			}
-			if (raids.Count > 30)
-				_layout.Add(Ui.Label($"只显示前 30 个，共 {raids.Count} 个。", 12, color: Ui.Sub));
-		}
-		else
-		{
-			_layout.Add(Ui.Label("当前存档不是朱/紫，没有太晶团战水晶列表；仍可用下方种子生成/扫描（按朱/紫数据）。", 13, color: Ui.Sub));
-		}
-		_layout.Add(_speciesEntry);
-		_layout.Add(_seedEntry);
-		var teraButton = Ui.Button("按种子生成团战宝可梦", primary: true);
-		teraButton.Clicked += async (_, _) => await GenerateTeraAsync();
-		_layout.Add(teraButton);
-
-		// ---- SeedFinder ----
-		_layout.Add(Ui.Label("种子扫描（SeedFinder 式）", 17, bold: true));
-		var shinySwitch = new Switch { IsToggled = _scanShiny, OnColor = Ui.Accent };
-		shinySwitch.Toggled += (_, e) => _scanShiny = e.Value;
-		_layout.Add(Ui.Row("只找闪光", shinySwitch));
-		var perfectRow = new HorizontalStackLayout { Spacing = 8 };
-		perfectRow.Add(Ui.Label("最少满个体", 14, color: Ui.Sub));
-		for (int n = 0; n <= 6; n++)
-		{
-			int captured = n;
-			var chip = Ui.Chip(n.ToString(), _scanMinPerfect == n);
-			chip.Clicked += (_, _) =>
-			{
-				_scanMinPerfect = captured;
-				Refresh();
-			};
-			perfectRow.Add(chip);
-		}
-		_layout.Add(perfectRow);
-		var scanButton = Ui.Button("从种子开始扫描 20000 个", small: true);
-		scanButton.Clicked += async (_, _) =>
-		{
-			var species = ResolveSpecies();
-			if (species == 0)
-			{
-				await DisplayAlert("种子扫描", "先输入种类名或编号。", "好");
-				return;
-			}
-			uint start = ParseSeed();
-			scanButton.IsEnabled = false;
-			_result.Text = "扫描中…";
-			var lines = await Task.Run(() => Names.SearchTeraSeeds(
-				species, Sav, start, 20000, _scanShiny, _scanMinPerfect));
-			_result.Text = string.Join("\n", lines);
-			scanButton.IsEnabled = true;
-		};
-		_layout.Add(scanButton);
-
 		_layout.Add(Ui.CardView(_result, 12));
-		var limits = Ui.Label("限制说明：桌面 TeraFinder/SeedFinder 的全地图团战表与奖励表在 PKHeX.Core 中未公开，这里按种类查团战相遇并用种子精确生成（个体/性格/闪光/太晶属性与游戏一致），种子扫描为单种类范围扫描。AutoMod 为尽力修复，不保证所有非法来源都能完全合法。", 12, color: Ui.Sub);
+		var limits = Ui.Label("限制说明：AutoMod 为尽力修复，不保证所有非法来源都能完全合法。", 12, color: Ui.Sub);
 		limits.LineBreakMode = LineBreakMode.WordWrap;
 		_layout.Add(limits);
-	}
-
-	private ushort ResolveSpecies()
-	{
-		var query = (_speciesEntry.Text ?? "").Trim();
-		if (query.Length == 0)
-			return 0;
-		if (ushort.TryParse(query, out var id) && id >= 1)
-			return id;
-		return Names.SpeciesSuggestions(query, 1).FirstOrDefault();
-	}
-
-	private uint ParseSeed()
-	{
-		var text = (_seedEntry.Text ?? "").Trim();
-		if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-			text = text[2..];
-		return uint.TryParse(text, System.Globalization.NumberStyles.HexNumber,
-			System.Globalization.CultureInfo.InvariantCulture, out var seed) ? seed : 0;
-	}
-
-	private async Task GenerateTeraAsync()
-	{
-		var species = ResolveSpecies();
-		if (species == 0)
-		{
-			await DisplayAlert("太晶团战", "先输入种类名或编号。", "好");
-			return;
-		}
-		uint seed = ParseSeed();
-		_result.Text = "查找团战相遇…";
-		var encounters = await Task.Run(() => Names.FindTeraEncounters(species));
-		// Prefer encounters this seed can actually roll.
-		var matching = encounters.Where(e =>
-		{
-			try { return e.CanBeEncountered(seed); }
-			catch { return false; }
-		}).ToList();
-		var choices = matching.Count > 0 ? matching : encounters;
-		if (choices.Count == 0)
-		{
-			_result.Text = $"{Names.Species(species)} 没有太晶团战相遇数据。";
-			return;
-		}
-		_result.Text = matching.Count > 0
-			? $"种子 {seed:X8} 可刷出 {matching.Count} 种团战档位，选一个生成。"
-			: $"种子 {seed:X8} 与该种类的团战档位不匹配（星级/权重），仍可按所选档位生成预览。";
-		var items = choices.Select((e, i) => new PickerItem(i,
-			Names.TeraEncounterLabel(e),
-			string.Join(" / ", new[] { e.Moves.Move1, e.Moves.Move2, e.Moves.Move3, e.Moves.Move4 }
-				.Where(m => m != 0).Select(Names.Move)),
-			Species: species)).ToList();
-		await Navigation.PushAsync(new PickerPage("选择团战档位", items, async picked =>
-		{
-			var enc = choices[picked.Id];
-			var pk = await Task.Run(() => Names.GenerateTeraFromSeed(enc, Sav, seed));
-			_result.Text = string.Join("\n", Names.SeedInfoLines(pk));
-			await Flows.EditNewAsync(this, pk);
-		}));
 	}
 }
