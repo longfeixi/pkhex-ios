@@ -847,7 +847,7 @@ Console.WriteLine("  v0.2.6 checks done");
 Console.WriteLine("  v0.2.7 checks done");
 
 
-// v0.3.1: dex complete writes, HOME Volcanion, AutoLegalize, tera seed search
+// v0.3.1: dex complete writes, HOME Volcanion, AutoLegalize
 {
     var zaSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
     var msg = Names.CompleteDex(zaSav, true);
@@ -869,9 +869,62 @@ Console.WriteLine("  v0.2.7 checks done");
         Console.WriteLine($"  Volcanion legal={laV.Valid} issues={laV.Results.Count(r=>!r.Valid)}");
         foreach (var r in laV.Results.Where(r=>!r.Valid)) Console.WriteLine($"    {r.Identifier}: {r.Result}");
     }
-    var seeds = Names.SearchTeraSeeds(25, svSav2, 0, 2000, false, 0);
-    Console.WriteLine($"  tera seed search rows={seeds.Count}");
 }
 Console.WriteLine("  v0.3.1 checks done");
+
+// v0.3.2: per-game dex completion counts, whole-box swap, move-to-box
+{
+    // ZA dex total is the ZA dex (DexSpecies), not the national ~1000.
+    var zaDex = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var dexBefore = Names.DexCompletion(zaDex);
+    Console.WriteLine($"  DexCompletion ZA before: seen={dexBefore.Seen} caught={dexBefore.Caught} total={dexBefore.Total} dexSpecies={Names.DexSpecies(zaDex).Count}");
+    Check(dexBefore.Total == Names.DexSpecies(zaDex).Count,
+        "ZA dex completion total == DexSpecies count");
+    Check(dexBefore.Total > 0 && dexBefore.Total < 1000,
+        $"ZA dex completion total < 1000 ({dexBefore.Total})");
+    Names.CompleteDex(zaDex, false);
+    var dexAfter = Names.DexCompletion(zaDex);
+    Console.WriteLine($"  DexCompletion ZA after CompleteDex: seen={dexAfter.Seen} caught={dexAfter.Caught} total={dexAfter.Total}");
+    Check(dexAfter.Seen == dexAfter.Total, "ZA dex Seen == Total after CompleteDex");
+
+    // SwapBoxes swaps species between two boxes.
+    var boxSav = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    Check(boxSav.BoxCount >= 3, $"box test save has >=3 boxes ({boxSav.BoxCount})");
+    PKM MakeBoxPk(ushort species)
+    {
+        var p = boxSav.BlankPKM;
+        p.Species = species;
+        p.CurrentLevel = 50;
+        p.RefreshChecksum();
+        return p;
+    }
+    boxSav.SetBoxSlotAtIndex(MakeBoxPk(25), 0, 0, EntityImportSettings.SlotTransition);
+    boxSav.SetBoxSlotAtIndex(MakeBoxPk(133), 1, 0, EntityImportSettings.SlotTransition);
+    Names.SwapBoxes(boxSav, 0, 1);
+    Check(boxSav.GetBoxSlotAtIndex(0, 0).Species == 133
+        && boxSav.GetBoxSlotAtIndex(1, 0).Species == 25,
+        "SwapBoxes swaps species between boxes");
+
+    // MoveBoxSlotToBox: moves to first empty slot, clears source.
+    var moveError = Names.MoveBoxSlotToBox(boxSav, 0, 0, 1);
+    Check(moveError is null, $"MoveBoxSlotToBox success returns null ({moveError})");
+    Check(boxSav.GetBoxSlotAtIndex(0, 0).Species == 0
+        && boxSav.GetBoxSlotAtIndex(1, 1).Species == 133
+        && boxSav.GetBoxSlotAtIndex(1, 0).Species == 25,
+        "MoveBoxSlotToBox moved to first empty slot and cleared source");
+
+    // Full target box: error, source untouched. Same-box/empty too.
+    for (int slot = 0; slot < boxSav.BoxSlotCount; slot++)
+        boxSav.SetBoxSlotAtIndex(MakeBoxPk(25), 2, slot, EntityImportSettings.SlotTransition);
+    var fullError = Names.MoveBoxSlotToBox(boxSav, 1, 0, 2);
+    Console.WriteLine($"  MoveBoxSlotToBox full-box error: {fullError}");
+    Check(fullError is not null && boxSav.GetBoxSlotAtIndex(1, 0).Species == 25,
+        "MoveBoxSlotToBox full target box errors and keeps source");
+    Check(Names.MoveBoxSlotToBox(boxSav, 1, 0, 1) is not null,
+        "MoveBoxSlotToBox same box errors");
+    Check(Names.MoveBoxSlotToBox(boxSav, 0, 0, 1) is not null,
+        "MoveBoxSlotToBox empty source errors");
+}
+Console.WriteLine("  v0.3.2 checks done");
 
 Console.WriteLine("ALL SMOKE TESTS PASSED");
