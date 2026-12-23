@@ -1,4 +1,5 @@
 using Microsoft.Maui.ApplicationModel.DataTransfer;
+using Microsoft.Maui.Graphics;
 using PKHeX.Core;
 
 namespace PKHeXiOS;
@@ -291,6 +292,26 @@ public sealed class DatabaseView : ContentView
 		reset.Clicked += (_, _) => ResetState();
 		titleRow.Add(reset, 1, 0);
 		layout.Add(titleRow);
+		// 图鉴编辑 / 插件入口 (also reachable as PokedexEditorPage /
+		// PluginsPage for the settings page to push directly).
+		var toolRow = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var dexButton = Ui.Button("图鉴编辑", small: true);
+		dexButton.Clicked += async (_, _) =>
+			await _page.Navigation.PushAsync(new PokedexEditorPage());
+		toolRow.Add(dexButton, 0, 0);
+		var pluginButton = Ui.Button("插件", small: true);
+		pluginButton.Clicked += async (_, _) =>
+			await _page.Navigation.PushAsync(new PluginsPage());
+		toolRow.Add(pluginButton, 1, 0);
+		layout.Add(toolRow);
 		layout.Add(_tabs);
 		// 查询条件 prominent at the very top (above search + results):
 		// full-width primary button so it can't be missed.
@@ -482,9 +503,9 @@ public sealed class DatabaseView : ContentView
 			{
 				try
 				{
-					var pk = captured.ConvertToPKM(SaveSession.EnsureLoaded());
-					Names.ApplyEncounterAlpha(pk, captured);
-					Names.ApplyLegalPlusFlags(pk);
+					// Full legal fixups: alpha/plus/fateful/tracker/ribbons/marks
+					// (+ HOME shiny Volcanion data), not just alpha+plus.
+					var pk = Names.GenerateLegal(captured, SaveSession.EnsureLoaded());
 					await Flows.EditNewAsync(_page, pk);
 				}
 				catch (Exception ex)
@@ -519,9 +540,9 @@ public sealed class DatabaseView : ContentView
 			{
 				try
 				{
-					var pk = captured.ConvertToPKM(SaveSession.EnsureLoaded());
-					Names.ApplyEncounterAlpha(pk, captured);
-					Names.ApplyLegalPlusFlags(pk);
+					// Full legal fixups: alpha/plus/fateful/tracker/ribbons/marks
+					// (+ HOME shiny Volcanion data), not just alpha+plus.
+					var pk = Names.GenerateLegal(captured, SaveSession.EnsureLoaded());
 					await Flows.EditNewAsync(_page, pk);
 				}
 				catch (Exception ex)
@@ -757,6 +778,8 @@ public sealed class BagView : ContentView
 	private InventoryType _pouch = InventoryType.Items;
 	private bool _showDonuts;
 	private int _donutIndex;
+	private int _donutFilter; // 0 all, 1 occupied, 2 empty
+	private int _donutShown = 30;
 	private bool _initialized;
 	private List<int> _filteredSlots = [];
 	private int _shownCount;
@@ -1398,10 +1421,10 @@ public sealed class BagView : ContentView
 		int donutCount = 0;
 		for (int i = 0; i < DonutPocket9a.MaxCount; i++)
 		{
-			if (za.Donuts.GetDonut(i).MillisecondsSince1970 != 0)
+			if (Names.DonutIsOccupied(za.Donuts.GetDonut(i)))
 				donutCount++;
 		}
-		_list.Add(Ui.Label("Z-A 甜甜圈（存档级，立即生效）", 18, bold: true));
+		_list.Add(Ui.Label("Z-A 甜甜圈编辑器（存档级，立即生效）", 18, bold: true));
 		_list.Add(Ui.Row("甜甜圈数量", Ui.Label($"{donutCount} / {DonutPocket9a.MaxCount}", 15)));
 
 		async Task ConfirmDonuts(string title, string message, Action action)
@@ -1421,7 +1444,8 @@ public sealed class BagView : ContentView
 			}
 		}
 
-		var donutButtons = new Grid
+		// ---- 批量操作 ----
+		var batch1 = new Grid
 		{
 			ColumnDefinitions =
 			{
@@ -1439,48 +1463,141 @@ public sealed class BagView : ContentView
 		randomDonuts.Clicked += async (_, _) => await ConfirmDonuts("随机 Lv3 甜甜圈",
 			"将甜甜圈口袋全部填为随机 Lv3 口味（覆盖现有甜甜圈）。",
 			() => za.Donuts.SetAllRandomLv3());
-		var clearDonuts = Ui.Button("清空甜甜圈", small: true);
-		clearDonuts.Clicked += async (_, _) => await ConfirmDonuts("清空甜甜圈",
+		var clearDonuts = Ui.Button("清空全部", small: true);
+		clearDonuts.Clicked += async (_, _) => await ConfirmDonuts("清空全部甜甜圈",
 			"清空全部甜甜圈。",
 			() =>
 			{
 				for (int i = 0; i < DonutPocket9a.MaxCount; i++)
 					za.Donuts.GetDonut(i).Clear();
 			});
-		donutButtons.Add(shinyDonuts, 0, 0);
-		donutButtons.Add(randomDonuts, 1, 0);
-		donutButtons.Add(clearDonuts, 2, 0);
-		_list.Add(donutButtons);
+		batch1.Add(shinyDonuts, 0, 0);
+		batch1.Add(randomDonuts, 1, 0);
+		batch1.Add(clearDonuts, 2, 0);
+		_list.Add(batch1);
 
-		// ---- 定做 (custom donut data) ----
+		var batch2 = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var compress = Ui.Button("整理（去除空位）", small: true);
+		compress.Clicked += async (_, _) => await ConfirmDonuts("整理甜甜圈",
+			"把已有甜甜圈移到前面，空位排到最后。",
+			() =>
+			{
+				// Own compress: DonutPocket9a.Compress keys off
+				// Donut9a.IsEmpty, whose definition is inverted in
+				// this Core version, so it would drop occupied slots.
+				var kept = new List<byte[]>();
+				for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+				{
+					var d = za.Donuts.GetDonut(i);
+					if (Names.DonutIsOccupied(d))
+						kept.Add(Names.DonutToBytes(d));
+				}
+				for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+				{
+					var d = za.Donuts.GetDonut(i);
+					if (i < kept.Count)
+						kept[i].CopyTo(d.Data);
+					else
+						d.Clear();
+				}
+				_donutIndex = 0;
+			});
+		var exportAll = Ui.Button("导出全部", small: true);
+		exportAll.Clicked += async (_, _) => await ExportDonutsAsync(za, all: true);
+		var importDonuts = Ui.Button("导入甜甜圈", small: true);
+		importDonuts.Clicked += async (_, _) => await ImportDonutsAsync(za);
+		batch2.Add(compress, 0, 0);
+		batch2.Add(exportAll, 1, 0);
+		batch2.Add(importDonuts, 2, 0);
+		_list.Add(batch2);
+
+		// ---- 列表（全部/已有/空位，分页）----
+		var filterRow = new HorizontalStackLayout { Spacing = 8 };
+		string[] filterNames = ["全部", "已有", "空位"];
+		for (int f = 0; f < 3; f++)
+		{
+			int capturedFilter = f;
+			var chip = Ui.Chip(filterNames[f], _donutFilter == f);
+			chip.Clicked += (_, _) =>
+			{
+				_donutFilter = capturedFilter;
+				_donutShown = 30;
+				RefreshList();
+			};
+			filterRow.Add(chip);
+		}
+		_list.Add(filterRow);
+
+		var indices = new List<int>();
+		for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+		{
+			bool occupied = Names.DonutIsOccupied(za.Donuts.GetDonut(i));
+			if (_donutFilter == 1 && !occupied)
+				continue;
+			if (_donutFilter == 2 && occupied)
+				continue;
+			indices.Add(i);
+		}
+		foreach (int i in indices.Take(_donutShown))
+		{
+			int captured = i;
+			var d = za.Donuts.GetDonut(i);
+			var texts = new VerticalStackLayout { Spacing = 1 };
+			texts.Add(Ui.Label($"{(i == _donutIndex ? "✓ " : "")}第 {i + 1} 个", 15, bold: i == _donutIndex));
+			var sub = Ui.Label(Names.DonutSummary(d), 12, color: Ui.Sub);
+			sub.LineBreakMode = LineBreakMode.WordWrap;
+			texts.Add(sub);
+			var card = Ui.CardView(texts, 10);
+			var tap = new TapGestureRecognizer();
+			tap.Tapped += (_, _) =>
+			{
+				_donutIndex = captured;
+				Ui.Haptic();
+				RefreshList();
+			};
+			card.GestureRecognizers.Add(tap);
+			_list.Add(card);
+		}
+		if (indices.Count > _donutShown)
+		{
+			var more = Ui.Button($"加载更多（已显示 {_donutShown} / {indices.Count}）", small: true);
+			more.Clicked += (_, _) =>
+			{
+				_donutShown += 30;
+				RefreshList();
+			};
+			_list.Add(more);
+		}
+
+		// ---- 当前甜甜圈编辑（桌面版式：雷达 + 星级/饱腹/提升 + 口味 + 树果）----
 		_donutIndex = Math.Clamp(_donutIndex, 0, DonutPocket9a.MaxCount - 1);
 		var donut = za.Donuts.GetDonut(_donutIndex);
-		_list.Add(Ui.Label("定做甜甜圈", 16, bold: true));
-		_list.Add(Ui.ValueRow("甜甜圈位置", $"第 {_donutIndex + 1} 个", async () =>
-		{
-			var items = new List<PickerItem>(DonutPocket9a.MaxCount);
-			for (int i = 0; i < DonutPocket9a.MaxCount; i++)
-			{
-				var d = za.Donuts.GetDonut(i);
-				items.Add(new PickerItem(i, $"第 {i + 1} 个",
-					d.MillisecondsSince1970 == 0
-						? "空位"
-						: $"{d.Stars} 星 · {d.Calories} 千卡 · 口味 {d.FlavorCount} 种"));
-			}
-			await _page.Navigation.PushAsync(new PickerPage("选择甜甜圈位置", items, picked =>
-			{
-				_donutIndex = picked.Id;
-				RefreshList();
-				return Task.CompletedTask;
-			}, "搜索编号"));
-		}));
-
-		var summary = donut.MillisecondsSince1970 == 0
-			? "空位：选择口味/树果后即定做写入。"
-			: $"{donut.Stars} 星 · {donut.Calories} 千卡 · 等级提升 +{donut.LevelBoost}";
-		var summaryLabel = Ui.Label(summary, 13, color: Ui.Sub);
+		_list.Add(Ui.Label($"定做甜甜圈 · 第 {_donutIndex + 1} 个", 16, bold: true));
+		var summaryLabel = Ui.Label(Names.DonutIsOccupied(donut)
+			? Names.DonutSummary(donut)
+			: "空位：选择口味/树果后即定做写入。", 13, color: Ui.Sub);
 		summaryLabel.LineBreakMode = LineBreakMode.WordWrap;
 		_list.Add(summaryLabel);
+
+		// 五味雷达图
+		var profile = Names.DonutFlavorProfile(donut);
+		_list.Add(Ui.CardView(new GraphicsView
+		{
+			Drawable = new DonutRadarDrawable(profile),
+			HeightRequest = 250,
+		}, 8));
+		_list.Add(Ui.Label(
+			string.Join(" · ", Names.DonutTasteNames.Select((n, i) => $"{n} {profile[i]}")),
+			13, color: Ui.Sub));
 
 		ulong[] CurrentFlavors() => [donut.Flavor0, donut.Flavor1, donut.Flavor2];
 		ushort[] CurrentBerries() =>
@@ -1491,6 +1608,9 @@ public sealed class BagView : ContentView
 		{
 			try
 			{
+				// 名称树果必须是 8 颗树果之一，否则游戏显示异常。
+				if (berryName == 0 || !berries.Contains(berryName))
+					berryName = berries.FirstOrDefault(b => b != 0);
 				var target = za.Donuts.GetDonut(_donutIndex);
 				Names.ApplyCustomDonut(target, flavors, berries, berryName, spriteIndex);
 				SaveSession.Edited = true;
@@ -1502,6 +1622,36 @@ public sealed class BagView : ContentView
 				_ = _page.DisplayAlert("定做失败", ex.Message, "好");
 			}
 		}
+
+		// 星级 / 饱腹（千卡）/ 等级提升：默认按树果重算，也可手动覆盖。
+		_list.Add(Ui.ValueRow("星级", $"{donut.Stars} 星", async () =>
+		{
+			var items = Enumerable.Range(0, 6)
+				.Select(i => new PickerItem(i, $"{i} 星")).ToList();
+			await _page.Navigation.PushAsync(new PickerPage("选择星级", items, picked =>
+			{
+				var target = za.Donuts.GetDonut(_donutIndex);
+				target.Stars = (byte)picked.Id;
+				EnsureDonutTimestamp(target);
+				SaveSession.Edited = true;
+				RefreshList();
+				return Task.CompletedTask;
+			}));
+		}));
+		_list.Add(DonutNumberRow("饱腹（千卡）", donut.Calories, 0, 9999, v =>
+		{
+			var target = za.Donuts.GetDonut(_donutIndex);
+			target.Calories = (ushort)v;
+			EnsureDonutTimestamp(target);
+			SaveSession.Edited = true;
+		}));
+		_list.Add(DonutNumberRow("等级提升", donut.LevelBoost, 0, 255, v =>
+		{
+			var target = za.Donuts.GetDonut(_donutIndex);
+			target.LevelBoost = (byte)v;
+			EnsureDonutTimestamp(target);
+			SaveSession.Edited = true;
+		}));
 
 		for (int slot = 0; slot < 3; slot++)
 		{
@@ -1529,7 +1679,9 @@ public sealed class BagView : ContentView
 			foreach (var berry in DonutInfo.Berries)
 			{
 				if (items.All(i => i.Id != berry.Item))
-					items.Add(new PickerItem(berry.Item, Names.Item(berry.Item), $"#{berry.Item}", ItemId: berry.Item));
+					items.Add(new PickerItem(berry.Item, Names.Item(berry.Item),
+						$"辣{berry.Spicy} 涩{berry.Fresh} 甜{berry.Sweet} 苦{berry.Bitter} 酸{berry.Sour} · +{berry.Boost}级 · {berry.Calories}千卡",
+						ItemId: berry.Item));
 			}
 			return items;
 		}
@@ -1551,7 +1703,16 @@ public sealed class BagView : ContentView
 				{
 					var berries = CurrentBerries();
 					berries[captured] = (ushort)picked.Id;
-					Apply(CurrentFlavors(), berries, donut.BerryName, donut.Donut);
+					// 样式跟随第一颗树果的甜甜圈图（桌面版行为），名称树果同理。
+					ushort sprite = donut.Donut;
+					ushort nameBerry = donut.BerryName;
+					if (captured == 0 && picked.Id > 0
+						&& DonutInfo.TryGetBerry((ushort)picked.Id, out var detail))
+					{
+						sprite = detail.Donut;
+						nameBerry = (ushort)picked.Id;
+					}
+					Apply(CurrentFlavors(), berries, nameBerry, sprite);
 					return Task.CompletedTask;
 				})),
 				leading: berry > 0 ? Ui.ItemSprite(berry, 32) : null));
@@ -1576,8 +1737,745 @@ public sealed class BagView : ContentView
 			}));
 		}
 
-		var note = Ui.Label("定做修改立即写入存档（星级/热量/等级提升按树果自动重算），导出存档后生效。", 12, color: Ui.Sub);
+		// ---- 当前甜甜圈操作 ----
+		var actions = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+			RowDefinitions =
+			{
+				new RowDefinition(GridLength.Auto),
+				new RowDefinition(GridLength.Auto),
+			},
+			RowSpacing = 8,
+		};
+		var cloneAll = Ui.Button("复制到全部", small: true);
+		cloneAll.Clicked += async (_, _) => await ConfirmDonuts("复制到全部",
+			$"把第 {_donutIndex + 1} 个甜甜圈复制到全部 {DonutPocket9a.MaxCount} 个位置（覆盖）。",
+			() => Names.CloneDonutToRange(za, _donutIndex, 0, DonutPocket9a.MaxCount));
+		actions.Add(cloneAll, 0, 0);
+		var cloneRange = Ui.Button("批量复制…", small: true);
+		cloneRange.Clicked += async (_, _) =>
+		{
+			var starts = Enumerable.Range(0, DonutPocket9a.MaxCount)
+				.Select(i => new PickerItem(i, $"从第 {i + 1} 个开始")).ToList();
+			await _page.Navigation.PushAsync(new PickerPage("批量复制 · 起始位置", starts, async startPick =>
+			{
+				var ends = Enumerable.Range(startPick.Id, DonutPocket9a.MaxCount - startPick.Id)
+					.Select(i => new PickerItem(i, $"到第 {i + 1} 个为止")).ToList();
+				await _page.Navigation.PushAsync(new PickerPage("批量复制 · 结束位置", ends, async endPick =>
+				{
+					await ConfirmDonuts("批量复制",
+						$"把第 {_donutIndex + 1} 个复制到第 {startPick.Id + 1}–{endPick.Id + 1} 个（覆盖）。",
+						() => Names.CloneDonutToRange(za, _donutIndex, startPick.Id, endPick.Id + 1));
+				}, "搜索编号"));
+			}, "搜索编号"));
+		};
+		actions.Add(cloneRange, 1, 0);
+		var resetOne = Ui.Button("重置当前", small: true);
+		resetOne.Clicked += async (_, _) => await ConfirmDonuts("重置当前甜甜圈",
+			$"清空第 {_donutIndex + 1} 个甜甜圈。",
+			() => za.Donuts.GetDonut(_donutIndex).Clear());
+		actions.Add(resetOne, 2, 0);
+		var exportOne = Ui.Button("导出当前", small: true);
+		exportOne.Clicked += async (_, _) => await ExportDonutsAsync(za, all: false);
+		actions.Add(exportOne, 0, 1);
+		var recalc = Ui.Button("按树果重算", small: true);
+		recalc.Clicked += (_, _) =>
+		{
+			var target = za.Donuts.GetDonut(_donutIndex);
+			target.RecalculateDonutStats();
+			EnsureDonutTimestamp(target);
+			SaveSession.Edited = true;
+			RefreshList();
+		};
+		actions.Add(recalc, 1, 1);
+		_list.Add(actions);
+
+		var note = Ui.Label("定做修改立即写入存档（星级/饱腹/等级提升默认按树果重算，也可手动覆盖），导出存档后生效。导入支持单个 .donut（72 字节）或全部导出文件。", 12, color: Ui.Sub);
 		note.LineBreakMode = LineBreakMode.WordWrap;
 		_list.Add(note);
+	}
+
+	private static void EnsureDonutTimestamp(Donut9a donut)
+	{
+		if (donut.MillisecondsSince1970 != 0)
+			return;
+		var now = DateTime.Now;
+		donut.MillisecondsSince1970 = (ulong)(now - Donut9a.Epoch).TotalMilliseconds;
+		try { donut.DateTime1900.Timestamp = now; } catch { }
+	}
+
+	private Border DonutNumberRow(string label, int value, int min, int max, Action<int> set)
+	{
+		var entry = Ui.Entry(value.ToString(), label, Keyboard.Numeric);
+		entry.WidthRequest = 110;
+		entry.HorizontalTextAlignment = TextAlignment.End;
+		void Commit()
+		{
+			if (long.TryParse((entry.Text ?? "").Trim(), out var v))
+			{
+				int clamped = (int)Math.Clamp(v, min, max);
+				set(clamped);
+				entry.Text = clamped.ToString();
+			}
+			else
+			{
+				entry.Text = value.ToString();
+			}
+		}
+		entry.Completed += (_, _) => Commit();
+		entry.Unfocused += (_, _) => Commit();
+		return Ui.Row(label, entry);
+	}
+
+	private async Task ExportDonutsAsync(SAV9ZA za, bool all)
+	{
+		try
+		{
+			byte[] bytes;
+			string name;
+			if (all)
+			{
+				using var ms = new MemoryStream();
+				for (int i = 0; i < DonutPocket9a.MaxCount; i++)
+					ms.Write(Names.DonutToBytes(za.Donuts.GetDonut(i)));
+				bytes = ms.ToArray();
+				name = "donuts-all.donuts";
+			}
+			else
+			{
+				bytes = Names.DonutToBytes(za.Donuts.GetDonut(_donutIndex));
+				name = $"donut-{_donutIndex + 1}.donut";
+			}
+			var path = Path.Combine(FileSystem.CacheDirectory, name);
+			await File.WriteAllBytesAsync(path, bytes);
+			await Share.Default.RequestAsync(new ShareFileRequest
+			{
+				Title = all ? "导出全部甜甜圈" : "导出甜甜圈",
+				File = new ShareFile(path),
+			});
+		}
+		catch (Exception ex)
+		{
+			await _page.DisplayAlert("导出失败", ex.Message, "好");
+		}
+	}
+
+	private async Task ImportDonutsAsync(SAV9ZA za)
+	{
+		try
+		{
+			var result = await FilePicker.Default.PickAsync(new PickOptions
+			{
+				PickerTitle = "选择甜甜圈文件（.donut / .donuts）",
+				FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+				{
+					{ DevicePlatform.iOS, new[] { "public.data" } },
+					{ DevicePlatform.Android, new[] { "*/*" } },
+				}),
+			});
+			if (result is null)
+				return;
+			using var stream = await result.OpenReadAsync();
+			using var ms = new MemoryStream();
+			await stream.CopyToAsync(ms);
+			var data = ms.ToArray();
+			int records = data.Length / Donut9a.Size;
+			if (records == 0)
+			{
+				await _page.DisplayAlert("导入失败",
+					$"文件太小（{data.Length} 字节），单个甜甜圈记录为 {Donut9a.Size} 字节。", "好");
+				return;
+			}
+			bool go = await _page.DisplayAlert("导入甜甜圈",
+				records >= DonutPocket9a.MaxCount
+					? $"文件含 {records} 条记录，将覆盖全部甜甜圈。继续吗？"
+					: $"文件含 {records} 条记录，将从第 {_donutIndex + 1} 个开始依次写入（覆盖）。继续吗？",
+				"导入", "取消");
+			if (!go)
+				return;
+			int start = records >= DonutPocket9a.MaxCount ? 0 : _donutIndex;
+			int written = 0;
+			for (int r = 0; r < records && start + r < DonutPocket9a.MaxCount; r++)
+			{
+				if (Names.TryImportDonut(za.Donuts.GetDonut(start + r),
+					data.AsSpan(r * Donut9a.Size, Donut9a.Size)))
+					written++;
+			}
+			SaveSession.Edited = true;
+			RefreshList();
+			await _page.DisplayAlert("导入完成", $"已写入 {written} 个甜甜圈（导出存档后生效）。", "好");
+		}
+		catch (Exception ex)
+		{
+			await _page.DisplayAlert("导入失败", ex.Message, "好");
+		}
+	}
+}
+
+/// <summary>五味雷达图（辣/涩/甜/苦/酸），GraphicsView 绘制。</summary>
+public sealed class DonutRadarDrawable : IDrawable
+{
+	private readonly int[] _values;
+
+	public DonutRadarDrawable(int[] values) => _values = values;
+
+	public void Draw(ICanvas canvas, RectF dirtyRect)
+	{
+		float cx = dirtyRect.Center.X;
+		float cy = dirtyRect.Center.Y;
+		float radius = Math.Min(dirtyRect.Width, dirtyRect.Height) / 2f - 34f;
+		if (radius <= 10)
+			return;
+		int max = Math.Max(100, _values.DefaultIfEmpty(0).Max());
+		// 网格五边形（25/50/75/100%）+ 轴线
+		for (int ring = 1; ring <= 4; ring++)
+		{
+			var path = new PathF();
+			for (int i = 0; i < 5; i++)
+			{
+				var (x, y) = Point(cx, cy, radius * ring / 4f, i);
+				if (i == 0) path.MoveTo(x, y); else path.LineTo(x, y);
+			}
+			path.Close();
+			canvas.StrokeColor = Colors.Gray.WithAlpha(0.35f);
+			canvas.StrokeSize = 1;
+			canvas.DrawPath(path);
+		}
+		for (int i = 0; i < 5; i++)
+		{
+			var (x, y) = Point(cx, cy, radius, i);
+			canvas.StrokeColor = Colors.Gray.WithAlpha(0.5f);
+			canvas.DrawLine(cx, cy, x, y);
+			var (lx, ly) = Point(cx, cy, radius + 18f, i);
+			canvas.FontSize = 14;
+			canvas.FontColor = Colors.Gray;
+			canvas.DrawString($"{Names.DonutTasteNames[i]} {_values[i]}",
+				lx - 30, ly - 9, 60, 18, HorizontalAlignment.Center, VerticalAlignment.Center);
+		}
+		// 数据多边形
+		var data = new PathF();
+		for (int i = 0; i < 5; i++)
+		{
+			float r = radius * Math.Clamp(_values[i] / (float)max, 0.04f, 1f);
+			var (x, y) = Point(cx, cy, r, i);
+			if (i == 0) data.MoveTo(x, y); else data.LineTo(x, y);
+		}
+		data.Close();
+		canvas.FillColor = Ui.Accent.WithAlpha(0.30f);
+		canvas.FillPath(data);
+		canvas.StrokeColor = Ui.Accent;
+		canvas.StrokeSize = 2;
+		canvas.DrawPath(data);
+		for (int i = 0; i < 5; i++)
+		{
+			float r = radius * Math.Clamp(_values[i] / (float)max, 0.04f, 1f);
+			var (x, y) = Point(cx, cy, r, i);
+			canvas.FillColor = Ui.Accent;
+			canvas.FillCircle(x, y, 3.5f);
+		}
+	}
+
+	private static (float X, float Y) Point(float cx, float cy, float r, int i)
+	{
+		double angle = -Math.PI / 2 + i * 2 * Math.PI / 5;
+		return (cx + r * (float)Math.Cos(angle), cy + r * (float)Math.Sin(angle));
+	}
+}
+
+/// <summary>
+/// 图鉴编辑： real writes to the save's dex flags — seen/caught/shiny
+/// seen per species, multi-select + batch modify, 获得全部图鉴 /
+/// 清空图鉴. Gender/form/language flags are written by each
+/// generation's own entry-all logic (see Names.SetDexFlags).
+/// </summary>
+public sealed class PokedexEditorPage : ContentPage
+{
+	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
+	private readonly Entry _search;
+	private readonly HashSet<ushort> _selected = [];
+	private int _filter; // 0 all, 1 unseen, 2 uncaught, 3 selected
+	private int _shown = 60;
+	private bool _completeShiny;
+
+	public PokedexEditorPage()
+	{
+		Title = "图鉴编辑";
+		Ui.ApplyPageTheme(this);
+		_search = Ui.Entry("", "搜索种类 / 编号");
+		_search.TextChanged += (_, _) => { _shown = 60; RefreshList(); };
+		Content = new ScrollView { Content = _layout };
+		Refresh();
+	}
+
+	private SaveFile Sav => SaveSession.EnsureLoaded();
+
+	private void Refresh()
+	{
+		_layout.Children.Clear();
+		var sav = Sav;
+		_layout.Add(Ui.Label("图鉴编辑", 24, bold: true));
+		if (!sav.HasPokeDex)
+		{
+			_layout.Add(Ui.Label("此版本没有图鉴数据。", 15, color: Ui.Sub));
+			return;
+		}
+		var all = Names.DexSpecies(sav);
+		int seen = 0, caught = 0, shiny = 0;
+		foreach (var sp in all)
+		{
+			var st = Names.GetDexState(sav, sp);
+			if (st.Seen) seen++;
+			if (st.Caught) caught++;
+			if (st.ShinySeen) shiny++;
+		}
+		_layout.Add(Ui.Label(
+			$"{Names.VersionName(sav.Version)} · 见过 {seen}/{all.Count} · 捕获 {caught}/{all.Count}"
+			+ (sav.Generation >= 5 ? $" · 闪光见过 {shiny}/{all.Count}" : "")
+			+ $" · 已选 {_selected.Count}",
+			14, color: Ui.Sub));
+		_layout.Add(Ui.Label(Names.GetDexState(sav, all.FirstOrDefault()).Note, 12, color: Ui.Sub));
+
+		var shinySwitch = new Switch { IsToggled = _completeShiny, OnColor = Ui.Accent };
+		shinySwitch.Toggled += (_, e) => _completeShiny = e.Value;
+		_layout.Add(Ui.Row("获得全部时包含闪光见过", shinySwitch));
+
+		var bulk = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var complete = Ui.Button("获得全部图鉴", primary: true, small: true);
+		complete.Clicked += async (_, _) =>
+		{
+			bool go = await DisplayAlert("获得全部图鉴",
+				$"将本作全部种类写为见过+捕获（性别/形态/语言一并写入{(_completeShiny ? "，含闪光见过" : "")}）。继续吗？",
+				"获得全部", "取消");
+			if (!go)
+				return;
+			complete.IsEnabled = false;
+			complete.Text = "写入中…";
+			var message = await Task.Run(() => Names.CompleteDex(Sav, _completeShiny));
+			SaveSession.Edited = true;
+			Refresh();
+			await DisplayAlert("获得全部图鉴", message, "好");
+		};
+		bulk.Add(complete, 0, 0);
+		var clear = Ui.Button("清空图鉴", small: true);
+		clear.Clicked += async (_, _) =>
+		{
+			if (!await DisplayAlert("清空图鉴", "清空全部见过/捕获/闪光标记。继续吗？", "清空", "取消"))
+				return;
+			var message = await Task.Run(() => Names.ClearDex(Sav));
+			SaveSession.Edited = true;
+			_selected.Clear();
+			Refresh();
+			await DisplayAlert("清空图鉴", message, "好");
+		};
+		bulk.Add(clear, 1, 0);
+		_layout.Add(bulk);
+
+		_layout.Add(_search);
+		var filterRow = new HorizontalStackLayout { Spacing = 8 };
+		string[] filters = ["全部", "未见过", "未捕获", "已选"];
+		for (int f = 0; f < filters.Length; f++)
+		{
+			int captured = f;
+			var chip = Ui.Chip(filters[f], _filter == f);
+			chip.Clicked += (_, _) =>
+			{
+				_filter = captured;
+				_shown = 60;
+				Refresh();
+			};
+			filterRow.Add(chip);
+		}
+		_layout.Add(filterRow);
+
+		var selectRow = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		var selectAll = Ui.Button("全选（当前筛选）", small: true);
+		selectAll.Clicked += (_, _) =>
+		{
+			foreach (var sp in FilteredSpecies())
+				_selected.Add(sp);
+			Refresh();
+		};
+		selectRow.Add(selectAll, 0, 0);
+		var selectNone = Ui.Button("取消全选", small: true);
+		selectNone.Clicked += (_, _) =>
+		{
+			_selected.Clear();
+			Refresh();
+		};
+		selectRow.Add(selectNone, 1, 0);
+		_layout.Add(selectRow);
+
+		var batchRow = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 8,
+		};
+		void AddBatch(int col, string label, bool? seenV, bool? caughtV, bool? shinyV)
+		{
+			var button = Ui.Button(label, small: true);
+			button.Clicked += async (_, _) =>
+			{
+				if (_selected.Count == 0)
+				{
+					await DisplayAlert("批量修改", "先勾选种类（或全选）。", "好");
+					return;
+				}
+				var targets = _selected.ToList();
+				var message = await Task.Run(() =>
+					Names.SetDexBatch(Sav, targets, seenV, caughtV, shinyV));
+				SaveSession.Edited = true;
+				Refresh();
+				await DisplayAlert("批量修改", message, "好");
+			};
+			batchRow.Add(button, col, 0);
+		}
+		AddBatch(0, "设为见过", true, null, null);
+		AddBatch(1, "设为捕获", true, true, null);
+		AddBatch(2, "闪光见过", true, null, true);
+		AddBatch(3, "清除选中", false, false, false);
+		_layout.Add(batchRow);
+
+		_layout.Add(_list);
+		RefreshList();
+	}
+
+	private List<ushort> FilteredSpecies()
+	{
+		var sav = Sav;
+		var query = (_search.Text ?? "").Trim();
+		var result = new List<ushort>();
+		foreach (var sp in Names.DexSpecies(sav))
+		{
+			if (query.Length > 0
+				&& !Names.Species(sp).Contains(query, StringComparison.OrdinalIgnoreCase)
+				&& sp.ToString() != query)
+				continue;
+			if (_filter == 3 && !_selected.Contains(sp))
+				continue;
+			if (_filter is 1 or 2)
+			{
+				var st = Names.GetDexState(sav, sp);
+				if (_filter == 1 && st.Seen)
+					continue;
+				if (_filter == 2 && st.Caught)
+					continue;
+			}
+			result.Add(sp);
+		}
+		return result;
+	}
+
+	private void RefreshList()
+	{
+		_list.Children.Clear();
+		var sav = Sav;
+		if (!sav.HasPokeDex)
+			return;
+		var filtered = FilteredSpecies();
+		_list.Add(Ui.Label($"共 {filtered.Count} 种（点见/捕/闪直接写入存档）", 13, color: Ui.Sub));
+		foreach (var sp in filtered.Take(_shown))
+		{
+			ushort species = sp;
+			var st = Names.GetDexState(sav, sp);
+			var grid = new Grid
+			{
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Auto),
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Auto),
+				},
+				ColumnSpacing = 10,
+			};
+			grid.Add(Ui.PokemonSprite(sp, st.ShinySeen, 44), 0, 0);
+			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+			texts.Add(Ui.Label($"{Names.Species(sp)}  #{sp:0000}", 15, bold: _selected.Contains(sp)));
+			texts.Add(Ui.Label(
+				$"见过 {(st.Seen ? "✓" : "✗")} · 捕获 {(st.Caught ? "✓" : "✗")}"
+				+ (st.SupportsShiny ? $" · 闪光 {(st.ShinySeen ? "✓" : "✗")}" : ""),
+				12, color: Ui.Sub));
+			grid.Add(texts, 1, 0);
+
+			var buttons = new HorizontalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
+			var pick = Ui.Chip(_selected.Contains(sp) ? "✓选" : "选", _selected.Contains(sp));
+			pick.Clicked += (_, _) =>
+			{
+				if (!_selected.Remove(species))
+					_selected.Add(species);
+				Refresh();
+			};
+			buttons.Add(pick);
+			void AddToggle(string label, bool on, Func<Task> toggle)
+			{
+				var chip = Ui.Chip(label, on);
+				chip.Clicked += async (_, _) =>
+				{
+					await toggle();
+					SaveSession.Edited = true;
+					Refresh();
+				};
+				buttons.Add(chip);
+			}
+			AddToggle("见", st.Seen, () => Task.Run(() =>
+				Names.SetDexFlags(Sav, species, !st.Seen, null, null)));
+			AddToggle("捕", st.Caught, () => Task.Run(() =>
+				Names.SetDexFlags(Sav, species, null, !st.Caught, null)));
+			if (st.SupportsShiny)
+				AddToggle("闪", st.ShinySeen, () => Task.Run(() =>
+					Names.SetDexFlags(Sav, species, null, null, !st.ShinySeen)));
+			grid.Add(buttons, 2, 0);
+			_list.Add(Ui.CardView(grid, 10));
+		}
+		if (filtered.Count > _shown)
+		{
+			var more = Ui.Button($"加载更多（已显示 {_shown} / {filtered.Count}）", small: true);
+			more.Clicked += (_, _) =>
+			{
+				_shown += 60;
+				RefreshList();
+			};
+			_list.Add(more);
+		}
+	}
+}
+
+/// <summary>
+/// 插件： AutoMod-style 一键自动合法 (slot picker → Names.AutoLegalize),
+/// TeraFinder-like SV raid seed list + exact seed generation, and
+/// SeedFinder-like seed scan / per-Pokémon seed info. Limits are
+/// stated in-page: PKHeX.Core does not expose the full raid table
+/// publicly, so seed scans are per-species.
+/// </summary>
+public sealed class PluginsPage : ContentPage
+{
+	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private readonly Entry _seedEntry;
+	private readonly Entry _speciesEntry;
+	private readonly Label _result;
+	private bool _scanShiny;
+	private int _scanMinPerfect = 4;
+
+	public PluginsPage()
+	{
+		Title = "插件";
+		Ui.ApplyPageTheme(this);
+		_seedEntry = Ui.Entry("", "种子（十六进制，如 1A2B3C4D）");
+		_speciesEntry = Ui.Entry("", "种类名 / 编号，如 皮卡丘、25");
+		_result = Ui.Label("", 13, color: Ui.Sub);
+		_result.LineBreakMode = LineBreakMode.WordWrap;
+		Content = new ScrollView { Content = _layout };
+		Refresh();
+	}
+
+	private SaveFile Sav => SaveSession.EnsureLoaded();
+
+	private void Refresh()
+	{
+		_layout.Children.Clear();
+		_layout.Add(Ui.Label("插件", 24, bold: true));
+
+		// ---- AutoMod ----
+		_layout.Add(Ui.Label("一键自动合法（AutoMod 式）", 17, bold: true));
+		_layout.Add(Ui.Label("选一只宝可梦：先原地修正招式/缎带/证章/命运标记/HOME追踪/加强招式，不行再按合法相遇重新生成并保留种类、形态、闪光、性别、性格、个体、努力、等级、昵称、携带道具。", 13, color: Ui.Sub));
+		var autoButton = Ui.Button("选择宝可梦并自动合法", primary: true);
+		autoButton.Clicked += async (_, _) =>
+		{
+			await Navigation.PushAsync(new SlotPickerPage("选择要修复的宝可梦", 0, async slot =>
+			{
+				var pk = SaveSession.SafeGetSlot(slot);
+				if (pk is null)
+					return;
+				_result.Text = "修复中…";
+				var (fixedPk, message) = await Task.Run(() =>
+					Names.AutoLegalize(pk, Sav, slot.IsParty));
+				_result.Text = message;
+				if (fixedPk is not null
+					&& await DisplayAlert("一键自动合法", message + "\n写回原位置吗？", "写回", "取消"))
+				{
+					SaveSession.SetSlot(slot, fixedPk);
+					_result.Text = message + "（已写回）";
+				}
+			}, slotEnabled: pk => pk is not null, confirmOverwrite: false,
+				hint: "点一只宝可梦进行自动合法修复。"));
+		};
+		_layout.Add(autoButton);
+
+		// ---- Seed info ----
+		var seedInfoButton = Ui.Button("查看宝可梦种子信息", small: true);
+		seedInfoButton.Clicked += async (_, _) =>
+		{
+			await Navigation.PushAsync(new SlotPickerPage("选择宝可梦", 0, slot =>
+			{
+				var pk = SaveSession.SafeGetSlot(slot);
+				if (pk is not null)
+					_result.Text = string.Join("\n", Names.SeedInfoLines(pk));
+				return Task.CompletedTask;
+			}, slotEnabled: pk => pk is not null, confirmOverwrite: false,
+				hint: "点一只宝可梦查看 PID/EC/种子信息。"));
+		};
+		_layout.Add(seedInfoButton);
+
+		// ---- TeraFinder ----
+		_layout.Add(Ui.Label("太晶团战（TeraFinder 式）", 17, bold: true));
+		var raids = Names.ListTeraRaids(Sav);
+		if (Sav is SAV9SV)
+		{
+			_layout.Add(Ui.Label($"当前存档团战水晶 {raids.Count} 个（点一个填入种子）：", 13, color: Ui.Sub));
+			foreach (var raid in raids.Take(30))
+			{
+				var captured = raid;
+				_layout.Add(Ui.ValueRow(
+					$"{raid.Map} #{raid.Index + 1} · {raid.Content}",
+					$"种子 {raid.Seed:X8}", () =>
+					{
+						_seedEntry.Text = captured.Seed.ToString("X8");
+						Ui.Haptic();
+						return Task.CompletedTask;
+					}));
+			}
+			if (raids.Count > 30)
+				_layout.Add(Ui.Label($"只显示前 30 个，共 {raids.Count} 个。", 12, color: Ui.Sub));
+		}
+		else
+		{
+			_layout.Add(Ui.Label("当前存档不是朱/紫，没有太晶团战水晶列表；仍可用下方种子生成/扫描（按朱/紫数据）。", 13, color: Ui.Sub));
+		}
+		_layout.Add(_speciesEntry);
+		_layout.Add(_seedEntry);
+		var teraButton = Ui.Button("按种子生成团战宝可梦", primary: true);
+		teraButton.Clicked += async (_, _) => await GenerateTeraAsync();
+		_layout.Add(teraButton);
+
+		// ---- SeedFinder ----
+		_layout.Add(Ui.Label("种子扫描（SeedFinder 式）", 17, bold: true));
+		var shinySwitch = new Switch { IsToggled = _scanShiny, OnColor = Ui.Accent };
+		shinySwitch.Toggled += (_, e) => _scanShiny = e.Value;
+		_layout.Add(Ui.Row("只找闪光", shinySwitch));
+		var perfectRow = new HorizontalStackLayout { Spacing = 8 };
+		perfectRow.Add(Ui.Label("最少满个体", 14, color: Ui.Sub));
+		for (int n = 0; n <= 6; n++)
+		{
+			int captured = n;
+			var chip = Ui.Chip(n.ToString(), _scanMinPerfect == n);
+			chip.Clicked += (_, _) =>
+			{
+				_scanMinPerfect = captured;
+				Refresh();
+			};
+			perfectRow.Add(chip);
+		}
+		_layout.Add(perfectRow);
+		var scanButton = Ui.Button("从种子开始扫描 20000 个", small: true);
+		scanButton.Clicked += async (_, _) =>
+		{
+			var species = ResolveSpecies();
+			if (species == 0)
+			{
+				await DisplayAlert("种子扫描", "先输入种类名或编号。", "好");
+				return;
+			}
+			uint start = ParseSeed();
+			scanButton.IsEnabled = false;
+			_result.Text = "扫描中…";
+			var lines = await Task.Run(() => Names.SearchTeraSeeds(
+				species, Sav, start, 20000, _scanShiny, _scanMinPerfect));
+			_result.Text = string.Join("\n", lines);
+			scanButton.IsEnabled = true;
+		};
+		_layout.Add(scanButton);
+
+		_layout.Add(Ui.CardView(_result, 12));
+		var limits = Ui.Label("限制说明：桌面 TeraFinder/SeedFinder 的全地图团战表与奖励表在 PKHeX.Core 中未公开，这里按种类查团战相遇并用种子精确生成（个体/性格/闪光/太晶属性与游戏一致），种子扫描为单种类范围扫描。AutoMod 为尽力修复，不保证所有非法来源都能完全合法。", 12, color: Ui.Sub);
+		limits.LineBreakMode = LineBreakMode.WordWrap;
+		_layout.Add(limits);
+	}
+
+	private ushort ResolveSpecies()
+	{
+		var query = (_speciesEntry.Text ?? "").Trim();
+		if (query.Length == 0)
+			return 0;
+		if (ushort.TryParse(query, out var id) && id >= 1)
+			return id;
+		return Names.SpeciesSuggestions(query, 1).FirstOrDefault();
+	}
+
+	private uint ParseSeed()
+	{
+		var text = (_seedEntry.Text ?? "").Trim();
+		if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+			text = text[2..];
+		return uint.TryParse(text, System.Globalization.NumberStyles.HexNumber,
+			System.Globalization.CultureInfo.InvariantCulture, out var seed) ? seed : 0;
+	}
+
+	private async Task GenerateTeraAsync()
+	{
+		var species = ResolveSpecies();
+		if (species == 0)
+		{
+			await DisplayAlert("太晶团战", "先输入种类名或编号。", "好");
+			return;
+		}
+		uint seed = ParseSeed();
+		_result.Text = "查找团战相遇…";
+		var encounters = await Task.Run(() => Names.FindTeraEncounters(species));
+		// Prefer encounters this seed can actually roll.
+		var matching = encounters.Where(e =>
+		{
+			try { return e.CanBeEncountered(seed); }
+			catch { return false; }
+		}).ToList();
+		var choices = matching.Count > 0 ? matching : encounters;
+		if (choices.Count == 0)
+		{
+			_result.Text = $"{Names.Species(species)} 没有太晶团战相遇数据。";
+			return;
+		}
+		_result.Text = matching.Count > 0
+			? $"种子 {seed:X8} 可刷出 {matching.Count} 种团战档位，选一个生成。"
+			: $"种子 {seed:X8} 与该种类的团战档位不匹配（星级/权重），仍可按所选档位生成预览。";
+		var items = choices.Select((e, i) => new PickerItem(i,
+			Names.TeraEncounterLabel(e),
+			string.Join(" / ", new[] { e.Moves.Move1, e.Moves.Move2, e.Moves.Move3, e.Moves.Move4 }
+				.Where(m => m != 0).Select(Names.Move)),
+			Species: species)).ToList();
+		await Navigation.PushAsync(new PickerPage("选择团战档位", items, async picked =>
+		{
+			var enc = choices[picked.Id];
+			var pk = await Task.Run(() => Names.GenerateTeraFromSeed(enc, Sav, seed));
+			_result.Text = string.Join("\n", Names.SeedInfoLines(pk));
+			await Flows.EditNewAsync(this, pk);
+		}));
 	}
 }
