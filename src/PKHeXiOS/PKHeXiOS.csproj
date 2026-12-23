@@ -17,8 +17,8 @@
 		<ApplicationId>com.xkl.pkhexios</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>0.3.2</ApplicationDisplayVersion>
-		<ApplicationVersion>12</ApplicationVersion> <!-- v0.3.2 retrigger -->
+		<ApplicationDisplayVersion>0.3.3</ApplicationDisplayVersion>
+		<ApplicationVersion>13</ApplicationVersion> <!-- v0.3.3 -->
 
 		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">24.0</SupportedOSPlatformVersion>
@@ -45,6 +45,7 @@
 		<CollectBundleResourcesDependsOn Condition="'$(TargetFramework)' == 'net10.0-ios'">
 			$(CollectBundleResourcesDependsOn);
 			GenerateAppIconAndSplash;
+			DownloadHdSprites;
 		</CollectBundleResourcesDependsOn>
 		<CompileImageAssetsDependsOn Condition="'$(TargetFramework)' == 'net10.0-ios'">
 			$(CompileImageAssetsDependsOn);
@@ -68,8 +69,14 @@
 		     Platforms/iOS/Assets.xcassets, ball centered), which also
 		     provides the fullscreen launch storyboard. -->
 		<!-- Sprites downloaded at CI time (see workflow): pokemon + items.
-		     LogicalName keeps sprites/{id}.png and items/{slug}.png paths. -->
-		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+		     LogicalName keeps sprites/{id}.png and items/{slug}.png paths.
+		     sprites_hd/** is excluded here: those HD files are downloaded
+		     during the build by the DownloadHdSprites target below (after
+		     project evaluation, so this glob cannot see them on a clean
+		     build) and registered there as BundleResource/AndroidAsset. -->
+		<MauiAsset Include="Resources\Raw\**" Exclude="Resources\Raw\sprites_hd\**"
+			LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+		<None Include="DownloadHdSprites.py;HdSpriteMap.txt" />
 	</ItemGroup>
 
 	<!-- Android only: standard MAUI icon/splash from the same SVG design
@@ -87,6 +94,49 @@
 		<!-- PKHeX.Core: net10.0, GPL-3.0-or-later, https://github.com/kwsch/PKHeX -->
 		<PackageReference Include="PKHeX.Core" Version="26.12.2" />
 	</ItemGroup>
+
+	<!-- HD Pokemon artwork (all species/forms incl. shiny): download
+	     PokeAPI official-artwork (HOME fallback) at build time into
+	     Resources/Raw/sprites_hd/{id}[-{form}][s].png, downscaled to
+	     256px, then register the files with the app package. This runs
+	     in the csproj (not the CI workflow) so both iOS and Android
+	     builds get it. Failure-tolerant: the script prints counts and
+	     missing files, a total failure becomes a build warning, and
+	     Ui.PokemonSprite falls back to embedded/pixel sprites for
+	     anything missing. Opt out with -p:DownloadHdSprites=false.
+	     No Inputs/Outputs: item registration must happen every build;
+	     the script itself skips files that already exist. -->
+	<Target Name="DownloadHdSprites"
+		Condition="'$(DownloadHdSprites)' != 'false' and '$(DesignTimeBuild)' != 'true'"
+		BeforeTargets="PrepareForBuild;CollectBundleResources;CompileImageAssets;_GenerateAndroidAssetsDir">
+		<PropertyGroup>
+			<_HdSpriteDir>$(MSBuildProjectDirectory)/Resources/Raw/sprites_hd</_HdSpriteDir>
+		</PropertyGroup>
+		<!-- Optional -p:HdSpriteSize=224 (default 256 in the script) to
+		     trade a little sharpness for a much smaller package. -->
+		<PropertyGroup>
+			<_HdSpriteSizeArg Condition="'$(HdSpriteSize)' != ''"> --size $(HdSpriteSize)</_HdSpriteSizeArg>
+		</PropertyGroup>
+		<Exec Command="python3 &quot;$(MSBuildProjectDirectory)/DownloadHdSprites.py&quot; &quot;$(_HdSpriteDir)&quot;$(_HdSpriteSizeArg)"
+			IgnoreExitCode="true">
+			<Output TaskParameter="ExitCode" PropertyName="_HdSpriteExitCode" />
+		</Exec>
+		<Warning Condition="'$(_HdSpriteExitCode)' != '0'"
+			Text="HD sprite download failed (exit $(_HdSpriteExitCode)); app will fall back to pixel/embedded sprites. See DownloadHdSprites.py output above." />
+		<ItemGroup>
+			<_HdSprite Include="$(_HdSpriteDir)/*.png" />
+			<BundleResource Include="@(_HdSprite)" Condition="'$(TargetFramework)' == 'net10.0-ios'">
+				<LogicalName>sprites_hd/%(Filename)%(Extension)</LogicalName>
+				<TargetPath>sprites_hd/%(Filename)%(Extension)</TargetPath>
+			</BundleResource>
+			<AndroidAsset Include="@(_HdSprite)" Condition="'$(TargetFramework)' == 'net10.0-android'">
+				<Link>assets\sprites_hd\%(Filename)%(Extension)</Link>
+			</AndroidAsset>
+			<FileWrites Include="@(_HdSprite)" />
+		</ItemGroup>
+		<Message Importance="high"
+			Text="HD sprites registered: @(_HdSprite->Count()) files under sprites_hd/" />
+	</Target>
 
 	<!-- Generate icon + splash-ball PNGs with python3 stdlib only
 	     (no PIL on the macOS runner) and register them, the launch
