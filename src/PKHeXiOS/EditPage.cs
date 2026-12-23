@@ -1,4 +1,7 @@
 using PKHeX.Core;
+#if IOS
+using UIKit;
+#endif
 
 namespace PKHeXiOS;
 
@@ -15,6 +18,9 @@ public sealed class EditPage : ContentPage
 	private PKM _pk;
 	private readonly Func<PKM, Task<bool>> _onSave;
 	private readonly bool _isParty;
+	private SlotRef? _slot;
+	private readonly Action<SlotRef>? _onSlotChanged;
+	private HorizontalStackLayout? _headerRow;
 	private readonly VerticalStackLayout _content = new() { Spacing = 10, Padding = new Thickness(16, 8, 16, 16) };
 	private readonly HorizontalStackLayout _tabBar = new() { Spacing = 8, Padding = new Thickness(16, 8) };
 	private readonly Label _headerName;
@@ -37,11 +43,14 @@ public sealed class EditPage : ContentPage
 	private static readonly string[] TabNames = ["主界面", "相遇", "数值", "招式", "体貌", "初训家·杂项"];
 	private static readonly string[] StatNames = ["HP", "攻击", "防御", "特攻", "特防", "速度"];
 
-	public EditPage(PKM pk, string saveLabel, Func<PKM, Task<bool>> onSave, bool isParty = false)
+	public EditPage(PKM pk, string saveLabel, Func<PKM, Task<bool>> onSave, bool isParty = false,
+		SlotRef? slot = null, Action<SlotRef>? onSlotChanged = null)
 	{
 		_pk = pk.Clone();
 		_onSave = onSave;
 		_isParty = isParty;
+		_slot = slot;
+		_onSlotChanged = onSlotChanged;
 		Title = Names.Species(_pk.Species);
 		Ui.ApplyPageTheme(this);
 
@@ -56,10 +65,16 @@ public sealed class EditPage : ContentPage
 		headerTexts.Add(_headerName);
 		headerTexts.Add(_headerSub);
 		var headerRow = new HorizontalStackLayout { Spacing = 12 };
+		_headerRow = headerRow;
+		// Children must not swallow the card swipe (native recognizer
+		// sits on the card itself).
+		_headerSprite.InputTransparent = true;
+		headerTexts.InputTransparent = true;
 		headerRow.Add(_headerSprite);
 		headerRow.Add(headerTexts);
 		var header = Ui.CardView(headerRow, 12);
 		header.Margin = new Thickness(16, 12, 16, 0);
+		AttachCardSwipe(header);
 
 		var cancel = Ui.Button("取消");
 		cancel.Clicked += async (_, _) => await Navigation.PopAsync();
@@ -128,6 +143,139 @@ public sealed class EditPage : ContentPage
 		ShowTab(0);
 	}
 
+
+	// ---- swipe card to switch Pokémon within the same box/party ----
+	// Right swipe = next slot, left swipe = previous slot, wrapping
+	// around (slot 1 left -> slot 30, slot 30 right -> slot 1) and
+	// skipping empty slots. Native UISwipeGestureRecognizer: MAUI
+	// SwipeGestureRecognizer on the Border was swallowed by child
+	// views on device (v0.3.8/0.3.9 swipe never fired).
+	private void AttachCardSwipe(Border header)
+	{
+#if IOS
+		void Attach()
+		{
+			if (header.Handler?.PlatformView is not UIView view)
+				return;
+			if (view.GestureRecognizers?.Any(r => r is UISwipeGestureRecognizer) == true)
+				return;
+			foreach (var dir in new[] { UISwipeGestureRecognizerDirection.Right, UISwipeGestureRecognizerDirection.Left })
+			{
+				var swipe = new UISwipeGestureRecognizer(rec =>
+					SwitchSlot(rec.Direction == UISwipeGestureRecognizerDirection.Right ? 1 : -1))
+				{
+					Direction = dir,
+					CancelsTouchesInView = true,
+				};
+				view.AddGestureRecognizer(swipe);
+			}
+		}
+		header.HandlerChanged += (_, _) => Attach();
+		Attach();
+#else
+		foreach (var dir in new[] { SwipeDirection.Right, SwipeDirection.Left })
+		{
+			var swipe = new SwipeGestureRecognizer { Direction = dir };
+			swipe.Swiped += (_, e) => SwitchSlot(e.Direction == SwipeDirection.Right ? 1 : -1);
+			header.GestureRecognizers.Add(swipe);
+		}
+#endif
+	}
+
+	private void SwitchSlot(int delta)
+	{
+		if (_slot is not { } current)
+			return;
+		var sav = SaveSession.EnsureLoaded();
+		int count = current.IsParty ? sav.PartyCount : sav.BoxSlotCount;
+		if (count <= 1)
+			return;
+		for (int step = 1; step < count; step++)
+		{
+			int next = ((current.Slot + delta * step) % count + count) % count;
+			var candidate = new SlotRef(current.IsParty, current.Box, next);
+			if (SaveSession.SafeGetSlot(candidate) is { } pk)
+			{
+				_slot = candidate;
+				_onSlotChanged?.Invoke(candidate);
+				_pk = pk.Clone();
+				_legalizeNote = null;
+				HideOverlay(invokeOnClose: false);
+				Ui.Haptic();
+				RefreshHeader();
+				ShowTab(_tab);
+				return;
+			}
+		}
+	}
+
+	// ---- no edge-swipe back on the editor ----
+	// Return only via the top-left back button / 取消. The MAUI page
+	// handler's PlatformView is a UIViewController, NOT a UIView --
+	// casting it to UIView (v0.3.8/0.3.9) never found the navigation
+	// controller, so the pop gesture stayed enabled on device.
+#if IOS
+	private UINavigationController? FindNavController()
+	{
+		try
+		{
+			if (Handler?.PlatformView is UIViewController vc)
+			{
+				if (vc.NavigationController is { } nav)
+					return nav;
+				for (var parent = vc.ParentViewController; parent is not null; parent = parent.ParentViewController)
+					if (parent is UINavigationController parentNav)
+						return parentNav;
+			}
+			// Fallback: walk the key window's controller tree.
+			var root = UIApplication.SharedApplication.KeyWindow?.RootViewController;
+			var queue = new Queue<UIViewController>();
+			if (root is not null)
+				queue.Enqueue(root);
+			while (queue.Count > 0)
+			{
+				var c = queue.Dequeue();
+				if (c is UINavigationController nav)
+					return nav;
+				foreach (var child in c.ChildViewControllers)
+					queue.Enqueue(child);
+				if (c.PresentedViewController is { } presented)
+					queue.Enqueue(presented);
+			}
+		}
+		catch { }
+		return null;
+	}
+
+	private void SetInteractivePop(bool enabled)
+	{
+		try
+		{
+			if (FindNavController()?.InteractivePopGestureRecognizer is { } gesture)
+				gesture.Enabled = enabled;
+		}
+		catch { }
+	}
+#endif
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+#if IOS
+		SetInteractivePop(false);
+		// Handler/nav may not be wired on the first appearing pass.
+		Dispatcher.Dispatch(() => SetInteractivePop(false));
+#endif
+	}
+
+	protected override void OnDisappearing()
+	{
+#if IOS
+		SetInteractivePop(true);
+#endif
+		base.OnDisappearing();
+	}
+
 	private void RefreshHeader()
 	{
 		var shiny = _pk.IsShiny ? " ★闪光" : "";
@@ -143,6 +291,17 @@ public sealed class EditPage : ContentPage
 		catch { }
 		_headerSub.Text = $"#{_pk.Species:0000} · {types} · Lv.{_pk.CurrentLevel} · 第 {_pk.Format} 世代";
 		Title = Names.Species(_pk.Species);
+		// Sprite follows the current Pokémon (card swipe switching).
+		if (_headerRow is not null && _headerRow.Children.Count > 0)
+		{
+			var sprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
+			sprite.WidthRequest = HeaderSpriteSize;
+			sprite.HeightRequest = HeaderSpriteSize;
+			sprite.Aspect = Aspect.AspectFit;
+			sprite.VerticalOptions = LayoutOptions.Center;
+			sprite.InputTransparent = true;
+			_headerRow.Children[0] = sprite;
+		}
 	}
 
 	// ---- floating overlay (dropdowns) ----
