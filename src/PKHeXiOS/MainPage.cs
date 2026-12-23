@@ -17,7 +17,7 @@ namespace PKHeXiOS;
 public sealed class MainPage : ContentPage
 {
 	private readonly ContentView _content = new();
-	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0, 4, 0, 18), HeightRequest = 64 };
+	private readonly Grid _navBar = new() { ColumnSpacing = 0, Padding = new Thickness(0, 2, 0, 20), HeightRequest = 68 };
 	private int _tab;
 	private BoxesView? _boxView;
 	private PartyView? _partyView;
@@ -45,6 +45,11 @@ public sealed class MainPage : ContentPage
 				new RowDefinition(GridLength.Auto),
 			},
 		};
+		// Bottom nav flush with the physical bottom edge: obey the
+		// top safe area only, ignore the bottom one so the nav bar
+		// background connects to the screen bottom with no gap
+		// (its bottom padding clears the home indicator).
+		root.SafeAreaEdges = new SafeAreaEdges(SafeAreaRegions.Container, SafeAreaRegions.Container, SafeAreaRegions.Container, SafeAreaRegions.None);
 		root.Add(_content, 0, 0);
 		root.Add(navBorder, 0, 1);
 		Content = root;
@@ -165,6 +170,12 @@ public sealed class BoxesView : ContentView
 	// scroll area, so the box title is always visible/tappable and a
 	// drag can reach the title area to switch boxes mid-drag.
 	private readonly ContentView _selectorHost = new();
+	// Floating carried Pokémon lives in an overlay spanning the
+	// WHOLE main screen (header + selector + grid), never clipped
+	// by the ScrollView: long-press lifts it here, then it can be
+	// dragged to a slot or carried into the HOME overview.
+	private readonly Grid _rootGrid = new();
+	private readonly AbsoluteLayout _dragOverlay = new() { InputTransparent = true };
 
 	public BoxesView(Page page)
 	{
@@ -214,24 +225,22 @@ public sealed class BoxesView : ContentView
 		_selectorHost.Padding = new Thickness(12, 0, 12, 8);
 		_selectorHost.Themed(VisualElement.BackgroundColorProperty, Ui.Bg);
 
-		var root = new Grid
-		{
-			RowDefinitions =
-			{
-				new RowDefinition(GridLength.Auto),
-				new RowDefinition(GridLength.Auto),
-				new RowDefinition(GridLength.Star),
-			},
-		};
+		var root = _rootGrid;
+		root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+		root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+		root.RowDefinitions.Add(new RowDefinition(GridLength.Star));
 		root.Add(header, 0, 0);
 		root.Add(_selectorHost, 0, 1);
 		root.Add(_scroll, 0, 2);
+		Grid.SetRowSpan(_dragOverlay, 3);
+		root.Add(_dragOverlay, 0, 0);
 		Content = root;
 		Refresh();
 	}
 
 	public void Refresh()
 	{
+		_controller?.ClearCarry(); // rebuild drops any floating carry
 		// A rebuild is never mid-drag: scrolling must be on. This also
 		// clears any stale ScrollLock left by an interrupted drag, so
 		// the page stays scrollable with a Pokémon selected.
@@ -305,12 +314,16 @@ public sealed class BoxesView : ContentView
 		boxLabel.Clicked += async (_, _) =>
 		{
 			Ui.Haptic();
+			// Carrying a lifted Pokémon: take it into the HOME
+			// overview floating, tap a box there to drop it in.
+			var carried = _controller?.CarriedSlot;
 			await _page.Navigation.PushAsync(new BoxOverviewPage(_box, box =>
 			{
 				_box = box;
 				_selected = null;
 				Refresh();
-			}, enableDrag: true));
+			}, enableDrag: true, carriedSlot: carried,
+				onCarriedResolved: () => { _controller?.ClearCarry(); Refresh(); }));
 		};
 		var next = Chevron("›");
 		next.Clicked += (_, _) =>
@@ -351,16 +364,14 @@ public sealed class BoxesView : ContentView
 		for (int r = 0; r < rows; r++)
 			grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
-		var overlay = new AbsoluteLayout { InputTransparent = true };
 		var host = new Grid();
 		host.Add(grid);
-		host.Add(overlay);
 		_grid = grid;
 
 		_controller = new SlotDragController
 		{
-			Container = host,
-			Overlay = overlay,
+			Container = _rootGrid,
+			Overlay = _dragOverlay,
 			Targets = () => _cellList,
 			CanDrag = slot => SaveSession.SafeGetSlot(slot) is not null,
 			FloatingSize = 64,
@@ -560,7 +571,7 @@ public sealed class BoxesView : ContentView
 			_detailHost.Content = DetailCard(selected, pk);
 		else
 		{
-			var hint = Ui.Label("点一只宝可梦查看，双击直接编辑，长按拖动交换位置；点空格新增。", 13, color: Ui.Sub);
+			var hint = Ui.Label("点一只查看，双击编辑；长按宝可梦浮起悬浮，拖到格子或点目标格交换，浮起后点盒子标题可带到一览放进别的盒子；点空格新增。", 13, color: Ui.Sub);
 			hint.LineBreakMode = LineBreakMode.WordWrap;
 			_detailHost.Content = hint;
 		}
@@ -943,6 +954,9 @@ public sealed class BoxOverviewPage : ContentPage
 	private bool _pressMoved;
 	private bool _panRunning;
 	private bool _dragging;
+	private bool _carried;
+	private SlotRef? _carriedFromMain;
+	private readonly Action? _onCarriedResolved;
 	private int _pressId;
 	private CancellationTokenSource? _timer;
 	private DateTime _suppressTapUntil = DateTime.MinValue;
@@ -956,12 +970,15 @@ public sealed class BoxOverviewPage : ContentPage
 
 	public BoxOverviewPage(int currentBox, Action<int> onJump,
 		string title = "盒子一览", string? hintText = null,
-		bool enableDrag = false)
+		bool enableDrag = false, SlotRef? carriedSlot = null,
+		Action? onCarriedResolved = null)
 	{
 		Title = title;
 		Ui.ApplyPageTheme(this);
 		_onJump = onJump;
 		_enableDrag = enableDrag;
+		_carriedFromMain = carriedSlot;
+		_onCarriedResolved = onCarriedResolved;
 		var sav = Sav;
 		_currentBox = Math.Clamp(currentBox, 0, Math.Max(0, sav.BoxCount - 1));
 		_previewBox = _currentBox;
@@ -980,7 +997,7 @@ public sealed class BoxOverviewPage : ContentPage
 		string hint = hintText is not null
 			? hintText + " 点一次先预览，再点同一盒子确认。"
 			: enableDrag
-				? "点盒子预览，再点同一盒子进入。长按预览里的宝可梦：拖到下方盒子移入、拖到预览内交换位置；长按盒子拖到另一盒子可整盒交换。"
+				? "点盒子预览，再点同一盒子进入。长按宝可梦/盒子浮起悬浮：松手保持悬浮，点目标盒子/格子放下（也可拖过去松手）；点原位置取消。"
 				: "点盒子预览，再点同一盒子进入；有宝可梦的盒子带精灵球标记。";
 		var hintLabel = Ui.Label(hint, 13, color: Ui.Sub);
 		hintLabel.LineBreakMode = LineBreakMode.WordWrap;
@@ -1005,6 +1022,28 @@ public sealed class BoxOverviewPage : ContentPage
 
 		RefreshPreview();
 		RefreshCubes();
+		if (_carriedFromMain is { } carried)
+		{
+			// Carried in floating from the main screen: pin it over
+			// this page; tap a box cube to drop it into that box,
+			// tap a preview slot to swap, tap ✕ hint area title to
+			// cancel via back. Resolved -> main clears its carry.
+			_pressKind = DragKind.Pokemon;
+			_pressIndex = carried.Slot;
+			_previewBox = carried.Box;
+			RefreshPreview();
+			UpdateCubeHighlights();
+			_floating = BuildFloating(DragKind.Pokemon, carried.Slot);
+			if (_floating is not null)
+			{
+				_dragging = true;
+				_carried = true;
+				_overlay.Add(_floating);
+				_currentPoint = new Point(200, 120);
+				PositionFloating();
+				_previewTitle.Text = "悬浮中：点下方盒子放进该盒子，点预览格子交换，返回取消";
+			}
+		}
 	}
 
 	protected override void OnDisappearing()
@@ -1012,7 +1051,7 @@ public sealed class BoxOverviewPage : ContentPage
 		base.OnDisappearing();
 		_timer?.Cancel();
 		if (_dragging)
-			EndDrag(commit: false);
+			EndDrag(commit: false); // also resolves main carry
 		ScrollLock.SetEnabled(_scroll, true);
 	}
 
@@ -1097,7 +1136,12 @@ public sealed class BoxOverviewPage : ContentPage
 			cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card2);
 			ApplyPreviewStroke(cell);
 			if (_enableDrag)
+			{
 				AttachDrag(cell, DragKind.Pokemon, captured);
+				var tap = new TapGestureRecognizer();
+				tap.Tapped += (_, _) => OnPreviewCellTapped(captured);
+				cell.GestureRecognizers.Add(tap);
+			}
 			_previewCells.Add((captured, cell));
 			preview.Add(cell, slot % columns, slot / columns);
 		}
@@ -1224,12 +1268,41 @@ public sealed class BoxOverviewPage : ContentPage
 			ApplyCubeStroke(box, cube);
 	}
 
+	private void OnPreviewCellTapped(int slot)
+	{
+		if (!_carried || DateTime.UtcNow < _suppressTapUntil)
+			return;
+		if (_pressKind != DragKind.Pokemon)
+			return;
+		if (slot == _pressIndex && _carriedFromMain is null)
+			EndDrag(commit: false); // tap source = cancel
+		else
+		{
+			_hoverSlot = slot;
+			_hoverBox = null;
+			EndDrag(commit: true);
+		}
+	}
+
 	/// <summary>
 	/// Tap once = preview that box on top and stay; tap the same
 	/// (already previewed) cube again = enter it.
 	/// </summary>
 	private async void OnCubeTapped(int box)
 	{
+		if (_carried && DateTime.UtcNow >= _suppressTapUntil)
+		{
+			// Tap target box while floating = drop there.
+			if (_pressKind == DragKind.Box && box == _pressIndex)
+				EndDrag(commit: false);
+			else
+			{
+				_hoverBox = box;
+				_hoverSlot = null;
+				EndDrag(commit: true);
+			}
+			return;
+		}
 		if (_dragging || _entering || DateTime.UtcNow < _suppressTapUntil)
 			return;
 		Ui.Haptic();
@@ -1297,7 +1370,7 @@ public sealed class BoxOverviewPage : ContentPage
 
 	private void OnPressed(Border view, DragKind kind, int index, PointerEventArgs e)
 	{
-		if (!_enableDrag || _dragging || !CanDrag(kind, index))
+		if (!_enableDrag || _dragging || _carried || !CanDrag(kind, index))
 			return;
 		_pressKind = kind;
 		_pressIndex = index;
@@ -1361,9 +1434,36 @@ public sealed class BoxOverviewPage : ContentPage
 			return;
 		_pressed = false;
 		_timer?.Cancel();
-		// Lifted but released without moving: pan never ran, end here.
-		if (_dragging && !_panRunning)
+		if (_dragging && !_panRunning && !_carried)
+			FinishRelease();
+	}
+
+	private void FinishRelease()
+	{
+		double dx = _currentPoint.X - _pressPoint.X;
+		double dy = _currentPoint.Y - _pressPoint.Y;
+		bool moved = Math.Sqrt(dx * dx + dy * dy) > 24;
+		bool hasTarget = _hoverSlot is { } slot && slot != _pressIndex
+			|| _hoverBox is { } box && box != (_pressKind == DragKind.Box ? _pressIndex : _previewBox);
+		if (moved && hasTarget)
 			EndDrag(commit: true);
+		else
+			EnterCarry();
+	}
+
+	private void EnterCarry()
+	{
+		_carried = true;
+		_pressed = false;
+		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
+		ScrollLock.SetEnabled(_scroll, true);
+		if (_root.Width > 0)
+			_currentPoint = new Point(_root.Width / 2, 120);
+		PositionFloating();
+		_previewTitle.Text = _pressKind == DragKind.Box
+			? $"盒子 {_pressIndex + 1} 悬浮中：点另一个盒子整盒交换，点原盒子取消"
+			: "宝可梦悬浮中：点下方盒子放进该盒子，点预览格子交换，点原位置取消";
+		TouchFeedback.Click();
 	}
 
 	private void OnPan(DragKind kind, int index, PanUpdatedEventArgs e)
@@ -1381,13 +1481,13 @@ public sealed class BoxOverviewPage : ContentPage
 				break;
 			case GestureStatus.Completed:
 				_panRunning = false;
-				if (_dragging)
-					EndDrag(commit: true);
+				if (_dragging && !_carried)
+					FinishRelease();
 				break;
 			case GestureStatus.Canceled:
 				_panRunning = false;
-				if (_dragging)
-					EndDrag(commit: false);
+				if (_dragging && !_carried)
+					EnterCarry();
 				break;
 		}
 	}
@@ -1659,7 +1759,10 @@ public sealed class BoxOverviewPage : ContentPage
 	{
 		var kind = _pressKind;
 		int source = _pressIndex;
-		int previewBox = _previewBox;
+		int previewBox = _carriedFromMain?.Box ?? _previewBox;
+		bool wasCarriedFromMain = _carriedFromMain is not null;
+		_carriedFromMain = null;
+		_carried = false;
 		int? hoverSlot = _hoverSlot;
 		int? hoverBox = _hoverBox;
 
@@ -1687,7 +1790,11 @@ public sealed class BoxOverviewPage : ContentPage
 		UpdatePreviewTitle();
 
 		if (!commit)
+		{
+			if (wasCarriedFromMain)
+				_onCarriedResolved?.Invoke();
 			return;
+		}
 
 		try
 		{
@@ -1739,6 +1846,8 @@ public sealed class BoxOverviewPage : ContentPage
 			RefreshPreview();
 			RefreshCubesPreservingScroll();
 		}
+		if (wasCarriedFromMain)
+			_onCarriedResolved?.Invoke();
 	}
 }
 
@@ -1765,6 +1874,7 @@ public sealed class PartyView : ContentView
 
 	public void Refresh()
 	{
+		_controller?.ClearCarry();
 		ScrollLock.SetEnabled(_scroll, true); // never leave a stale drag lock
 		var sav = SaveSession.EnsureLoaded();
 		_layout.Children.Clear();
@@ -2962,6 +3072,7 @@ internal sealed class SlotDragController
 	private bool _pressMoved;
 	private bool _panRunning;
 	private bool _dragging;
+	private bool _carried;
 	private SlotRef? _hover;
 	private View? _floating;
 	private CancellationTokenSource? _timer;
@@ -2979,11 +3090,38 @@ internal sealed class SlotDragController
 	/// <summary>True while dragging and briefly after drop (ignore taps/clicks).</summary>
 	public bool SuppressActions => _dragging || DateTime.UtcNow < _suppressTapUntil;
 
+	/// <summary>
+	/// Carry mode: long-press lifts the Pokémon into a floating
+	/// overlay on the main screen and it STAYS floating after the
+	/// finger lifts (pinned top-center). Tap a target slot to drop
+	/// /swap, tap the source slot to cancel, or (box page) tap the
+	/// box title to carry it into the HOME overview. Dragging and
+	/// releasing over a target still drops immediately.
+	/// </summary>
+	public SlotRef? CarriedSlot => _carried ? _pressSlot : null;
+
+	public void ClearCarry()
+	{
+		if (_carried)
+			EndDrag(commit: false);
+	}
+
 	public void Attach(Border cell, SlotRef slot)
 	{
 		var tap = new TapGestureRecognizer { NumberOfTapsRequired = 1 };
 		tap.Tapped += (_, _) =>
 		{
+			if (_carried && DateTime.UtcNow >= _suppressTapUntil)
+			{
+				if (slot == _pressSlot)
+					EndDrag(commit: false); // tap source = cancel carry
+				else
+				{
+					_hover = slot;
+					EndDrag(commit: true); // tap target = drop/swap
+				}
+				return;
+			}
 			if (!SuppressActions)
 				OnTap(slot);
 		};
@@ -3034,7 +3172,7 @@ internal sealed class SlotDragController
 
 	private void OnPointerMoved(SlotRef slot, PointerEventArgs e)
 	{
-		if (_pressSlot != slot || !_pressed)
+		if (_carried || _pressSlot != slot || !_pressed)
 			return;
 		if (e.GetPosition(Container) is not { } point)
 			return;
@@ -3107,9 +3245,37 @@ internal sealed class SlotDragController
 			return;
 		_pressed = false;
 		_timer?.Cancel();
-		// Lifted but released without moving: pan never ran, end here.
-		if (_dragging && !_panRunning)
+		// Lifted but released without moving: pan never ran.
+		// Stay floating in carry mode instead of cancelling.
+		if (_dragging && !_panRunning && !_carried)
+			FinishRelease();
+	}
+
+	private void FinishRelease()
+	{
+		double dx = _currentPoint.X - _pressPoint.X;
+		double dy = _currentPoint.Y - _pressPoint.Y;
+		bool moved = Math.Sqrt(dx * dx + dy * dy) > 24;
+		if (moved && _hover is { } hover && hover != _pressSlot)
 			EndDrag(commit: true);
+		else if (moved && _switchedBoxDuringDrag && _hover is null)
+			EndDrag(commit: true); // drop into switched-to box
+		else
+			EnterCarry();
+	}
+
+	private void EnterCarry()
+	{
+		_carried = true;
+		_pressed = false;
+		_edgeTimer?.Cancel();
+		HideCrossBoxHint();
+		_suppressTapUntil = DateTime.UtcNow.AddMilliseconds(600);
+		OnDragEnd?.Invoke(); // unlock scrolling while carried
+		if (Container.Width > 0)
+			_currentPoint = new Point(Container.Width / 2, 124);
+		PositionFloating();
+		TouchFeedback.Click();
 	}
 
 	private void OnPan(SlotRef slot, PanUpdatedEventArgs e)
@@ -3127,13 +3293,13 @@ internal sealed class SlotDragController
 				break;
 			case GestureStatus.Completed:
 				_panRunning = false;
-				if (_dragging)
-					EndDrag(commit: true);
+				if (_dragging && !_carried)
+					FinishRelease();
 				break;
 			case GestureStatus.Canceled:
 				_panRunning = false;
-				if (_dragging)
-					EndDrag(commit: false);
+				if (_dragging && !_carried)
+					EnterCarry();
 				break;
 		}
 	}
@@ -3254,7 +3420,7 @@ internal sealed class SlotDragController
 		// Y is relative to the grid, so Y < 10 (at/above the grid's
 		// top edge, toward the title row) already counts — no need
 		// to push far up over the title itself.
-		if (point.Y < 10)
+		if (point.Y < 130)
 			return point.X < width / 2 ? -1 : 1;
 		return 0;
 	}
@@ -3278,7 +3444,7 @@ internal sealed class SlotDragController
 		_rightEdgeHint = new BoxView { Color = zone, InputTransparent = true };
 		AbsoluteLayout.SetLayoutBounds(_rightEdgeHint, new Rect(width - 56, 0, 56, height));
 		var topStrip = new BoxView { Color = zone, InputTransparent = true };
-		AbsoluteLayout.SetLayoutBounds(topStrip, new Rect(0, 0, width, 10));
+		AbsoluteLayout.SetLayoutBounds(topStrip, new Rect(0, 0, width, 130));
 
 		_dragHintLabel = new Label
 		{
@@ -3345,29 +3511,56 @@ internal sealed class SlotDragController
 			FloatingSize, FloatingSize));
 	}
 
+	/// <summary>
+	/// Cell bounds in Container coordinates (walk parents, subtract
+	/// ScrollView offsets). Container may be the whole main screen
+	/// while cells live inside the scrolled grid — using raw cell
+	/// X/Y there was the drag disorder (floating/hover offset from
+	/// the finger by the header + scroll amount).
+	/// </summary>
+	private Rect BoundsInContainer(VisualElement view)
+	{
+		double x = 0, y = 0;
+		VisualElement? current = view;
+		while (current is not null && current != Container)
+		{
+			x += current.X;
+			y += current.Y;
+			if (current.Parent is ScrollView scroll)
+			{
+				x -= scroll.ScrollX;
+				y -= scroll.ScrollY;
+			}
+			current = current.Parent as VisualElement;
+		}
+		return new Rect(x, y, view.Width, view.Height);
+	}
+
 	private SlotRef? HitTest(Point point)
 	{
-		var targets = Targets();
+		var targets = Targets()
+			.Select(t => (t.Slot, Bounds: BoundsInContainer(t.Cell)))
+			.ToList();
 		if (targets.Count == 0)
 			return null;
-		foreach (var (slot, cell) in targets)
+		foreach (var (slot, bounds) in targets)
 		{
-			if (point.X >= cell.X && point.X <= cell.X + cell.Width
-				&& point.Y >= cell.Y && point.Y <= cell.Y + cell.Height)
+			if (point.X >= bounds.X && point.X <= bounds.X + bounds.Width
+				&& point.Y >= bounds.Y && point.Y <= bounds.Y + bounds.Height)
 				return slot;
 		}
 		// In a gap between cells but still over the grid/list: nearest center.
-		double minX = targets.Min(t => t.Cell.X);
-		double minY = targets.Min(t => t.Cell.Y);
-		double maxX = targets.Max(t => t.Cell.X + t.Cell.Width);
-		double maxY = targets.Max(t => t.Cell.Y + t.Cell.Height);
+		double minX = targets.Min(t => t.Bounds.X);
+		double minY = targets.Min(t => t.Bounds.Y);
+		double maxX = targets.Max(t => t.Bounds.X + t.Bounds.Width);
+		double maxY = targets.Max(t => t.Bounds.Y + t.Bounds.Height);
 		if (point.X < minX || point.X > maxX || point.Y < minY || point.Y > maxY)
 			return null;
 		return targets
 			.OrderBy(t =>
 			{
-				double dx = t.Cell.X + t.Cell.Width / 2 - point.X;
-				double dy = t.Cell.Y + t.Cell.Height / 2 - point.Y;
+				double dx = t.Bounds.X + t.Bounds.Width / 2 - point.X;
+				double dy = t.Bounds.Y + t.Bounds.Height / 2 - point.Y;
 				return dx * dx + dy * dy;
 			})
 			.First().Slot;
@@ -3398,6 +3591,7 @@ internal sealed class SlotDragController
 		var source = _pressSlot;
 		var hover = _hover;
 		_dragging = false;
+		_carried = false;
 		_pressed = false;
 		_timer?.Cancel();
 		// The tap recognizer fires on release; swallow it after a drag.
