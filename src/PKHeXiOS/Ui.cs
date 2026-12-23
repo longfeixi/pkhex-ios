@@ -52,12 +52,12 @@ public static class Ui
 	public static readonly Color Gold = Color.FromArgb("#F5A600");
 
 	// Light / dark pairs
-	public static readonly (Color Light, Color Dark) Bg = (Color.FromArgb("#F4F6FA"), Color.FromArgb("#0F1420"));
-	public static readonly (Color Light, Color Dark) Card = (Color.FromArgb("#C7FFFFFF"), Color.FromArgb("#C71A2233"));
-	public static readonly (Color Light, Color Dark) Card2 = (Color.FromArgb("#A6EEF1F7"), Color.FromArgb("#A6212B40"));
-	public static readonly (Color Light, Color Dark) Line = (Color.FromArgb("#DEE4EE"), Color.FromArgb("#34415C"));
-	public static readonly (Color Light, Color Dark) Text = (Color.FromArgb("#181E2C"), Color.FromArgb("#F0F4FF"));
-	public static readonly (Color Light, Color Dark) Sub = (Color.FromArgb("#6E7890"), Color.FromArgb("#96A3BE"));
+	public static readonly (Color Light, Color Dark) Bg = (Color.FromArgb("#EEF2FA"), Color.FromArgb("#EEF2FA"));
+	public static readonly (Color Light, Color Dark) Card = (Color.FromArgb("#B8FFFFFF"), Color.FromArgb("#B8FFFFFF"));
+	public static readonly (Color Light, Color Dark) Card2 = (Color.FromArgb("#99FFFFFF"), Color.FromArgb("#99FFFFFF"));
+	public static readonly (Color Light, Color Dark) Line = (Color.FromArgb("#C9D2E8"), Color.FromArgb("#C9D2E8"));
+	public static readonly (Color Light, Color Dark) Text = (Color.FromArgb("#181E2C"), Color.FromArgb("#181E2C"));
+	public static readonly (Color Light, Color Dark) Sub = (Color.FromArgb("#5B657D"), Color.FromArgb("#5B657D"));
 	// Row tints: legally obtainable / learnable = light green,
 	// illegal / not learnable = light red (marks + move record lists).
 	public static readonly (Color Light, Color Dark) LegalBg = (Color.FromArgb("#D9F2DF"), Color.FromArgb("#173D24"));
@@ -218,10 +218,29 @@ public static class Ui
 		Spacing = 10,
 	};
 
+	private static readonly HashSet<ContentPage> ThemeHooked = new();
 	public static void ApplyPageTheme(ContentPage page)
 	{
 		page.Themed(VisualElement.BackgroundColorProperty, Bg);
-		try { page.BackgroundImageSource = ThemeBackground(); } catch { }
+		// Never BackgroundImageSource: iOS renders it as a pattern at
+		// native pixel size, enlarging/cropping the artwork. Use a real
+		// AspectFill Image behind the content so the full render fits.
+		page.BackgroundImageSource = null;
+		WrapThemeBackground(page);
+		if (ThemeHooked.Add(page))
+			page.Appearing += (_, _) => WrapThemeBackground(page);
+	}
+	private static void WrapThemeBackground(ContentPage page)
+	{
+		if (page.Content is not View content) return;
+		if (content is Grid g && g.AutomationId == "theme-bg-wrap")
+		{
+			if (g.Children.OfType<Image>().FirstOrDefault() is { } img) img.Source = ThemeBackground();
+			return;
+		}
+		var wrap = new Grid { AutomationId = "theme-bg-wrap" };
+		var bg = new Image { Source = ThemeBackground(), Aspect = Aspect.AspectFill, InputTransparent = true };
+		wrap.Add(bg); wrap.Add(content); page.Content = wrap;
 	}
 
 	public static void Haptic()
