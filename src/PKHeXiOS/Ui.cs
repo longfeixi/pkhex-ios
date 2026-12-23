@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
@@ -30,11 +31,17 @@ public static class Ui
 
 	// Uniform LARGE sprite display sizes (pt). Every Pokémon sprite is
 	// rendered in a fixed square box of exactly this size with
-	// AspectFit (see SpriteImage), so base sprites (96x96 PokeAPI
-	// canvas) and form sprites (68x56 PKHeX canvas) occupy the same
-	// display box regardless of source PNG dimensions. BoxSpriteSize
-	// ~fills a 6-column box cell's width on a phone (the circled
-	// Arceus in the user's screenshot is the size standard).
+	// AspectFit (see SpriteImage). A fixed box alone is NOT enough:
+	// base sprites sit on a 96x96 PokeAPI canvas with varying
+	// transparent padding and form sprites on a 68x56 PKHeX canvas
+	// whose actual artwork is often only ~28x27, so forms rendered
+	// tiny next to a normal Arceus. Pokémon sprite PNGs are therefore
+	// trimmed to their alpha bounding box and integer-upscaled
+	// before display (PokemonPngTrim), so the artwork itself — not
+	// the canvas — fills the box for every species/form, in the box
+	// grid and the editor alike. BoxSpriteSize ~fills a 6-column box
+	// cell's width on a phone (the circled Arceus in the user's
+	// screenshot is the size standard).
 	public const double BoxSpriteSize = 56;
 	public const double PartySpriteSize = 72;
 	public const double DetailSpriteSize = 72;
@@ -190,14 +197,40 @@ public static class Ui
 
 	private static readonly Dictionary<string, ImageSource?> SpriteCache = new();
 	private static readonly Dictionary<string, Task<ImageSource?>> SpriteInFlight = new();
+	// Trimmed/upscaled embedded form-sprite PNG bytes, by form key
+	// ("{species}-{form}[s]"); decoded+trimmed once, then reused by
+	// every box cell / editor header showing that form.
+	private static readonly Dictionary<string, byte[]> FormSpriteCache = new();
+
+	private static byte[] GetFormSpriteBytes(string formKey, string b64)
+	{
+		lock (FormSpriteCache)
+		{
+			if (FormSpriteCache.TryGetValue(formKey, out var cached))
+				return cached;
+			byte[] bytes;
+			try
+			{
+				var raw = Convert.FromBase64String(b64);
+				bytes = PokemonPngTrim.TrimAndUpscale(raw) ?? raw;
+			}
+			catch
+			{
+				bytes = Array.Empty<byte>(); // corrupt embed -> blank, never crash
+			}
+			FormSpriteCache[formKey] = bytes;
+			return bytes;
+		}
+	}
 
 	public static Image SpriteImage(string? packagePath, double size, string? fallbackPath = null)
 	{
-		// Fixed square display box + AspectFit: the rendered size is
-		// identical for every species/form even though source PNGs
-		// differ (96x96 base vs 68x56 form artwork). InputTransparent
-		// so a scroll/drag starting on the sprite reaches the cell
-		// gestures and the ScrollView instead of stopping on the image.
+		// Fixed square display box + AspectFit. For Pokémon sprites
+		// the PNG is alpha-trimmed first (see PokemonPngTrim), so the
+		// artwork fills this box uniformly; item/ball sprites are
+		// shown untrimmed. InputTransparent so a scroll/drag starting
+		// on the sprite reaches the cell gestures and the ScrollView
+		// instead of stopping on the image.
 		var image = new Image
 		{
 			WidthRequest = size,
@@ -219,8 +252,12 @@ public static class Ui
 	/// Form-aware sprite. Form artwork is embedded (FormSprites,
 	/// original PKHeX b_{id}-{form}, incl. Eternal Floette 670-5) and
 	/// rendered in the exact same fixed display box as base sprites —
-	/// no form text label is overlaid anywhere. Forms without embedded
-	/// artwork try sprites/{id}-{form}.png, then fall back to base.
+	/// no form text label is overlaid anywhere. Both embedded form
+	/// artwork and package sprites/{id}.png are alpha-trimmed +
+	/// integer-upscaled (PokemonPngTrim) so form artwork fills the
+	/// box just like a base sprite instead of rendering at ~28x27
+	/// inside its 68x56 canvas. Forms without embedded artwork try
+	/// sprites/{id}-{form}.png, then fall back to base.
 	/// </summary>
 	public static Image PokemonSprite(ushort species, bool shiny, double size, byte form)
 	{
@@ -231,10 +268,12 @@ public static class Ui
 		// Form sprites: original PKHeX b_{id}-{form} artwork embedded
 		// (Eternal Floette 670-5, megas, regionals, etc.) so every form
 		// matches its original instead of the base form.
-		if (form > 0 && FormSprites.Base64.TryGetValue($"{species}-{form}{suffix}", out var b64))
+		string formKey = $"{species}-{form}{suffix}";
+		if (form > 0 && FormSprites.Base64.TryGetValue(formKey, out var b64))
 		{
 			var img = SpriteImage(null, size);
-			img.Source = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b64)));
+			var bytes = GetFormSpriteBytes(formKey, b64);
+			img.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
 			return img;
 		}
 		if (form > 0)
@@ -303,6 +342,13 @@ public static class Ui
 			using var ms = new MemoryStream();
 			await stream.CopyToAsync(ms);
 			var bytes = ms.ToArray();
+			// Pokémon sprites only (sprites/{id}[s].png and
+			// sprites/{id}-{form}[s].png): trim transparent padding
+			// and integer-upscale so the artwork fills the fixed
+			// display box like the circled normal Arceus. Item/ball
+			// sprites (items/...) are never trimmed.
+			if (path.StartsWith("sprites/", StringComparison.Ordinal))
+				bytes = PokemonPngTrim.TrimAndUpscale(bytes) ?? bytes;
 			source = ImageSource.FromStream(() => new MemoryStream(bytes));
 		}
 		catch
@@ -315,6 +361,395 @@ public static class Ui
 			SpriteInFlight.Remove(path);
 		}
 		return source;
+	}
+
+	/// <summary>
+	/// Pure C# PNG alpha-trim + nearest-neighbor integer upscale for
+	/// Pokémon sprites (no platform image APIs, no trimming-config
+	/// impact). Decodes non-interlaced PNGs of color types 0 (gray),
+	/// 2 (RGB), 3 (palette, incl. tRNS), 4 (gray+alpha) and 6 (RGBA)
+	/// at bit depths 8/16 and, where the format allows, 1/2/4;
+	/// crops to the alpha bounding box with 1px padding; upscales by
+	/// the smallest integer factor that makes the larger dimension
+	/// at least 112px (factor capped at 16); re-encodes as RGBA PNG.
+	/// Returns null on any failure (interlaced, corrupt, fully
+	/// transparent, ...) so callers fall back to the original bytes.
+	/// </summary>
+	private static class PokemonPngTrim
+	{
+		private const int TargetMaxDimension = 112;
+		private const int MaxFactor = 16;
+		private const int MaxPixels = 4 * 1024 * 1024;
+
+		public static byte[]? TrimAndUpscale(byte[] png)
+		{
+			try
+			{
+				return TrimAndUpscaleCore(png);
+			}
+			catch
+			{
+				return null; // any decode/encode failure -> original sprite
+			}
+		}
+
+		private static byte[]? TrimAndUpscaleCore(byte[] png)
+		{
+			if (png.Length < 8
+				|| png[0] != 0x89 || png[1] != (byte)'P' || png[2] != (byte)'N' || png[3] != (byte)'G'
+				|| png[4] != 0x0D || png[5] != 0x0A || png[6] != 0x1A || png[7] != 0x0A)
+				return null;
+
+			int width = 0, height = 0, bitDepth = 0, colorType = -1;
+			byte[]? palette = null;
+			byte[]? trns = null;
+			using var idat = new MemoryStream();
+			bool sawIhdr = false;
+			int pos = 8;
+			while (pos + 8 <= png.Length)
+			{
+				uint length = ReadBE32(png, pos);
+				if (length > png.Length || pos + 12 + (long)length > png.Length)
+					return null;
+				int len = (int)length;
+				int data = pos + 8;
+				if (ChunkIs(png, pos + 4, "IHDR"))
+				{
+					if (len != 13)
+						return null;
+					width = (int)ReadBE32(png, data);
+					height = (int)ReadBE32(png, data + 4);
+					bitDepth = png[data + 8];
+					colorType = png[data + 9];
+					// Compression / filter methods must be 0; interlaced
+					// (Adam7) sprites fall back to the original bytes.
+					if (png[data + 10] != 0 || png[data + 11] != 0 || png[data + 12] != 0)
+						return null;
+					sawIhdr = true;
+				}
+				else if (ChunkIs(png, pos + 4, "PLTE"))
+				{
+					palette = png.AsSpan(data, len).ToArray();
+				}
+				else if (ChunkIs(png, pos + 4, "tRNS"))
+				{
+					trns = png.AsSpan(data, len).ToArray();
+				}
+				else if (ChunkIs(png, pos + 4, "IDAT"))
+				{
+					idat.Write(png, data, len);
+				}
+				else if (ChunkIs(png, pos + 4, "IEND"))
+				{
+					break;
+				}
+				pos += 12 + len;
+			}
+
+			if (!sawIhdr || width <= 0 || height <= 0 || (long)width * height > MaxPixels)
+				return null;
+			int channels = colorType switch
+			{
+				0 => 1,
+				2 => 3,
+				3 => 1,
+				4 => 2,
+				6 => 4,
+				_ => 0,
+			};
+			if (channels == 0 || idat.Length == 0)
+				return null;
+			bool depthOk = colorType switch
+			{
+				0 => bitDepth is 1 or 2 or 4 or 8 or 16,
+				3 => bitDepth is 1 or 2 or 4 or 8,
+				_ => bitDepth is 8 or 16,
+			};
+			if (!depthOk)
+				return null;
+			if (colorType == 3 && (palette is null || palette.Length < 3 || palette.Length % 3 != 0))
+				return null;
+
+			// Inflate IDAT (zlib stream) and undo per-row filters.
+			int rowBytes = (int)(((long)width * channels * bitDepth + 7) / 8);
+			long rawLength = (long)(rowBytes + 1) * height;
+			if (rawLength > 64L * 1024 * 1024)
+				return null;
+			var raw = new byte[rawLength];
+			idat.Position = 0;
+			using (var zlib = new ZLibStream(idat, CompressionMode.Decompress))
+			{
+				int read = 0;
+				while (read < raw.Length)
+				{
+					int n = zlib.Read(raw, read, raw.Length - read);
+					if (n == 0)
+						break;
+					read += n;
+				}
+				if (read != raw.Length)
+					return null;
+			}
+			var scan = new byte[rowBytes * height];
+			int bpp = Math.Max(1, (channels * bitDepth + 7) / 8);
+			for (int y = 0; y < height; y++)
+			{
+				int src = y * (rowBytes + 1);
+				int dst = y * rowBytes;
+				int filter = raw[src];
+				if (filter > 4)
+					return null;
+				for (int i = 0; i < rowBytes; i++)
+				{
+					int a = i >= bpp ? scan[dst + i - bpp] : 0;
+					int b = y > 0 ? scan[dst - rowBytes + i] : 0;
+					int c = y > 0 && i >= bpp ? scan[dst - rowBytes + i - bpp] : 0;
+					int predictor = filter switch
+					{
+						0 => 0,
+						1 => a,
+						2 => b,
+						3 => (a + b) / 2,
+						_ => Paeth(a, b, c),
+					};
+					scan[dst + i] = (byte)(raw[src + 1 + i] + predictor);
+				}
+			}
+
+			// tRNS transparent sample values (gray / RGB), compared
+			// against raw samples at the PNG's own bit depth.
+			int trnsGray = -1, trnsR = -1, trnsG = -1, trnsB = -1;
+			if (trns is not null && colorType == 0 && trns.Length >= 2)
+				trnsGray = (trns[0] << 8) | trns[1];
+			if (trns is not null && colorType == 2 && trns.Length >= 6)
+			{
+				trnsR = (trns[0] << 8) | trns[1];
+				trnsG = (trns[2] << 8) | trns[3];
+				trnsB = (trns[4] << 8) | trns[5];
+			}
+
+			// Convert to RGBA8.
+			var rgba = new byte[width * height * 4];
+			for (int y = 0; y < height; y++)
+			{
+				int row = y * rowBytes;
+				for (int x = 0; x < width; x++)
+				{
+					byte r, g, b, a;
+					switch (colorType)
+					{
+						case 0:
+						{
+							int v = Sample(scan, row, x, 0, channels, bitDepth);
+							r = g = b = To8(v, bitDepth);
+							a = v == trnsGray ? (byte)0 : (byte)255;
+							break;
+						}
+						case 2:
+						{
+							int vr = Sample(scan, row, x, 0, channels, bitDepth);
+							int vg = Sample(scan, row, x, 1, channels, bitDepth);
+							int vb = Sample(scan, row, x, 2, channels, bitDepth);
+							r = To8(vr, bitDepth);
+							g = To8(vg, bitDepth);
+							b = To8(vb, bitDepth);
+							a = vr == trnsR && vg == trnsG && vb == trnsB ? (byte)0 : (byte)255;
+							break;
+						}
+						case 3:
+						{
+							int index = Sample(scan, row, x, 0, channels, bitDepth);
+							if (index * 3 + 2 >= palette!.Length)
+								return null;
+							r = palette[index * 3];
+							g = palette[index * 3 + 1];
+							b = palette[index * 3 + 2];
+							a = trns is not null && index < trns.Length ? trns[index] : (byte)255;
+							break;
+						}
+						case 4:
+						{
+							r = g = b = To8(Sample(scan, row, x, 0, channels, bitDepth), bitDepth);
+							a = To8(Sample(scan, row, x, 1, channels, bitDepth), bitDepth);
+							break;
+						}
+						default: // 6
+						{
+							r = To8(Sample(scan, row, x, 0, channels, bitDepth), bitDepth);
+							g = To8(Sample(scan, row, x, 1, channels, bitDepth), bitDepth);
+							b = To8(Sample(scan, row, x, 2, channels, bitDepth), bitDepth);
+							a = To8(Sample(scan, row, x, 3, channels, bitDepth), bitDepth);
+							break;
+						}
+					}
+					if (a == 0)
+						r = g = b = 0; // no color bleed from transparent pixels when scaled
+					int o = (y * width + x) * 4;
+					rgba[o] = r;
+					rgba[o + 1] = g;
+					rgba[o + 2] = b;
+					rgba[o + 3] = a;
+				}
+			}
+
+			// Alpha bounding box.
+			int minX = width, minY = height, maxX = -1, maxY = -1;
+			for (int y = 0; y < height; y++)
+			{
+				for (int x = 0; x < width; x++)
+				{
+					if (rgba[(y * width + x) * 4 + 3] == 0)
+						continue;
+					if (x < minX) minX = x;
+					if (x > maxX) maxX = x;
+					if (y < minY) minY = y;
+					if (y > maxY) maxY = y;
+				}
+			}
+			if (maxX < 0)
+				return null; // fully transparent -> original
+
+			// Crop with 1px padding (clamped to the canvas).
+			minX = Math.Max(0, minX - 1);
+			minY = Math.Max(0, minY - 1);
+			maxX = Math.Min(width - 1, maxX + 1);
+			maxY = Math.Min(height - 1, maxY + 1);
+			int cropW = maxX - minX + 1;
+			int cropH = maxY - minY + 1;
+
+			int maxDim = Math.Max(cropW, cropH);
+			int factor = Math.Max(1, (TargetMaxDimension + maxDim - 1) / maxDim);
+			if (factor > MaxFactor)
+				factor = MaxFactor;
+			while (factor > 1 && (long)cropW * factor * cropH * factor > MaxPixels)
+				factor--;
+			if (factor == 1 && cropW == width && cropH == height)
+				return null; // already fills its canvas -> original
+
+			// Nearest-neighbor upscale into filtered scanlines.
+			int outW = cropW * factor;
+			int outH = cropH * factor;
+			var outRaw = new byte[(outW * 4 + 1) * outH];
+			for (int oy = 0; oy < outH; oy++)
+			{
+				int sy = minY + oy / factor;
+				int dst = oy * (outW * 4 + 1); // filter byte stays 0
+				for (int ox = 0; ox < outW; ox++)
+				{
+					int sx = minX + ox / factor;
+					int s = (sy * width + sx) * 4;
+					int d = dst + 1 + ox * 4;
+					outRaw[d] = rgba[s];
+					outRaw[d + 1] = rgba[s + 1];
+					outRaw[d + 2] = rgba[s + 2];
+					outRaw[d + 3] = rgba[s + 3];
+				}
+			}
+
+			// Encode RGBA PNG.
+			using var compressed = new MemoryStream();
+			using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+				zlib.Write(outRaw, 0, outRaw.Length);
+			using var pngOut = new MemoryStream();
+			pngOut.Write(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A }, 0, 8);
+			var ihdr = new byte[13];
+			WriteBE32(ihdr, 0, (uint)outW);
+			WriteBE32(ihdr, 4, (uint)outH);
+			ihdr[8] = 8; // bit depth
+			ihdr[9] = 6; // color type RGBA
+			WriteChunk(pngOut, "IHDR", ihdr);
+			WriteChunk(pngOut, "IDAT", compressed.ToArray());
+			WriteChunk(pngOut, "IEND", Array.Empty<byte>());
+			return pngOut.ToArray();
+		}
+
+		private static int Sample(byte[] scan, int row, int x, int channel, int channels, int bitDepth)
+		{
+			if (bitDepth == 8)
+				return scan[row + (x * channels + channel)];
+			if (bitDepth == 16)
+			{
+				int o = row + (x * channels + channel) * 2;
+				return (scan[o] << 8) | scan[o + 1];
+			}
+			// Sub-byte depths only occur with a single channel
+			// (gray / palette), packed MSB-first.
+			int bitPos = x * bitDepth;
+			int shift = 8 - bitDepth - (bitPos % 8);
+			return (scan[row + bitPos / 8] >> shift) & ((1 << bitDepth) - 1);
+		}
+
+		private static byte To8(int value, int bitDepth) => bitDepth switch
+		{
+			8 => (byte)value,
+			16 => (byte)(value >> 8),
+			_ => (byte)(value * 255 / ((1 << bitDepth) - 1)),
+		};
+
+		private static int Paeth(int a, int b, int c)
+		{
+			int p = a + b - c;
+			int pa = Math.Abs(p - a);
+			int pb = Math.Abs(p - b);
+			int pc = Math.Abs(p - c);
+			if (pa <= pb && pa <= pc)
+				return a;
+			return pb <= pc ? b : c;
+		}
+
+		private static bool ChunkIs(byte[] png, int offset, string type)
+			=> png[offset] == (byte)type[0] && png[offset + 1] == (byte)type[1]
+				&& png[offset + 2] == (byte)type[2] && png[offset + 3] == (byte)type[3];
+
+		private static uint ReadBE32(byte[] bytes, int offset)
+			=> ((uint)bytes[offset] << 24) | ((uint)bytes[offset + 1] << 16)
+				| ((uint)bytes[offset + 2] << 8) | bytes[offset + 3];
+
+		private static void WriteBE32(byte[] bytes, int offset, uint value)
+		{
+			bytes[offset] = (byte)(value >> 24);
+			bytes[offset + 1] = (byte)(value >> 16);
+			bytes[offset + 2] = (byte)(value >> 8);
+			bytes[offset + 3] = (byte)value;
+		}
+
+		private static void WriteChunk(Stream stream, string type, byte[] data)
+		{
+			var header = new byte[8];
+			WriteBE32(header, 0, (uint)data.Length);
+			for (int i = 0; i < 4; i++)
+				header[4 + i] = (byte)type[i];
+			stream.Write(header, 0, header.Length);
+			stream.Write(data, 0, data.Length);
+			var crcBytes = new byte[4];
+			WriteBE32(crcBytes, 0, Crc32(type, data));
+			stream.Write(crcBytes, 0, crcBytes.Length);
+		}
+
+		private static readonly uint[] CrcTable = BuildCrcTable();
+
+		private static uint[] BuildCrcTable()
+		{
+			var table = new uint[256];
+			for (uint n = 0; n < 256; n++)
+			{
+				uint c = n;
+				for (int k = 0; k < 8; k++)
+					c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+				table[n] = c;
+			}
+			return table;
+		}
+
+		private static uint Crc32(string type, byte[] data)
+		{
+			uint c = 0xFFFFFFFFu;
+			for (int i = 0; i < 4; i++)
+				c = CrcTable[(c ^ (byte)type[i]) & 0xFF] ^ (c >> 8);
+			foreach (byte b in data)
+				c = CrcTable[(c ^ b) & 0xFF] ^ (c >> 8);
+			return c ^ 0xFFFFFFFFu;
+		}
 	}
 }
 
