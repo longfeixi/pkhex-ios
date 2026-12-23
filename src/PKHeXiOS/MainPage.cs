@@ -891,7 +891,7 @@ public sealed class BoxOverviewPage : ContentPage
 		top.Add(Ui.Label(title, 22, bold: true));
 		string hint = hintText is not null
 			? hintText + " 点一次先预览，再点同一盒子确认。"
-			: "点盒子预览，再点同一盒子进入。图标：关闭的绿方块=空盒，打开的方块=未满，打开的方块上有精灵球=已满。";
+			: "点盒子预览，再点同一盒子进入。图标：打开的方块=空盒，打开的方块上有精灵球=有宝可梦未满，闭合的绿方块=已满。";
 		var hintLabel = Ui.Label(hint, 13, color: Ui.Sub);
 		hintLabel.LineBreakMode = LineBreakMode.WordWrap;
 		top.Add(hintLabel);
@@ -1041,9 +1041,9 @@ public sealed class BoxOverviewPage : ContentPage
 		bool occupied = count > 0;
 		bool full = sav.BoxSlotCount > 0 && count >= sav.BoxSlotCount;
 
-		// HOME-style state icon (not text): empty = closed green
-		// cube, partial = open cube, full = open cube with a
-		// Poké Ball on top.
+		// HOME-style state icon (not text): empty = open cube
+		// (no Pokémon), partial = open cube with a Poké Ball,
+		// full = closed green cube.
 		var cubeContent = new Grid { InputTransparent = true };
 		cubeContent.RowDefinitions.Add(new RowDefinition(GridLength.Star));
 		cubeContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -1081,9 +1081,9 @@ public sealed class BoxOverviewPage : ContentPage
 	}
 
 	/// <summary>
-	/// HOME box state icon drawn with polygons: empty = closed
-	/// green cube; partial = open cube (no ball); full = open
-	/// cube with a Poké Ball sitting on top.
+	/// HOME box state icon drawn with polygons: empty = open
+	/// cube (no ball); partial = open cube with a Poké Ball;
+	/// full = closed green cube.
 	/// </summary>
 	private static Grid BuildBoxStateVisual(bool occupied, bool full)
 	{
@@ -1106,22 +1106,23 @@ public sealed class BoxOverviewPage : ContentPage
 				polygon.Points.Add(point);
 			return polygon;
 		}
-		if (!occupied)
+		if (full)
 		{
-			// Closed cube: top / left / right faces.
+			// Full: closed cube, top / left / right faces.
 			grid.Add(Poly("#7AC74F", new Point(28, 4), new Point(48, 14), new Point(28, 24), new Point(8, 14)));
 			grid.Add(Poly("#2E9E4F", new Point(8, 14), new Point(28, 24), new Point(28, 48), new Point(8, 38)));
 			grid.Add(Poly("#1E7A34", new Point(28, 24), new Point(48, 14), new Point(48, 38), new Point(28, 48)));
 			return grid;
 		}
-		// Open cube: flaps, dark interior, walls.
+		// Open cube (empty or partial): flaps, dark interior, walls.
 		grid.Add(Poly("#7AC74F", new Point(10, 28), new Point(0, 18), new Point(14, 10), new Point(28, 18)));
 		grid.Add(Poly("#66BB6A", new Point(46, 28), new Point(56, 18), new Point(42, 10), new Point(28, 18)));
 		grid.Add(Poly("#14532D", new Point(28, 18), new Point(46, 28), new Point(28, 38), new Point(10, 28)));
 		grid.Add(Poly("#2E9E4F", new Point(10, 28), new Point(28, 38), new Point(28, 52), new Point(10, 42)));
 		grid.Add(Poly("#1E7A34", new Point(28, 38), new Point(46, 28), new Point(46, 42), new Point(28, 52)));
-		if (full)
+		if (occupied)
 		{
+			// Partial: Poké Ball = has Pokémon but not full.
 			var ball = Ui.BallSprite(4, 28);
 			ball.HorizontalOptions = LayoutOptions.Center;
 			ball.VerticalOptions = LayoutOptions.Start;
