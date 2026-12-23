@@ -1397,4 +1397,1134 @@ public static class Names
 	public static bool CanLearn(bool[] learnable, ushort move)
 		=> move < learnable.Length && learnable[move];
 
+	// ---- Z-A 甜甜圈 (desktop-style editor support) ----
+
+	/// <summary>五味顺序（与 DonutInfo.RecalculateDonutFlavors 一致）：辣/涩/甜/苦/酸。</summary>
+	public static readonly string[] DonutTasteNames = ["辣", "涩", "甜", "苦", "酸"];
+
+	/// <summary>Five-flavor profile of a donut from its 8 berries.</summary>
+	public static int[] DonutFlavorProfile(Donut9a donut)
+	{
+		var flavors = new int[5];
+		try { donut.RecalculateDonutFlavors(flavors); }
+		catch { /* unknown berries contribute 0 */ }
+		return flavors;
+	}
+
+	public static bool DonutIsOccupied(Donut9a donut) => donut.MillisecondsSince1970 != 0;
+
+	public static string DonutSummary(Donut9a donut)
+	{
+		if (!DonutIsOccupied(donut))
+			return "空位";
+		var flavors = new[] { donut.Flavor0, donut.Flavor1, donut.Flavor2 }
+			.Where(f => f != 0)
+			.Select(f => DonutFlavorName(DonutFlavorIndex(f)));
+		return $"{donut.Stars} 星 · 饱腹 {donut.Calories} 千卡 · 等级提升 +{donut.LevelBoost}"
+			+ $" · {string.Join(" / ", flavors)}";
+	}
+
+	/// <summary>Raw 0x48-byte donut record (desktop import/export unit).</summary>
+	public static byte[] DonutToBytes(Donut9a donut) => donut.Data.ToArray();
+
+	/// <summary>
+	/// Import one raw donut record. Accepts exactly Donut9a.Size bytes, or
+	/// a longer file whose first record is used by the caller slicing.
+	/// Returns false (no write) on a bad length.
+	/// </summary>
+	public static bool TryImportDonut(Donut9a target, ReadOnlySpan<byte> data)
+	{
+		if (data.Length < Donut9a.Size)
+			return false;
+		data[..Donut9a.Size].CopyTo(target.Data);
+		if (target.MillisecondsSince1970 == 0)
+		{
+			// A zero timestamp reads as empty in-game even with data.
+			var now = DateTime.Now;
+			target.MillisecondsSince1970 = (ulong)(now - Donut9a.Epoch).TotalMilliseconds;
+			try { target.DateTime1900.Timestamp = now; } catch { }
+		}
+		try { target.RecalculateDonutStats(); } catch { }
+		return true;
+	}
+
+	/// <summary>Copy one donut over a range [start, endExclusive). Returns slots written.</summary>
+	public static int CloneDonutToRange(SAV9ZA sav, int source, int start, int endExclusive)
+	{
+		int written = 0;
+		var src = sav.Donuts.GetDonut(Math.Clamp(source, 0, DonutPocket9a.MaxCount - 1));
+		var bytes = DonutToBytes(src);
+		for (int i = Math.Clamp(start, 0, DonutPocket9a.MaxCount);
+			i < Math.Clamp(endExclusive, 0, DonutPocket9a.MaxCount); i++)
+		{
+			if (i == source)
+				continue;
+			bytes.CopyTo(sav.Donuts.GetDonut(i).Data);
+			written++;
+		}
+		return written;
+	}
+
+	// ---- 图鉴编辑 (real writes to the save's dex flags) ----
+
+	/// <summary>Dex state of one species in the loaded save.</summary>
+	public sealed record DexState(bool Seen, bool Caught, bool ShinySeen,
+		bool SupportsShiny, bool SupportsGenderFormLanguage, string Note);
+
+	private static bool DexShinySeen(SaveFile sav, ushort species)
+	{
+		try
+		{
+			switch (sav)
+			{
+				case SAV9ZA za:
+					var entry = za.Zukan.GetEntry(species);
+					for (byte f = 0; f < 32; f++)
+						if (entry.GetIsShinySeen(f))
+							return true;
+					return false;
+				case SAV9SV sv:
+					return sv.Zukan.DexPaldea.Get(species).GetSeenIsShiny()
+						|| sv.Zukan.DexKitakami.Get(species).GetIsModelSeen(true);
+				case SAV8BS bs:
+					bs.Zukan.GetGenderFlags(species, out _, out _, out bool ms, out bool fs);
+					return ms || fs;
+				case SAV8LA la:
+					return la.PokedexSave.GetSelectedShiny(species);
+				default:
+					// Gen5-8 Zukan<T>: seen bit regions 2/3 = shiny male/female.
+					if (TryGetZukan(sav, out var apply))
+						return apply(species);
+					return false;
+			}
+		}
+		catch { return false; }
+	}
+
+	// Shiny-seen probe for the generic Zukan<T> generations (5/6/7/7b/8),
+	// whose concrete types differ per save class.
+	private static bool TryGetZukan(SaveFile sav, out Func<ushort, bool> shinySeen)
+	{
+		shinySeen = _ => false;
+		switch (sav)
+		{
+			case SAV5 s: shinySeen = sp => s.Zukan.GetSeen(sp, 2) || s.Zukan.GetSeen(sp, 3); return true;
+			case SAV6XY s: shinySeen = sp => s.Zukan.GetSeen(sp, 2) || s.Zukan.GetSeen(sp, 3); return true;
+			case SAV6AO s: shinySeen = sp => s.Zukan.GetSeen(sp, 2) || s.Zukan.GetSeen(sp, 3); return true;
+			case SAV7 s: shinySeen = sp => s.Zukan.GetSeen(sp, 2) || s.Zukan.GetSeen(sp, 3); return true;
+			case SAV7b s: shinySeen = sp => s.Zukan.GetSeen(sp, 2) || s.Zukan.GetSeen(sp, 3); return true;
+			case SAV8SWSH s: shinySeen = sp => s.Zukan.GetSeenRegion(sp, 0, 2) || s.Zukan.GetSeenRegion(sp, 0, 3) || s.Zukan.GetDisplayShiny(sp); return true;
+			default: return false;
+		}
+	}
+
+	public static DexState GetDexState(SaveFile sav, ushort species)
+	{
+		bool seen = false, caught = false;
+		try { seen = sav.GetSeen(species); } catch { }
+		try { caught = sav.GetCaught(species); } catch { }
+		bool shinySupport = sav.Generation >= 5;
+		bool detailSupport = sav.Generation >= 4;
+		string note = sav switch
+		{
+			SAV8LA => "阿尔宙斯图鉴为调查课题制：见过/捕获按获得标记写入，闪光为图鉴展示标记。",
+			_ when sav.Generation <= 3 => "第1-3世代图鉴只有见过/捕获标记（无闪光/性别/形态/语言）。",
+			_ when sav.Generation == 4 => "第4世代支持性别/形态/语言（部分种类），无闪光见过标记。",
+			_ => "支持见过/捕获/闪光见过，以及性别/形态/语言标记。",
+		};
+		return new DexState(seen, caught, shinySupport && DexShinySeen(sav, species),
+			shinySupport, detailSupport, note);
+	}
+
+	/// <summary>
+	/// Dispatch to the concrete dex block's bulk/entry APIs. Every branch
+	/// writes into the save's own dex bytes (export SAV to persist).
+	/// Returns false when this save has no writable dex API.
+	/// </summary>
+	private static bool DexApply(SaveFile sav, Action<DexOps> action)
+	{
+		DexOps? ops = sav switch
+		{
+			SAV4 s => new DexOps(s.Dex.CompleteDex, s.Dex.SeenAll, s.Dex.CaughtAll,
+				(sp, shiny) => s.Dex.SetDexEntryAll(sp, shiny), s.Dex.ClearDexEntryAll,
+				(sp, v, shiny) => s.Dex.SetAllSeen(v, shiny)),
+			// Gen5/6 dex blocks are standalone (not ZukanBase): GiveAll
+			// is their entry-all, SeenAll/CaughtAll the bulk APIs.
+			SAV5 s => new DexOps(
+				shiny => { s.Zukan.SeenAll(shiny); s.Zukan.CaughtAll(LanguageID.ChineseS, true); s.Zukan.IsNationalDexUnlocked = true; },
+				shiny => s.Zukan.SeenAll(shiny),
+				_ => s.Zukan.CaughtAll(LanguageID.ChineseS, true),
+				(sp, shiny) => s.Zukan.GiveAll(sp, true, shiny, LanguageID.ChineseS, true),
+				sp => { s.Zukan.ClearSeen(sp); s.Zukan.SetCaught(sp, false); s.Zukan.SetAllLanguage(sp, false); },
+				(sp, v, shiny) => s.Zukan.GiveAll(sp, v, shiny, LanguageID.ChineseS, true)),
+			SAV6XY s => Zukan6Ops(s.Zukan),
+			SAV6AO s => Zukan6Ops(s.Zukan),
+			SAV7 s => ZukanOps(s.Zukan),
+			SAV7b s => ZukanOps(s.Zukan),
+			SAV8SWSH s => ZukanOps(s.Zukan),
+			SAV8BS s => ZukanOps(s.Zukan),
+			SAV9SV s => ZukanOps(s.Zukan),
+			SAV9ZA s => ZukanOps(s.Zukan),
+			_ => null,
+		};
+		if (ops is null)
+			return false;
+		action(ops);
+		return true;
+	}
+
+	private sealed record DexOps(
+		Action<bool> Complete, Action<bool> SeenAll, Action<bool> CaughtAll,
+		Action<ushort, bool> EntryAll, Action<ushort> ClearEntry,
+		Action<ushort, bool, bool> SetAllSeenSpecies);
+
+	private static DexOps Zukan6Ops(Zukan6 zukan) => new(
+		shiny => { zukan.SeenAll(shiny); zukan.CaughtAll(LanguageID.ChineseS, true); zukan.IsNationalDexUnlocked = true; },
+		shiny => zukan.SeenAll(shiny),
+		_ => zukan.CaughtAll(LanguageID.ChineseS, true),
+		(sp, shiny) => zukan.GiveAll(sp, true, shiny, LanguageID.ChineseS, true),
+		sp => { zukan.ClearSeen(sp); zukan.SetCaught(sp, false); zukan.SetAllLanguage(sp, false); },
+		(sp, v, shiny) => zukan.GiveAll(sp, v, shiny, LanguageID.ChineseS, true));
+
+	private static DexOps ZukanOps<T>(ZukanBase<T> zukan) where T : SaveFile => new(
+		shiny => zukan.CompleteDex(shiny),
+		shiny => zukan.SeenAll(shiny),
+		shiny => zukan.CaughtAll(shiny),
+		(sp, shiny) => zukan.SetDexEntryAll(sp, shiny),
+		sp => zukan.ClearDexEntryAll(sp),
+		// Per-species seen toggle: entry-all/clear are the granular APIs
+		// every generation exposes; seen-only is handled by caller logic.
+		(sp, v, shiny) => { if (v) zukan.SetDexEntryAll(sp, shiny); else zukan.ClearDexEntryAll(sp); });
+
+	/// <summary>Species that exist in this save's game (dex list).</summary>
+	public static List<ushort> DexSpecies(SaveFile sav)
+	{
+		var list = new List<ushort>();
+		for (ushort i = 1; i <= sav.MaxSpeciesID; i++)
+		{
+			bool inGame;
+			try { inGame = sav.Personal.IsSpeciesInGame(i); }
+			catch { inGame = true; }
+			if (inGame)
+				list.Add(i);
+		}
+		return list;
+	}
+
+	/// <summary>
+	/// Set seen/caught/shiny-seen for one species. Caught implies seen;
+	/// un-seeing clears caught+shiny. Gender/form/language flags are set
+	/// by the generation's own entry-all logic when caught/shiny is on.
+	/// </summary>
+	public static string SetDexFlags(SaveFile sav, ushort species,
+		bool? seen, bool? caught, bool? shinySeen)
+	{
+		if (!sav.HasPokeDex)
+			return "此版本没有图鉴数据。";
+		var current = GetDexState(sav, species);
+		bool wantSeen = seen ?? current.Seen;
+		bool wantCaught = caught ?? current.Caught;
+		bool wantShiny = shinySeen ?? current.ShinySeen;
+		if (wantCaught || wantShiny)
+			wantSeen = true;
+		if (!wantSeen)
+			wantCaught = wantShiny = false;
+
+		try
+		{
+			if (sav is SAV8LA la)
+			{
+				SetDexFlagsLA(la, species, wantSeen, wantCaught, wantShiny);
+			}
+			else if (sav.Generation <= 3)
+			{
+				sav.SetSeen(species, wantSeen);
+				sav.SetCaught(species, wantCaught);
+			}
+			else if (!wantSeen)
+			{
+				DexApply(sav, ops => ops.ClearEntry(species));
+			}
+			else if (wantCaught || wantShiny)
+			{
+				// Entry-all sets seen (all genders/forms) + caught +
+				// languages, plus shiny-seen when requested. If caught
+				// is not wanted but shiny is, entry-all still marks
+				// caught on most gens — undo caught where a granular
+				// API exists (SV/ZA/BDSP entries, generic Zukan).
+				DexApply(sav, ops => ops.EntryAll(species, wantShiny));
+				if (!wantCaught)
+					ClearDexCaughtOnly(sav, species);
+				if (!wantShiny && current.ShinySeen)
+					ClearDexShinyOnly(sav, species);
+			}
+			else
+			{
+				// Seen only: entry-all then strip caught/shiny/language.
+				DexApply(sav, ops => ops.EntryAll(species, false));
+				ClearDexCaughtOnly(sav, species);
+				ClearDexShinyOnly(sav, species);
+			}
+		}
+		catch (Exception ex)
+		{
+			return $"图鉴写入失败：{ex.Message}";
+		}
+		var after = GetDexState(sav, species);
+		return $"{Species(species)}：见过 {(after.Seen ? "✓" : "✗")} · 捕获 {(after.Caught ? "✓" : "✗")}"
+			+ (after.SupportsShiny ? $" · 闪光见过 {(after.ShinySeen ? "✓" : "✗")}" : "")
+			+ "（已写入存档，导出 SAV 生效）";
+	}
+
+	private static void ClearDexCaughtOnly(SaveFile sav, ushort species)
+	{
+		try
+		{
+			switch (sav)
+			{
+				case SAV9ZA za:
+					var e9a = za.Zukan.GetEntry(species);
+					for (byte f = 0; f < 32; f++)
+						e9a.SetIsFormCaught(f, false);
+					e9a.SetLanguageFlagAll(false);
+					e9a.ClearDisplay();
+					break;
+				case SAV9SV sv:
+					sv.Zukan.DexPaldea.Get(species).ClearCaught();
+					sv.Zukan.DexKitakami.Get(species).ClearCaught();
+					break;
+				case SAV8BS bs:
+					if (bs.Zukan.GetState(species) >= ZukanState8b.Caught)
+						bs.Zukan.SetState(species, ZukanState8b.Seen);
+					break;
+				case SAV5 s: s.Zukan.SetCaught(species, false); break;
+				case SAV6XY s: s.Zukan.SetCaught(species, false); break;
+				case SAV6AO s: s.Zukan.SetCaught(species, false); break;
+				case SAV7 s: s.Zukan.SetCaught(species, false); break;
+				case SAV7b s: s.Zukan.SetCaught(species, false); break;
+				case SAV8SWSH s: s.Zukan.SetCaught(species, false); break;
+				case SAV4 s: s.Dex.SetCaught(species, false); break;
+				default: sav.SetCaught(species, false); break;
+			}
+		}
+		catch { /* best effort; state read-back reports the truth */ }
+	}
+
+	private static void ClearDexShinyOnly(SaveFile sav, ushort species)
+	{
+		try
+		{
+			switch (sav)
+			{
+				case SAV9ZA za:
+					var e9a = za.Zukan.GetEntry(species);
+					for (byte f = 0; f < 32; f++)
+						e9a.SetIsShinySeen(f, false);
+					e9a.SetDisplayIsShiny(false);
+					break;
+				case SAV9SV sv:
+					sv.Zukan.DexPaldea.Get(species).SetSeenIsShiny(false);
+					sv.Zukan.DexKitakami.Get(species).SetIsModelSeen(true, false);
+					break;
+				case SAV8BS bs:
+					bs.Zukan.GetGenderFlags(species, out bool m2, out bool f2, out _, out _);
+					bs.Zukan.SetGenderFlags(species, m2, f2, false, false);
+					break;
+				case SAV5 s: s.Zukan.SetSeen(species, 2, false); s.Zukan.SetSeen(species, 3, false); break;
+				case SAV6XY s: s.Zukan.SetSeen(species, 2, false); s.Zukan.SetSeen(species, 3, false); break;
+				case SAV6AO s: s.Zukan.SetSeen(species, 2, false); s.Zukan.SetSeen(species, 3, false); break;
+				case SAV7 s: s.Zukan.SetSeen(species, 2, false); s.Zukan.SetSeen(species, 3, false); break;
+				case SAV7b s: s.Zukan.SetSeen(species, 2, false); s.Zukan.SetSeen(species, 3, false); break;
+				case SAV8SWSH s: s.Zukan.SetSeenRegion(species, 0, 2, false); s.Zukan.SetSeenRegion(species, 0, 3, false); s.Zukan.SetDisplayShiny(species, false); break;
+			}
+		}
+		catch { /* best effort */ }
+	}
+
+	private static void SetDexFlagsLA(SAV8LA la, ushort species, bool seen, bool caught, bool shiny)
+	{
+		var dex = la.PokedexSave;
+		byte formCount = 1;
+		try { formCount = Math.Max((byte)1, la.Personal[species].FormCount); } catch { }
+		for (byte form = 0; form < formCount; form++)
+		{
+			if (!dex.HasFormStorage(species, form))
+				continue;
+			// Obtain flags: bit0 male / bit1 female / bit2 shiny-ish display
+			// variants are game-managed; set/clear the whole byte via the
+			// public flag APIs so seen/caught read back consistently.
+			dex.SetPokeSeenInWildFlags(species, form, seen ? (byte)0xFF : (byte)0);
+			dex.SetPokeObtainFlags(species, form, caught ? (byte)0xFF : (byte)0);
+			dex.SetPokeCaughtInWildFlags(species, form, caught ? (byte)0xFF : (byte)0);
+		}
+		if (seen)
+		{
+			try { dex.SetPokeHasBeenUpdated(species); } catch { }
+			try { dex.SetSelectedGenderForm(species, 0, false, shiny, false); } catch { }
+		}
+	}
+
+	/// <summary>Batch-modify a selection. Null = leave that flag alone.</summary>
+	public static string SetDexBatch(SaveFile sav, IReadOnlyCollection<ushort> species,
+		bool? seen, bool? caught, bool? shinySeen)
+	{
+		int ok = 0, fail = 0;
+		foreach (var sp in species)
+		{
+			var msg = SetDexFlags(sav, sp, seen, caught, shinySeen);
+			if (msg.Contains("失败") || msg.Contains("没有图鉴"))
+				fail++;
+			else
+				ok++;
+		}
+		return $"批量修改完成：{ok} 种已写入{(fail > 0 ? $"，{fail} 种失败" : "")}（导出 SAV 生效）。";
+	}
+
+	/// <summary>
+	/// 获得全部图鉴： actually writes every in-game species' seen+caught
+	/// (+gender/form/language, +shiny-seen when requested) via the
+	/// generation's CompleteDex. Returns a read-back summary.
+	/// </summary>
+	public static string CompleteDex(SaveFile sav, bool shinyToo)
+	{
+		if (!sav.HasPokeDex)
+			return "此版本没有图鉴数据。";
+		try
+		{
+			if (sav is SAV8LA la)
+			{
+				foreach (var sp in DexSpecies(sav))
+					SetDexFlagsLA(la, sp, true, true, shinyToo);
+			}
+			else if (sav.Generation <= 3)
+			{
+				foreach (var sp in DexSpecies(sav))
+				{
+					sav.SetSeen(sp, true);
+					sav.SetCaught(sp, true);
+				}
+				// National dex unlock where the save exposes it.
+				if (sav is SAV3 s3)
+					try { s3.NationalDex = true; } catch { }
+			}
+			else
+			{
+				DexApply(sav, ops => ops.Complete(shinyToo));
+				if (sav is SAV4 s4)
+					try { s4.NationalDex = true; } catch { }
+			}
+		}
+		catch (Exception ex)
+		{
+			return $"获得全部图鉴失败：{ex.Message}";
+		}
+		int seen = 0, caught = 0, shiny = 0;
+		var all = DexSpecies(sav);
+		foreach (var sp in all)
+		{
+			var st = GetDexState(sav, sp);
+			if (st.Seen) seen++;
+			if (st.Caught) caught++;
+			if (st.ShinySeen) shiny++;
+		}
+		return $"获得全部图鉴完成：见过 {seen}/{all.Count} · 捕获 {caught}/{all.Count}"
+			+ (shinyToo ? $" · 闪光见过 {shiny}/{all.Count}" : "")
+			+ "（已写入存档，导出 SAV 生效）";
+	}
+
+	/// <summary>Clear the whole dex (seen+caught+shiny) where supported.</summary>
+	public static string ClearDex(SaveFile sav)
+	{
+		if (!sav.HasPokeDex)
+			return "此版本没有图鉴数据。";
+		try
+		{
+			if (sav is SAV8LA la)
+			{
+				foreach (var sp in DexSpecies(sav))
+					SetDexFlagsLA(la, sp, false, false, false);
+			}
+			else if (sav.Generation <= 3)
+			{
+				foreach (var sp in DexSpecies(sav))
+				{
+					sav.SetSeen(sp, false);
+					sav.SetCaught(sp, false);
+				}
+			}
+			else
+			{
+				foreach (var sp in DexSpecies(sav))
+					DexApply(sav, ops => ops.ClearEntry(sp));
+			}
+		}
+		catch (Exception ex)
+		{
+			return $"清空图鉴失败：{ex.Message}";
+		}
+		return "图鉴已清空（已写入存档，导出 SAV 生效）。";
+	}
+
+	// ---- 数据库生成合法化 (encounter/gift generation fixups) ----
+
+	public static ulong RandomHomeTracker()
+	{
+		ulong tracker = 0;
+		while (tracker == 0)
+			tracker = ((ulong)(uint)Random.Shared.NextInt64(0, uint.MaxValue) << 32)
+				| (uint)Random.Shared.NextInt64(0, uint.MaxValue);
+		return tracker;
+	}
+
+	private static bool IsHomeGift(IEncounterTemplate enc) => enc switch
+	{
+		WA9 { IsHOMEGift: true } => true,
+		WC9 { IsHOMEGift: true } => true,
+		WA8 { IsHOMEGift: true } => true,
+		WB8 { IsHOMEGift: true } => true,
+		WC8 { IsHOMEGift: true } => true,
+		_ => false,
+	};
+
+	/// <summary>
+	/// Generate from a database encounter/gift and apply every fixup
+	/// legality expects but ConvertToPKM leaves out: alpha, Z-A plus
+	/// flags, fateful flag from the template, HOME tracker (set when
+	/// required, zeroed when it must be zero), ribbon/mark cleanup via
+	/// RibbonVerifier's own Fix (adds missing required ribbons, removes
+	/// invalid ones), and the HOME shiny Volcanion data corrections.
+	/// </summary>
+	public static PKM GenerateLegal(IEncounterable enc, SaveFile sav)
+	{
+		var pk = enc.ConvertToPKM(sav);
+		ApplyGeneratedFixups(pk, enc, sav);
+		return pk;
+	}
+
+	public static void ApplyGeneratedFixups(PKM pk, IEncounterTemplate enc, SaveFile? sav)
+	{
+		ApplyEncounterAlpha(pk, enc);
+		ApplyLegalPlusFlags(pk);
+
+		// Fateful: exactly what the template says, never leftover state.
+		try
+		{
+			if (enc is IFatefulEncounterReadOnly fateful)
+				pk.FatefulEncounter = fateful.FatefulEncounter;
+			else if (!pk.IsEgg)
+				pk.FatefulEncounter = false;
+		}
+		catch { }
+
+		// HOME tracker: required for HOME gifts / cross-context origins,
+		// must be zero for eggs and same-context fresh encounters.
+		if (pk is IHomeTrack home)
+		{
+			bool required;
+			try { required = !pk.IsEgg && HomeTrackerUtil.IsRequired(enc, pk); }
+			catch { required = IsHomeGift(enc); }
+			if (required && home.Tracker == 0)
+				home.Tracker = RandomHomeTracker();
+			else if (!required && enc.Context == pk.Context)
+				home.Tracker = 0;
+		}
+		if (IsHomeGift(enc) && sav is not null)
+		{
+			// HOME gifts arrive via HOME: current save is the handler.
+			try
+			{
+				if (!string.Equals(pk.OriginalTrainerName, sav.OT, StringComparison.Ordinal))
+				{
+					pk.HandlingTrainerName = sav.OT;
+					pk.HandlingTrainerGender = sav.Gender;
+					pk.CurrentHandler = 1;
+				}
+			}
+			catch { }
+		}
+
+		FixRibbonsAndMarks(pk);
+		ApplyHomeShinyVolcanion(pk, enc);
+		ApplyLegalPlusFlags(pk);
+		try { pk.HealPP(); pk.ResetPartyStats(); pk.RefreshChecksum(); } catch { }
+	}
+
+	/// <summary>
+	/// Ribbon/mark cleanup: RibbonVerifier.Fix adds missing required
+	/// ribbons and removes invalid ones (iterated, since one fix can
+	/// unlock another); illegal marks are cleared (legal marks kept,
+	/// at most one encounter mark); a dangling affixed ribbon is reset.
+	/// </summary>
+	public static void FixRibbonsAndMarks(PKM pk)
+	{
+		for (int pass = 0; pass < 3; pass++)
+		{
+			try
+			{
+				var la = new LegalityAnalysis(pk);
+				var args = new RibbonVerifierArguments(pk, la.EncounterMatch, la.Info.EvoChainsAllGens);
+				Span<RibbonResult> results = stackalloc RibbonResult[RibbonVerifier.MaxRibbonCount];
+				int count = RibbonVerifier.GetRibbonResults(args, results);
+				if (count == 0)
+					break;
+				for (int i = 0; i < count; i++)
+				{
+					try { results[i].Fix(args); } catch { }
+				}
+			}
+			catch { break; }
+		}
+		// Marks: clear illegal, keep legal, one encounter mark max.
+		try
+		{
+			if (pk is IRibbonIndex ribbons)
+			{
+				var legal = LegalMarks(pk);
+				bool keptEncounterMark = false;
+				for (var mark = RibbonIndex.MarkLunchtime; mark <= RibbonIndex.MAX_COUNT - 1; mark++)
+				{
+					if (!ribbons.GetRibbon((int)mark))
+						continue;
+					bool isMark = IsEncounterMark(mark)
+						|| mark is RibbonIndex.MarkJumbo or RibbonIndex.MarkMini
+							or RibbonIndex.MarkItemfinder or RibbonIndex.MarkPartner
+							or RibbonIndex.MarkGourmand or RibbonIndex.MarkAlpha
+							or RibbonIndex.MarkMightiest or RibbonIndex.MarkTitan;
+					if (!isMark)
+						continue;
+					if (!legal.Contains(mark)
+						|| (IsEncounterMark(mark) && keptEncounterMark))
+						ribbons.SetRibbon((int)mark, false);
+					else if (IsEncounterMark(mark))
+						keptEncounterMark = true;
+				}
+			}
+		}
+		catch { }
+		try
+		{
+			if (pk is IRibbonSetAffixed affixed && affixed.AffixedRibbon >= 0
+				&& pk is IRibbonIndex idx
+				&& !idx.GetRibbon(affixed.AffixedRibbon))
+				affixed.AffixedRibbon = AffixedRibbon.None;
+		}
+		catch { }
+	}
+
+	/// <summary>
+	/// HOME shiny Volcanion (WA9 CardID 9034): the template conversion
+	/// leaves non-perfect IVs random (HomeBaseIV only covers the ZA
+	/// starters 9031-9033), may substitute the save OT when the redeem
+	/// language has no OT slot, and never sets a HOME tracker.
+	/// Fixed data: IV 20/31/20/31/20/31, Modest, Lv50, OT HOME,
+	/// ID 260427, Cherish Ball, Souvenir ribbon (+Classic when the
+	/// template carries it), ZA origin mark, tracker set.
+	/// </summary>
+	public static bool ApplyHomeShinyVolcanion(PKM pk, IEncounterTemplate enc)
+	{
+		bool isVolcanionGift = pk.Species == (int)global::PKHeX.Core.Species.Volcanion
+			&& enc is WA9 { CardID: 9034 };
+		if (!isVolcanionGift)
+			return false;
+		pk.IV_HP = 20; pk.IV_ATK = 31; pk.IV_DEF = 20;
+		pk.IV_SPA = 31; pk.IV_SPD = 20; pk.IV_SPE = 31;
+		pk.Nature = Nature.Modest;
+		try { pk.StatAlignment = Nature.Modest; } catch { }
+		pk.CurrentLevel = 50;
+		try { pk.MetLevel = 50; } catch { }
+		pk.OriginalTrainerName = "HOME";
+		try
+		{
+			if (pk.GetDisplayTID() != 260427)
+				pk.SetDisplayID(260427, pk.GetDisplaySID());
+		}
+		catch { }
+		pk.Ball = (byte)global::PKHeX.Core.Ball.Cherish;
+		pk.FatefulEncounter = true;
+		if (pk is PA9)
+			pk.Version = GameVersion.ZA; // 密阿雷（Z-A）来源标记
+		if (pk is IRibbonSetEvent4 event4)
+		{
+			event4.RibbonSouvenir = true; // 纪念奖章
+			if (enc is IRibbonSetEvent4 giftRibbons && giftRibbons.RibbonClassic)
+				event4.RibbonClassic = true;
+		}
+		if (pk is IRibbonSetAffixed affixed)
+			affixed.AffixedRibbon = -1; // no affixed ribbon (Souvenir affixed is illegal here)
+		if (pk is IHomeTrack home && home.Tracker == 0)
+			home.Tracker = RandomHomeTracker();
+		try { pk.SetIsShiny(true); } catch { }
+		return true;
+	}
+
+	// ---- 插件： 一键自动合法 (AutoMod-style) ----
+
+	public static int LegalityIssueCount(PKM pk, SaveFile? sav, bool isParty)
+	{
+		try
+		{
+			var origin = isParty ? StorageSlotType.Party : StorageSlotType.Box;
+			var la = sav is null
+				? new LegalityAnalysis(pk, origin)
+				: new LegalityAnalysis(pk, sav.Personal, origin);
+			return la.Valid ? 0 : Math.Max(1, la.Results.Count(r => !r.Valid));
+		}
+		catch { return int.MaxValue; }
+	}
+
+	private static void FixMovesLegal(PKM pk, SaveFile? sav, ushort[] preferred)
+	{
+		try
+		{
+			var la = sav is null ? new LegalityAnalysis(pk) : new LegalityAnalysis(pk, sav.Personal);
+			Span<ushort> suggested = stackalloc ushort[4];
+			la.GetSuggestedCurrentMoves(suggested);
+			var learnable = LearnableMoves(pk, sav);
+			var chosen = new ushort[4];
+			var used = new HashSet<ushort>();
+			int slot = 0;
+			foreach (var move in preferred.Concat(suggested.ToArray()))
+			{
+				if (slot >= 4)
+					break;
+				if (move != 0 && CanLearn(learnable, move) && used.Add(move))
+					chosen[slot++] = move;
+			}
+			pk.Move1 = chosen[0]; pk.Move2 = chosen[1];
+			pk.Move3 = chosen[2]; pk.Move4 = chosen[3];
+			if (pk.Format >= 6)
+			{
+				Span<ushort> relearn = stackalloc ushort[4];
+				try
+				{
+					la.GetSuggestedRelearnMovesFromEncounter(relearn);
+					pk.RelearnMove1 = relearn[0]; pk.RelearnMove2 = relearn[1];
+					pk.RelearnMove3 = relearn[2]; pk.RelearnMove4 = relearn[3];
+				}
+				catch { }
+			}
+		}
+		catch { }
+		ApplyLegalPlusFlags(pk);
+		try { pk.HealPP(); } catch { }
+	}
+
+	/// <summary>
+	/// AutoMod-style legalize: (1) in-place fixups on a clone (moves,
+	/// ribbons/marks, fateful, tracker, plus flags, ball), then
+	/// (2) encounter regeneration preserving species/form/shiny/gender/
+	/// nature/IVs/EVs/level/nickname/held item/ball variants, same
+	/// context first then cross-generation with HOME bookkeeping.
+	/// Returns the best candidate (null when nothing improved).
+	/// </summary>
+	public static (PKM? Fixed, string Message) AutoLegalize(PKM orig, SaveFile sav, bool isParty = false)
+	{
+		int origIssues = LegalityIssueCount(orig, sav, isParty);
+		if (origIssues == 0)
+			return (null, "已经是合法的，无需修复。");
+
+		ushort species = orig.Species;
+		byte form = orig.Form;
+		bool shiny = orig.IsShiny;
+		byte gender = orig.Gender;
+		byte level = orig.CurrentLevel;
+		var nature = orig.Nature;
+		var statNature = orig.StatAlignment;
+		int[] ivs = [orig.IV_HP, orig.IV_ATK, orig.IV_DEF, orig.IV_SPA, orig.IV_SPD, orig.IV_SPE];
+		int[] evs = [orig.EV_HP, orig.EV_ATK, orig.EV_DEF, orig.EV_SPA, orig.EV_SPD, orig.EV_SPE];
+		ushort[] moves = [orig.Move1, orig.Move2, orig.Move3, orig.Move4];
+		bool nicknamed = orig.IsNicknamed;
+		string nickname = orig.Nickname;
+		int heldItem = orig.HeldItem;
+		byte ball = orig.Ball;
+		byte friendship = orig.OriginalTrainerFriendship;
+		int abilityNumber = orig.AbilityNumber;
+		byte hyperFlags = orig is IHyperTrain ht ? ht.HyperTrainFlags : (byte)0;
+
+		PKM? best = null;
+		int bestIssues = origIssues;
+		void Consider(PKM candidate)
+		{
+			int issues = LegalityIssueCount(candidate, sav, isParty);
+			if (issues < bestIssues)
+			{
+				best = candidate;
+				bestIssues = issues;
+			}
+		}
+
+		// 1) In-place fixups.
+		try
+		{
+			var clone = orig.Clone();
+			FixMovesLegal(clone, sav, moves);
+			if (clone.Ball == 0)
+				clone.Ball = (byte)global::PKHeX.Core.Ball.Poke;
+			try
+			{
+				var la = new LegalityAnalysis(clone);
+				var enc = la.EncounterMatch;
+				if (enc is IFatefulEncounterReadOnly fateful)
+					clone.FatefulEncounter = fateful.FatefulEncounter;
+				if (clone is IHomeTrack home)
+				{
+					bool required = !clone.IsEgg && HomeTrackerUtil.IsRequired(enc, clone);
+					if (required && home.Tracker == 0)
+						home.Tracker = RandomHomeTracker();
+					else if (!required && clone.IsEgg)
+						home.Tracker = 0;
+				}
+			}
+			catch { }
+			FixRibbonsAndMarks(clone);
+			ApplyLegalPlusFlags(clone);
+			Consider(clone);
+			if (bestIssues == 0)
+				return (best, "修复完成：已修正招式/缎带/证章/命运标记/HOME追踪等，现在合法了。");
+		}
+		catch { /* fall through to regeneration */ }
+
+		// 2) Regeneration preserving traits.
+		var criteria = new EncounterCriteria
+		{
+			Shiny = shiny ? Shiny.Always : Shiny.Never,
+			Nature = (int)nature < 25 ? nature : Nature.Random,
+			IV_HP = (sbyte)Math.Clamp(ivs[0], 0, 31),
+			IV_ATK = (sbyte)Math.Clamp(ivs[1], 0, 31),
+			IV_DEF = (sbyte)Math.Clamp(ivs[2], 0, 31),
+			IV_SPA = (sbyte)Math.Clamp(ivs[3], 0, 31),
+			IV_SPD = (sbyte)Math.Clamp(ivs[4], 0, 31),
+			IV_SPE = (sbyte)Math.Clamp(ivs[5], 0, 31),
+		};
+		int tried = 0;
+
+		void ApplyPreserved(PKM pk)
+		{
+			pk.IV_HP = ivs[0]; pk.IV_ATK = ivs[1]; pk.IV_DEF = ivs[2];
+			pk.IV_SPA = ivs[3]; pk.IV_SPD = ivs[4]; pk.IV_SPE = ivs[5];
+			pk.EV_HP = evs[0]; pk.EV_ATK = evs[1]; pk.EV_DEF = evs[2];
+			pk.EV_SPA = evs[3]; pk.EV_SPD = evs[4]; pk.EV_SPE = evs[5];
+			if (pk.Format >= 8 && (int)statNature < 25)
+				try { pk.StatAlignment = statNature; } catch { }
+			if (pk is IHyperTrain hyper && hyperFlags != 0)
+				try { hyper.HyperTrainFlags = hyperFlags; } catch { }
+			try { if (pk.Gender != gender) pk.SetGender(gender); } catch { }
+			try { pk.RefreshAbility(abilityNumber >> 1); } catch { }
+			if (heldItem > 0 && heldItem <= pk.MaxItemID)
+				pk.HeldItem = heldItem;
+			try { pk.OriginalTrainerFriendship = friendship; } catch { }
+			if (nicknamed && nickname.Length > 0)
+				try { pk.SetNickname(nickname); } catch { }
+			FixMovesLegal(pk, sav, moves);
+			if (level > pk.CurrentLevel)
+				pk.CurrentLevel = level;
+		}
+
+		void ConsiderEncounter(IEncounterable enc, ITrainerInfo trainer)
+		{
+			if (bestIssues == 0 || tried >= 160)
+				return;
+			if (enc.Species != species || enc.Form != form)
+				return;
+			tried++;
+			PKM generated;
+			try
+			{
+				generated = enc is IEncounterConvertible convertible
+					? convertible.ConvertToPKM(trainer, criteria)
+					: enc.ConvertToPKM(trainer);
+			}
+			catch { return; }
+			if (generated.Species != species)
+				return;
+			if (generated.GetType() != orig.GetType())
+			{
+				PKM? converted;
+				try { converted = EntityConverter.ConvertToType(generated, orig.GetType(), out _); }
+				catch { return; }
+				if (converted is null)
+					return;
+				generated = converted;
+			}
+			bool transferred = enc.Context != orig.Context;
+			foreach (bool preserveBall in new[] { true, false })
+			{
+				foreach (bool forceShiny in new[] { false, true })
+				{
+					if (bestIssues == 0)
+						return;
+					if (forceShiny && generated.IsShiny == shiny)
+						continue;
+					var candidate = generated.Clone();
+					try
+					{
+						ApplyPreserved(candidate);
+						if (preserveBall && ball != 0)
+							candidate.Ball = ball;
+						if (forceShiny)
+							try { candidate.SetIsShiny(shiny); } catch { }
+						// Generated fixups (alpha/plus/fateful/tracker/ribbons),
+						// then re-apply preserved traits ribbons may depend on.
+						ApplyGeneratedFixups(candidate, enc, sav);
+						ApplyPreserved(candidate);
+						if (transferred && candidate is IHomeTrack home && home.Tracker == 0)
+							home.Tracker = RandomHomeTracker();
+						if (transferred)
+						{
+							try
+							{
+								candidate.HandlingTrainerName = sav.OT;
+								candidate.CurrentHandler = 1;
+							}
+							catch { }
+						}
+						FixRibbonsAndMarks(candidate);
+						ApplyLegalPlusFlags(candidate);
+						candidate.HealPP();
+					}
+					catch { continue; }
+					Consider(candidate);
+				}
+			}
+		}
+
+		try
+		{
+			var template = orig.Clone();
+			template.Species = species;
+			template.Form = form;
+			var versions = new List<GameVersion>();
+			foreach (var v in new[] { sav.Version, orig.Version })
+				if (v.Context == orig.Context && !versions.Contains(v))
+					versions.Add(v);
+			try
+			{
+				foreach (var v in GameUtil.GetVersionsInGeneration(orig.Context, orig.Version))
+					if (!versions.Contains(v))
+						versions.Add(v);
+			}
+			catch { }
+			foreach (var enc in EncounterMovesetGenerator.GenerateEncounters(
+				template, ReadOnlyMemory<ushort>.Empty, versions.ToArray()))
+			{
+				if (bestIssues == 0 || tried >= 90)
+					break;
+				ConsiderEncounter(enc, sav);
+			}
+		}
+		catch { /* cross-generation below */ }
+
+		if (bestIssues > 0)
+		{
+			try
+			{
+				var encounters = SearchEncounters([species], new DbFilters(), 300)
+					.Where(e => e.Context != orig.Context)
+					.OrderByDescending(e => e.Generation)
+					.ToList();
+				foreach (var enc in encounters)
+				{
+					if (bestIssues == 0 || tried >= 160)
+						break;
+					ITrainerInfo trainer = sav;
+					try
+					{
+						string otName = string.IsNullOrWhiteSpace(orig.OriginalTrainerName)
+							? "PKHeX" : orig.OriginalTrainerName;
+						var blank = BlankSaveFile.Get(enc.Context, otName,
+							(LanguageID)Math.Clamp(orig.Language, 1, 10));
+						blank.SetDisplayID(orig.GetDisplayTID(), orig.GetDisplaySID());
+						if (blank.OT == sav.OT && blank.GetDisplayTID() == sav.GetDisplayTID())
+							blank.SetDisplayID(orig.GetDisplayTID() + 1, orig.GetDisplaySID());
+						trainer = blank;
+					}
+					catch { }
+					ConsiderEncounter(enc, trainer);
+				}
+			}
+			catch { }
+		}
+
+		if (best is null)
+			return (null, $"未能自动修复（仍有 {origIssues} 项问题）。可以尝试在数据库里重新生成这只宝可梦。");
+		return bestIssues == 0
+			? (best, "修复完成：已按合法相遇重新生成并保留主要特征，现在合法了。")
+			: (best, $"已尽量修复：问题从 {origIssues} 项减少到 {bestIssues} 项，剩余问题见合法性列表。");
+	}
+
+	// ---- 插件： TeraFinder / SeedFinder (SV 太晶团战种子) ----
+
+	public sealed record TeraRaidSlot(string Map, int Index, uint Seed,
+		uint AreaId, string Content, bool Enabled);
+
+	/// <summary>Current SV raid crystals (Paldea/Kitakami/Blueberry) with seeds.</summary>
+	public static List<TeraRaidSlot> ListTeraRaids(SaveFile sav)
+	{
+		var result = new List<TeraRaidSlot>();
+		if (sav is not SAV9SV sv)
+			return result;
+		void Add(string map, RaidSpawnList9 list)
+		{
+			try
+			{
+				int count = Math.Min(list.CountUsed, list.CountAll);
+				for (int i = 0; i < count; i++)
+				{
+					var raid = list.GetRaid(i);
+					if (raid.AreaID == 0 && raid.Seed == 0)
+						continue;
+					result.Add(new TeraRaidSlot(map, i, raid.Seed, raid.AreaID,
+						raid.Content.ToString(), raid.IsEnabled));
+				}
+			}
+			catch { /* DLC block absent on base saves */ }
+		}
+		Add("帕底亚", sv.RaidPaldea);
+		Add("北上乡", sv.RaidKitakami);
+		Add("蓝莓学园", sv.RaidBlueberry);
+		return result;
+	}
+
+	/// <summary>Write a raid seed back into the save (SV only).</summary>
+	public static bool SetTeraRaidSeed(SaveFile sav, string map, int index, uint seed)
+	{
+		if (sav is not SAV9SV sv)
+			return false;
+		try
+		{
+			var list = map switch
+			{
+				"北上乡" => sv.RaidKitakami,
+				"蓝莓学园" => sv.RaidBlueberry,
+				_ => sv.RaidPaldea,
+			};
+			if (index < 0 || index >= list.CountAll)
+				return false;
+			list.GetRaid(index).Seed = seed;
+			return true;
+		}
+		catch { return false; }
+	}
+
+	/// <summary>All SV tera-raid encounters for a species (any map/stars).</summary>
+	public static List<EncounterTera9> FindTeraEncounters(ushort species)
+	{
+		try
+		{
+			return SearchEncounters([species],
+					new DbFilters { IncludeGift = false, IncludeEgg = false }, 1000)
+				.OfType<EncounterTera9>()
+				.OrderBy(e => e.Map).ThenBy(e => e.Stars)
+				.ToList();
+		}
+		catch { return []; }
+	}
+
+	/// <summary>
+	/// Generate the exact raid Pokémon for a seed: encounter RNG data
+	/// (PID/IV/nature/gender/ability/size) plus the rolled tera type.
+	/// </summary>
+	public static PKM GenerateTeraFromSeed(EncounterTera9 enc, SaveFile sav, uint seed)
+	{
+		var pk = enc.ConvertToPKM(sav);
+		try { enc.GenerateSeed32(pk, seed); } catch { }
+		if (pk is ITeraType tera)
+		{
+			try
+			{
+				tera.TeraTypeOriginal = (MoveType)Tera9RNG.GetTeraType(
+					seed, enc.TeraType, enc.Species, enc.Form);
+				tera.TeraTypeOverride = (MoveType)TeraTypeUtil.OverrideNone;
+			}
+			catch { }
+		}
+		ApplyGeneratedFixups(pk, enc, sav);
+		return pk;
+	}
+
+	public static string TeraEncounterLabel(EncounterTera9 enc)
+	{
+		string map = enc.Map switch
+		{
+			TeraRaidMapParent.Kitakami => "北上乡",
+			TeraRaidMapParent.Blueberry => "蓝莓学园",
+			_ => "帕底亚",
+		};
+		return $"{map} {enc.Stars}★ Lv.{enc.Level} · 必定V {enc.FlawlessIVCount}"
+			+ (enc.Shiny == Shiny.Always ? " · 必闪" : enc.Shiny == Shiny.Never ? " · 不闪" : "");
+	}
+
+	/// <summary>Seed/identity info lines for one Pokémon (SeedFinder-style).</summary>
+	public static List<string> SeedInfoLines(PKM pk)
+	{
+		var lines = new List<string>
+		{
+			$"{Species(pk.Species)} Lv.{pk.CurrentLevel} · {NatureName((int)pk.Nature)}"
+				+ (pk.IsShiny ? (IsSquareShiny(pk) ? " · 方闪" : " · 星闪") : ""),
+			$"个体 {pk.IV_HP}/{pk.IV_ATK}/{pk.IV_DEF}/{pk.IV_SPA}/{pk.IV_SPD}/{pk.IV_SPE}"
+				+ $" · 特性 {Ability(pk.Ability)}",
+			$"PID {pk.PID:X8} · EC {pk.EncryptionConstant:X8} · 闪光异色值 {pk.ShinyXor}",
+		};
+		if (pk is ITeraType tera)
+			lines.Add($"太晶属性 {((byte)tera.TeraType == TeraTypeUtil.Stellar ? "星晶" : TypeName((byte)tera.TeraType))}"
+				+ $"（原始 {TypeName((byte)tera.TeraTypeOriginal)}）");
+		if (pk is PK9)
+		{
+			try { lines.Add($"太晶团战原始种子 {Tera9RNG.GetOriginalSeed(pk):X8}"); }
+			catch { }
+		}
+		if (pk is IHomeTrack home)
+			lines.Add($"HOME 追踪码 {(home.Tracker == 0 ? "（无）" : home.Tracker.ToString("X16"))}");
+		return lines;
+	}
+
+	/// <summary>
+	/// SeedFinder-like scan: for one species' tera encounters, walk
+	/// seeds from <paramref name="startSeed"/> and report those whose
+	/// generated Pokémon is shiny and/or has at least
+	/// <paramref name="minPerfectIvs"/> perfect IVs. Bounded work:
+	/// count is clamped, results capped. Note PKHeX.Core does not
+	/// expose the full raid table publicly, so the species must be
+	/// chosen first (unlike desktop TeraFinder's whole-map dump).
+	/// </summary>
+	public static List<string> SearchTeraSeeds(ushort species, SaveFile sav,
+		uint startSeed, int count, bool shinyOnly, int minPerfectIvs, int maxResults = 20)
+	{
+		var results = new List<string>();
+		var encounters = FindTeraEncounters(species);
+		if (encounters.Count == 0)
+		{
+			results.Add("该种类没有太晶团战相遇数据。");
+			return results;
+		}
+		count = Math.Clamp(count, 1, 500_000);
+		for (int i = 0; i < count && results.Count < maxResults; i++)
+		{
+			uint seed = unchecked(startSeed + (uint)i);
+			foreach (var enc in encounters)
+			{
+				bool can;
+				try { can = enc.CanBeEncountered(seed); }
+				catch { can = false; }
+				if (!can)
+					continue;
+				PKM pk;
+				try { pk = GenerateTeraFromSeed(enc, sav, seed); }
+				catch { continue; }
+				int perfect = new[] { pk.IV_HP, pk.IV_ATK, pk.IV_DEF, pk.IV_SPA, pk.IV_SPD, pk.IV_SPE }
+					.Count(v => v == 31);
+				if (shinyOnly && !pk.IsShiny)
+					continue;
+				if (perfect < minPerfectIvs)
+					continue;
+				results.Add($"种子 {seed:X8} · {TeraEncounterLabel(enc)} · {NatureName((int)pk.Nature)}"
+					+ $" · 个体 {pk.IV_HP}/{pk.IV_ATK}/{pk.IV_DEF}/{pk.IV_SPA}/{pk.IV_SPD}/{pk.IV_SPE}"
+					+ (pk.IsShiny ? " · 闪光" : ""));
+				break; // one encounter per seed is enough to report
+			}
+		}
+		if (results.Count == 0)
+			results.Add($"扫描 {count} 个种子无匹配（放宽条件或换起始种子）。");
+		return results;
+	}
 }
