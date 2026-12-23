@@ -1612,6 +1612,24 @@ public static class Names
 	}
 
 	/// <summary>
+	/// Dex completion for this save's own game dex: counts only the
+	/// species in <see cref="DexSpecies"/> (e.g. Z-A's regional dex,
+	/// not the full national list), via <see cref="GetDexState"/>.
+	/// </summary>
+	public static (int Seen, int Caught, int Total) DexCompletion(SaveFile sav)
+	{
+		var all = DexSpecies(sav);
+		int seen = 0, caught = 0;
+		foreach (var sp in all)
+		{
+			var st = GetDexState(sav, sp);
+			if (st.Seen) seen++;
+			if (st.Caught) caught++;
+		}
+		return (seen, caught, all.Count);
+	}
+
+	/// <summary>
 	/// Set seen/caught/shiny-seen for one species. Caught implies seen;
 	/// un-seeing clears caught+shiny. Gender/form/language flags are set
 	/// by the generation's own entry-all logic when caught/shiny is on.
@@ -2352,179 +2370,100 @@ public static class Names
 			: (best, $"已尽量修复：问题从 {origIssues} 项减少到 {bestIssues} 项，剩余问题见合法性列表。");
 	}
 
-	// ---- 插件： TeraFinder / SeedFinder (SV 太晶团战种子) ----
+	// ---- 盒子操作： 整盒交换 / 移到另一盒 ----
 
-	public sealed record TeraRaidSlot(string Map, int Index, uint Seed,
-		uint AreaId, string Content, bool Enabled);
-
-	/// <summary>Current SV raid crystals (Paldea/Kitakami/Blueberry) with seeds.</summary>
-	public static List<TeraRaidSlot> ListTeraRaids(SaveFile sav)
+	/// <summary>
+	/// Swap two whole boxes: every slot (cloned first, so neither side
+	/// is clobbered mid-swap), plus box names / wallpapers when the
+	/// save exposes those interfaces. No-op for same/out-of-range boxes.
+	/// </summary>
+	public static void SwapBoxes(SaveFile sav, int boxA, int boxB)
 	{
-		var result = new List<TeraRaidSlot>();
-		if (sav is not SAV9SV sv)
-			return result;
-		void Add(string map, RaidSpawnList9 list)
+		if (boxA == boxB
+			|| boxA < 0 || boxA >= sav.BoxCount
+			|| boxB < 0 || boxB >= sav.BoxCount)
+			return;
+		var a = new List<PKM>(sav.BoxSlotCount);
+		var b = new List<PKM>(sav.BoxSlotCount);
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			a.Add(sav.GetBoxSlotAtIndex(boxA, slot).Clone());
+			b.Add(sav.GetBoxSlotAtIndex(boxB, slot).Clone());
+		}
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			sav.SetBoxSlotAtIndex(b[slot], boxA, slot, EntityImportSettings.SlotTransition);
+			sav.SetBoxSlotAtIndex(a[slot], boxB, slot, EntityImportSettings.SlotTransition);
+		}
+		if (sav is IBoxDetailName named)
 		{
 			try
 			{
-				int count = Math.Min(list.CountUsed, list.CountAll);
-				for (int i = 0; i < count; i++)
+				string nameA = named.GetBoxName(boxA);
+				string nameB = named.GetBoxName(boxB);
+				named.SetBoxName(boxA, nameB);
+				named.SetBoxName(boxB, nameA);
+			}
+			catch { /* name limits/encoding per version; slots already swapped */ }
+		}
+		if (sav is IBoxDetailWallpaper wallpaper)
+		{
+			try
+			{
+				int wallpaperA = wallpaper.GetBoxWallpaper(boxA);
+				int wallpaperB = wallpaper.GetBoxWallpaper(boxB);
+				wallpaper.SetBoxWallpaper(boxA, wallpaperB);
+				wallpaper.SetBoxWallpaper(boxB, wallpaperA);
+			}
+			catch { /* unsupported range on this version; slots already swapped */ }
+		}
+	}
+
+	/// <summary>
+	/// Move one box slot's Pokémon to the first empty slot of another
+	/// box and clear the source. Returns null on success, else a
+	/// user-facing error (same box / empty source / target full).
+	/// </summary>
+	public static string? MoveBoxSlotToBox(SaveFile sav, int sourceBox,
+		int sourceSlot, int targetBox)
+	{
+		if (sourceBox == targetBox)
+			return "源盒子与目标盒子相同，无需移动。";
+		if (sourceBox < 0 || sourceBox >= sav.BoxCount
+			|| targetBox < 0 || targetBox >= sav.BoxCount
+			|| sourceSlot < 0 || sourceSlot >= sav.BoxSlotCount)
+			return "盒子或位置超出范围。";
+		PKM pk;
+		try { pk = sav.GetBoxSlotAtIndex(sourceBox, sourceSlot); }
+		catch (Exception ex) { return $"移动失败：{ex.Message}"; }
+		if (pk.Species == 0)
+			return "源位置是空的，没有可移动的宝可梦。";
+		int targetSlot = -1;
+		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+		{
+			try
+			{
+				if (sav.GetBoxSlotAtIndex(targetBox, slot).Species == 0)
 				{
-					var raid = list.GetRaid(i);
-					if (raid.AreaID == 0 && raid.Seed == 0)
-						continue;
-					result.Add(new TeraRaidSlot(map, i, raid.Seed, raid.AreaID,
-						raid.Content.ToString(), raid.IsEnabled));
+					targetSlot = slot;
+					break;
 				}
 			}
-			catch { /* DLC block absent on base saves */ }
+			catch { /* unreadable slot counts as occupied */ }
 		}
-		Add("帕底亚", sv.RaidPaldea);
-		Add("北上乡", sv.RaidKitakami);
-		Add("蓝莓学园", sv.RaidBlueberry);
-		return result;
-	}
-
-	/// <summary>Write a raid seed back into the save (SV only).</summary>
-	public static bool SetTeraRaidSeed(SaveFile sav, string map, int index, uint seed)
-	{
-		if (sav is not SAV9SV sv)
-			return false;
+		if (targetSlot < 0)
+			return $"目标盒子 {targetBox + 1} 已满，无法移动。";
 		try
 		{
-			var list = map switch
-			{
-				"北上乡" => sv.RaidKitakami,
-				"蓝莓学园" => sv.RaidBlueberry,
-				_ => sv.RaidPaldea,
-			};
-			if (index < 0 || index >= list.CountAll)
-				return false;
-			list.GetRaid(index).Seed = seed;
-			return true;
+			sav.SetBoxSlotAtIndex(pk.Clone(), targetBox, targetSlot,
+				EntityImportSettings.SlotTransition);
+			sav.SetBoxSlotAtIndex(sav.BlankPKM, sourceBox, sourceSlot,
+				EntityImportSettings.SlotTransition);
 		}
-		catch { return false; }
-	}
-
-	/// <summary>All SV tera-raid encounters for a species (any map/stars).</summary>
-	public static List<EncounterTera9> FindTeraEncounters(ushort species)
-	{
-		try
+		catch (Exception ex)
 		{
-			return SearchEncounters([species],
-					new DbFilters { IncludeGift = false, IncludeEgg = false }, 1000)
-				.OfType<EncounterTera9>()
-				.OrderBy(e => e.Map).ThenBy(e => e.Stars)
-				.ToList();
+			return $"移动失败：{ex.Message}";
 		}
-		catch { return []; }
-	}
-
-	/// <summary>
-	/// Generate the exact raid Pokémon for a seed: encounter RNG data
-	/// (PID/IV/nature/gender/ability/size) plus the rolled tera type.
-	/// </summary>
-	public static PKM GenerateTeraFromSeed(EncounterTera9 enc, SaveFile sav, uint seed)
-	{
-		var pk = enc.ConvertToPKM(sav);
-		try { enc.GenerateSeed32(pk, seed); } catch { }
-		if (pk is ITeraType tera)
-		{
-			try
-			{
-				tera.TeraTypeOriginal = (MoveType)Tera9RNG.GetTeraType(
-					seed, enc.TeraType, enc.Species, enc.Form);
-				tera.TeraTypeOverride = (MoveType)TeraTypeUtil.OverrideNone;
-			}
-			catch { }
-		}
-		ApplyGeneratedFixups(pk, enc, sav);
-		return pk;
-	}
-
-	public static string TeraEncounterLabel(EncounterTera9 enc)
-	{
-		string map = enc.Map switch
-		{
-			TeraRaidMapParent.Kitakami => "北上乡",
-			TeraRaidMapParent.Blueberry => "蓝莓学园",
-			_ => "帕底亚",
-		};
-		return $"{map} {enc.Stars}★ Lv.{enc.Level} · 必定V {enc.FlawlessIVCount}"
-			+ (enc.Shiny == Shiny.Always ? " · 必闪" : enc.Shiny == Shiny.Never ? " · 不闪" : "");
-	}
-
-	/// <summary>Seed/identity info lines for one Pokémon (SeedFinder-style).</summary>
-	public static List<string> SeedInfoLines(PKM pk)
-	{
-		var lines = new List<string>
-		{
-			$"{Species(pk.Species)} Lv.{pk.CurrentLevel} · {NatureName((int)pk.Nature)}"
-				+ (pk.IsShiny ? (IsSquareShiny(pk) ? " · 方闪" : " · 星闪") : ""),
-			$"个体 {pk.IV_HP}/{pk.IV_ATK}/{pk.IV_DEF}/{pk.IV_SPA}/{pk.IV_SPD}/{pk.IV_SPE}"
-				+ $" · 特性 {Ability(pk.Ability)}",
-			$"PID {pk.PID:X8} · EC {pk.EncryptionConstant:X8} · 闪光异色值 {pk.ShinyXor}",
-		};
-		if (pk is ITeraType tera)
-			lines.Add($"太晶属性 {((byte)tera.TeraType == TeraTypeUtil.Stellar ? "星晶" : TypeName((byte)tera.TeraType))}"
-				+ $"（原始 {TypeName((byte)tera.TeraTypeOriginal)}）");
-		if (pk is PK9)
-		{
-			try { lines.Add($"太晶团战原始种子 {Tera9RNG.GetOriginalSeed(pk):X8}"); }
-			catch { }
-		}
-		if (pk is IHomeTrack home)
-			lines.Add($"HOME 追踪码 {(home.Tracker == 0 ? "（无）" : home.Tracker.ToString("X16"))}");
-		return lines;
-	}
-
-	/// <summary>
-	/// SeedFinder-like scan: for one species' tera encounters, walk
-	/// seeds from <paramref name="startSeed"/> and report those whose
-	/// generated Pokémon is shiny and/or has at least
-	/// <paramref name="minPerfectIvs"/> perfect IVs. Bounded work:
-	/// count is clamped, results capped. Note PKHeX.Core does not
-	/// expose the full raid table publicly, so the species must be
-	/// chosen first (unlike desktop TeraFinder's whole-map dump).
-	/// </summary>
-	public static List<string> SearchTeraSeeds(ushort species, SaveFile sav,
-		uint startSeed, int count, bool shinyOnly, int minPerfectIvs, int maxResults = 20)
-	{
-		var results = new List<string>();
-		var encounters = FindTeraEncounters(species);
-		if (encounters.Count == 0)
-		{
-			results.Add("该种类没有太晶团战相遇数据。");
-			return results;
-		}
-		count = Math.Clamp(count, 1, 500_000);
-		for (int i = 0; i < count && results.Count < maxResults; i++)
-		{
-			uint seed = unchecked(startSeed + (uint)i);
-			foreach (var enc in encounters)
-			{
-				bool can;
-				try { can = enc.CanBeEncountered(seed); }
-				catch { can = false; }
-				if (!can)
-					continue;
-				PKM pk;
-				try { pk = GenerateTeraFromSeed(enc, sav, seed); }
-				catch { continue; }
-				int perfect = new[] { pk.IV_HP, pk.IV_ATK, pk.IV_DEF, pk.IV_SPA, pk.IV_SPD, pk.IV_SPE }
-					.Count(v => v == 31);
-				if (shinyOnly && !pk.IsShiny)
-					continue;
-				if (perfect < minPerfectIvs)
-					continue;
-				results.Add($"种子 {seed:X8} · {TeraEncounterLabel(enc)} · {NatureName((int)pk.Nature)}"
-					+ $" · 个体 {pk.IV_HP}/{pk.IV_ATK}/{pk.IV_DEF}/{pk.IV_SPA}/{pk.IV_SPD}/{pk.IV_SPE}"
-					+ (pk.IsShiny ? " · 闪光" : ""));
-				break; // one encounter per seed is enough to report
-			}
-		}
-		if (results.Count == 0)
-			results.Add($"扫描 {count} 个种子无匹配（放宽条件或换起始种子）。");
-		return results;
+		return null;
 	}
 }
