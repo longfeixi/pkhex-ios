@@ -252,6 +252,27 @@ public static class Ui
 		});
 	}
 
+	/// <summary>Warm item-icon cache (bag pouches) off UI thread.</summary>
+	public static void PreloadItemSprites(IEnumerable<int> itemIds)
+	{
+		var paths = new List<string>();
+		foreach (var id in itemIds)
+		{
+			var slug = Names.ItemSlug(id);
+			if (slug is null) continue;
+			string path = $"items/{slug}.png";
+			if (!paths.Contains(path) && !TryGetCachedSource(path, out _))
+				paths.Add(path);
+		}
+		if (paths.Count == 0) return;
+		_ = Task.Run(async () =>
+		{
+			await Task.Delay(250);
+			foreach (var path in paths)
+				await GetSpriteSourceAsync(path);
+		});
+	}
+
 	private static byte[] GetFormSpriteBytes(string formKey, string b64)
 	{
 		lock (FormSpriteCache)
@@ -491,11 +512,15 @@ public static class Ui
 			using var ms = new MemoryStream();
 			await stream.CopyToAsync(ms);
 			var bytes = ms.ToArray();
-			// Pokémon sprites only (sprites/... pixel and
-			// sprites_hd/... HD artwork): trim transparent padding
+			// Pokémon and item sprites: trim transparent padding
 			// and integer-upscale so the artwork fills the fixed
-			// display box like the circled normal Arceus. Item/ball
-			// sprites (items/...) are never trimmed. HD artwork has
+			// display box like the circled normal Arceus. Item sprites
+			// need this too: PokeAPI item art sits on a 30x30 canvas
+			// with the actual icon often only ~14x14 (mega stones),
+			// so untrimmed a held mega stone rendered at half the
+			// alpha badge's size and looked blurry/small in every
+			// version. Trimmed+upscaled, the icon itself fills the
+			// same badge box as alpha/shiny/tera. HD artwork has
 			// soft semi-transparent edges, so its alpha bounding box
 			// uses a small threshold instead of >0 (a faint halo
 			// would otherwise shrink the artwork in the box).
@@ -503,7 +528,8 @@ public static class Ui
 			// thread (30 sprites at once = visible stutter on box switch).
 			if (path.StartsWith("sprites_hd/", StringComparison.Ordinal))
 				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes, alphaThreshold: 16)) ?? bytes;
-			else if (path.StartsWith("sprites/", StringComparison.Ordinal))
+			else if (path.StartsWith("sprites/", StringComparison.Ordinal)
+				|| path.StartsWith("items/", StringComparison.Ordinal))
 				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes)) ?? bytes;
 			source = ImageSource.FromStream(() => new MemoryStream(bytes));
 		}
@@ -1069,9 +1095,8 @@ public sealed record PickerItem(int Id, string Title, string? Subtitle = null, s
 /// Searchable list picker page (species / moves / items / locations...).
 /// Performance: rows are pooled and reused (never rebuilt per keystroke),
 /// search is debounced, matching uses precomputed search text, only
-/// 40 rows render, and the first fill is deferred until after the page
-/// transition so tapping 宝可梦/招式 in database filters reacts at once
-/// instead of waiting for 150 sprite cards to build. (retrigger 7: runner capacity)
+/// 24 rows render with small pixel sprites, so tapping 宝可梦/招式
+/// in database filters reacts at once.
 /// </summary>
 public sealed class PickerPage : ContentPage
 {
@@ -1085,7 +1110,7 @@ public sealed class PickerPage : ContentPage
 	private bool _onlyHighlight;
 	private bool _filled;
 	private CancellationTokenSource? _debounce;
-	private const int MaxRows = 40;
+	private const int MaxRows = 24;
 
 	private sealed class Row
 	{
@@ -1101,8 +1126,10 @@ public sealed class PickerPage : ContentPage
 	public PickerPage(string title, IReadOnlyList<PickerItem> items, Func<PickerItem, Task> onPick, string searchHint = "搜索名称 / 编号")
 	{
 		Title = title;
-		// Highlight-first once, stable for equal keys; search text once.
-		_items = items.OrderByDescending(i => i.Highlight).ToArray();
+		// Highlight-first once (only when needed); search text once.
+		_items = items.Any(i => i.Highlight)
+			? items.OrderByDescending(i => i.Highlight).ToArray()
+			: items.ToArray();
 		_searchText = _items.Select(i => $"{i.Title}\n{i.Id}\n{i.Subtitle}").ToArray();
 		_onPick = onPick;
 		Ui.ApplyPageTheme(this);
@@ -1146,7 +1173,7 @@ public sealed class PickerPage : ContentPage
 			return;
 		_filled = true;
 		// Let the push transition start before building rows/sprites.
-		Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), Refresh);
+		Refresh();
 	}
 
 	private void DebounceRefresh()
@@ -1158,7 +1185,7 @@ public sealed class PickerPage : ContentPage
 		{
 			try
 			{
-				await Task.Delay(160, cts.Token);
+				await Task.Delay(80, cts.Token);
 				if (!cts.IsCancellationRequested)
 					MainThread.BeginInvokeOnMainThread(Refresh);
 			}
@@ -1215,8 +1242,12 @@ public sealed class PickerPage : ContentPage
 		row.SpriteKey = key;
 		if (key.Length == 0)
 			return;
+		// Picker rows use the small pixel sprite (trimmed/upscaled,
+		// fast to decode) instead of 256px HD artwork: 24 HD decodes
+		// on open was the database picker lag. Box/editor keep HD.
 		var sprite = item.Species > 0
-			? Ui.PokemonSprite(item.Species, item.Shiny, 44)
+			? Ui.SpriteImage($"sprites/{item.Species}{(item.Shiny ? "s" : "")}.png", 44,
+				$"sprites_hd/{item.Species}{(item.Shiny ? "s" : "")}.png")
 			: item.ItemId > 0
 				? Ui.ItemSprite(item.ItemId, 40)
 				: Ui.SpriteImage(item.SpritePath, 40);
