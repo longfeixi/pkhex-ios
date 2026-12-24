@@ -155,6 +155,22 @@ public static class Ui
 		return row;
 	}
 
+	/// <summary>Recolor an existing chip in place (no rebuild flicker).</summary>
+	public static void SetChipSelected(Button chip, bool selected)
+	{
+		chip.FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
+		if (selected)
+		{
+			chip.BackgroundColor = Accent;
+			chip.TextColor = Colors.White;
+		}
+		else
+		{
+			chip.Themed(VisualElement.BackgroundColorProperty, Card);
+			chip.Themed(Microsoft.Maui.Controls.Button.TextColorProperty, Text);
+		}
+	}
+
 	public static Button Chip(string text, bool selected)
 	{
 		var chip = new Button
@@ -201,6 +217,40 @@ public static class Ui
 	// ("{species}-{form}[s]"); decoded+trimmed once, then reused by
 	// every box cell / editor header showing that form.
 	private static readonly Dictionary<string, byte[]> FormSpriteCache = new();
+	private static readonly Dictionary<string, ImageSource> FormSourceCache = new();
+
+	/// <summary>Synchronous cache hit (no async placeholder flash).</summary>
+	private static bool TryGetCachedSource(string path, out ImageSource? source)
+	{
+		lock (SpriteCache)
+			return SpriteCache.TryGetValue(path, out source);
+	}
+
+	/// <summary>
+	/// Warm the sprite cache for Pokémon about to be shown (adjacent
+	/// boxes), off the UI thread and one at a time, so switching boxes
+	/// hits the synchronous cache instead of flashing placeholders.
+	/// </summary>
+	public static void PreloadPokemonSprites(IEnumerable<(ushort Species, bool Shiny, byte Form)> items)
+	{
+		var paths = new List<string>();
+		foreach (var (species, shiny, form) in items)
+		{
+			if (species == 0) continue;
+			string suffix = shiny ? "s" : "";
+			string path = form > 0 ? $"sprites_hd/{species}-{form}{suffix}.png" : $"sprites_hd/{species}{suffix}.png";
+			if (!paths.Contains(path) && !TryGetCachedSource(path, out _))
+				paths.Add(path);
+		}
+		if (paths.Count == 0) return;
+		_ = Task.Run(async () =>
+		{
+			// Let the visible box finish painting first.
+			await Task.Delay(350);
+			foreach (var path in paths)
+				await GetSpriteSourceAsync(path);
+		});
+	}
 
 	private static byte[] GetFormSpriteBytes(string formKey, string b64)
 	{
@@ -241,7 +291,17 @@ public static class Ui
 			InputTransparent = true,
 		};
 		if (packagePath is not null)
-			_ = LoadSpriteAsync(image, packagePath, fallbackPath);
+		{
+			// Cached hit (incl. known-missing -> fallback): set now,
+			// no blank-then-pop flash on every grid rebuild.
+			if (TryGetCachedSource(packagePath, out var cached) && cached is not null)
+				image.Source = cached;
+			else if (TryGetCachedSource(packagePath, out _) && fallbackPath is not null
+				&& TryGetCachedSource(fallbackPath, out var fb) && fb is not null)
+				image.Source = fb;
+			else
+				_ = LoadSpriteAsync(image, packagePath, fallbackPath);
+		}
 		return image;
 	}
 
@@ -296,13 +356,33 @@ public static class Ui
 			AddPath($"sprites/{species}.png");
 		}
 		var img = SpriteImage(null, size);
-		// Cached HD hit: set synchronously, no placeholder flash in grids.
-		lock (SpriteCache)
+		// Synchronous cache walk: use the first step already known to
+		// exist when every earlier step is known missing (or is the
+		// embedded form sprite, whose source is cached too). This
+		// covers fallback sprites, not just the HD exact hit.
+		foreach (var (path, stepFormKey, _) in steps)
 		{
-			if (SpriteCache.TryGetValue(hdExact, out var cached) && cached is not null)
+			if (path is not null)
 			{
-				img.Source = cached;
-				return img;
+				if (!TryGetCachedSource(path, out var cached))
+					break; // unknown yet: async chain decides in order
+				if (cached is not null)
+				{
+					img.Source = cached;
+					return img;
+				}
+			}
+			else if (stepFormKey is not null)
+			{
+				lock (FormSourceCache)
+				{
+					if (FormSourceCache.TryGetValue(stepFormKey, out var formSource))
+					{
+						img.Source = formSource;
+						return img;
+					}
+				}
+				break;
 			}
 		}
 		_ = LoadSpriteChainAsync(img, steps);
@@ -323,9 +403,19 @@ public static class Ui
 				}
 				else if (formKey is not null && b64 is not null)
 				{
-					var bytes = GetFormSpriteBytes(formKey, b64);
-					if (bytes.Length > 0)
-						source = ImageSource.FromStream(() => new MemoryStream(bytes));
+					lock (FormSourceCache)
+						FormSourceCache.TryGetValue(formKey, out source);
+					if (source is null)
+					{
+						// Base64 decode + PNG trim off the UI thread.
+						var bytes = await Task.Run(() => GetFormSpriteBytes(formKey, b64));
+						if (bytes.Length > 0)
+						{
+							source = ImageSource.FromStream(() => new MemoryStream(bytes));
+							lock (FormSourceCache)
+								FormSourceCache[formKey] = source;
+						}
+					}
 				}
 				if (source is not null)
 				{
@@ -409,10 +499,12 @@ public static class Ui
 			// soft semi-transparent edges, so its alpha bounding box
 			// uses a small threshold instead of >0 (a faint halo
 			// would otherwise shrink the artwork in the box).
+			// PNG decode/trim/re-encode is CPU work: never on the UI
+			// thread (30 sprites at once = visible stutter on box switch).
 			if (path.StartsWith("sprites_hd/", StringComparison.Ordinal))
-				bytes = PokemonPngTrim.TrimAndUpscale(bytes, alphaThreshold: 16) ?? bytes;
+				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes, alphaThreshold: 16)) ?? bytes;
 			else if (path.StartsWith("sprites/", StringComparison.Ordinal))
-				bytes = PokemonPngTrim.TrimAndUpscale(bytes) ?? bytes;
+				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes)) ?? bytes;
 			source = ImageSource.FromStream(() => new MemoryStream(bytes));
 		}
 		catch
