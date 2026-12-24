@@ -29,7 +29,7 @@ public static class Ui
 	public static readonly (Color Light, Color Dark) LegalBg = (Color.FromArgb("#D9F2DF"), Color.FromArgb("#173D24"));
 	public static readonly (Color Light, Color Dark) IllegalBg = (Color.FromArgb("#FBE0E0"), Color.FromArgb("#4A1E22"));
 
-	// Desktop small-icon style (v0.3.17, user-approved preview):
+	// Desktop small-icon style (v0.3.17, user-approved preview; retrigger build):
 	// outer layout boxes below stay stable, but Pokemon artwork is
 	// rendered at PokemonArtworkScale of the box, centered, so corner
 	// badges sit in the margin instead of covering the Pokemon.
