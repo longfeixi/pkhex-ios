@@ -25,7 +25,18 @@ public static class Flows
 			using var stream = await result.OpenReadAsync();
 			using var ms = new MemoryStream();
 			await stream.CopyToAsync(ms);
-			var data = ms.ToArray();
+			await ImportDataAsync(page, ms.ToArray(), result.FileName);
+		}
+		catch (Exception ex)
+		{
+			await page.DisplayAlert("导入失败", ex.Message, "好");
+		}
+	}
+
+	public static async Task ImportDataAsync(Page page, byte[] data, string fileName)
+	{
+		try
+		{
 
 			// Single .pk file? Offer to place it in the box instead.
 			var pk = SaveSession.ImportPk(data);
@@ -44,7 +55,31 @@ public static class Flows
 				return;
 			}
 
-			var error = SaveSession.Load(data, result.FileName);
+			// Desktop box .bin (boxdata/pcdata): load into boxes of
+			// the current save instead of treating it as a save file.
+			if (SaveSession.DetectBoxBinary(data) is { } boxBin)
+			{
+				var sav = SaveSession.EnsureLoaded();
+				if (boxBin.Boxes == 1)
+				{
+					await page.Navigation.PushAsync(new BoxOverviewPage(0, box =>
+					{
+						_ = ImportBoxBinAsync(page, data, boxBin, box);
+					}, title: "选择导入到的盒子",
+						hintText: "这是盒子 .bin 文件（1 个盒子），选择要覆盖写入的盒子。"));
+				}
+				else
+				{
+					bool ok = await page.DisplayAlert("盒子 .bin 文件",
+						$"检测到 {boxBin.Boxes} 个盒子的数据，将覆盖当前存档的盒子 1–{boxBin.Boxes}（共 {sav.BoxCount} 个盒子）。继续吗？",
+						"覆盖导入", "取消");
+					if (ok)
+						await ImportBoxBinAsync(page, data, boxBin, 0);
+				}
+				return;
+			}
+
+			var error = SaveSession.Load(data, fileName);
 			if (error is not null)
 				await page.DisplayAlert("无法加载存档", error, "好");
 			else
@@ -54,6 +89,23 @@ public static class Flows
 		catch (Exception ex)
 		{
 			await page.DisplayAlert("导入失败", ex.Message, "好");
+		}
+	}
+
+	private static async Task ImportBoxBinAsync(Page page, byte[] data,
+		SaveSession.BoxBinaryInfo info, int startBox)
+	{
+		try
+		{
+			var (imported, skipped) = SaveSession.ImportBoxBinary(data, info, startBox);
+			await page.DisplayAlert("盒子 .bin 已导入",
+				$"已写入盒子 {startBox + 1}–{startBox + info.Boxes}，共 {imported} 只宝可梦" +
+				(skipped > 0 ? $"，{skipped} 只无法转换已跳过" : "") +
+				"。记得导出存档保存。", "好");
+		}
+		catch (Exception ex)
+		{
+			await page.DisplayAlert("盒子 .bin 导入失败", ex.Message, "好");
 		}
 	}
 
@@ -1886,7 +1938,18 @@ public sealed class BagView : ContentView
 			using var stream = await result.OpenReadAsync();
 			using var ms = new MemoryStream();
 			await stream.CopyToAsync(ms);
-			var data = ms.ToArray();
+			await ImportDataAsync(page, ms.ToArray(), result.FileName);
+		}
+		catch (Exception ex)
+		{
+			await page.DisplayAlert("导入失败", ex.Message, "好");
+		}
+	}
+
+	public static async Task ImportDataAsync(Page page, byte[] data, string fileName)
+	{
+		try
+		{
 			int records = data.Length / Donut9a.Size;
 			if (records == 0)
 			{
