@@ -323,6 +323,146 @@ public static class SaveSession
 		catch { /* format may clamp; non-fatal */ }
 	}
 
+
+	// ---- Box .bin (desktop PKHeX boxdata/pcdata) ----
+
+	public sealed record BoxBinaryInfo(int Boxes, int ChunkSize, bool IsCurrentFormat);
+
+	private static readonly int[] KnownBoxChunkSizes =
+		[408, 376, 360, 344, 328, 312, 260, 236, 232, 220, 196, 164, 136, 100, 84, 80];
+
+	/// <summary>
+	/// Detect desktop box binary: concatenated fixed-size box slots,
+	/// 30 per box (boxdata = 1 box, pcdata = all boxes). Also detects
+	/// other generations' chunk sizes so e.g. a Gen7 pcdata.bin
+	/// (232*960=222720 bytes) can be converted into the current save.
+	/// </summary>
+	public static BoxBinaryInfo? DetectBoxBinary(byte[] data)
+	{
+		var sav = EnsureLoaded();
+		if (!sav.HasBox || sav.BoxSlotCount != 30 || data.Length < 30 * 80)
+			return null;
+		int currentChunk = sav.SIZE_BOXSLOT;
+		if (data.Length == currentChunk * 30)
+			return new BoxBinaryInfo(1, currentChunk, true);
+		if (data.Length == currentChunk * 30 * sav.BoxCount)
+			return new BoxBinaryInfo(sav.BoxCount, currentChunk, true);
+
+		BoxBinaryInfo? best = null;
+		int bestScore = -1;
+		foreach (int chunk in KnownBoxChunkSizes)
+		{
+			int boxBytes = chunk * 30;
+			if (data.Length % boxBytes != 0)
+				continue;
+			int boxes = data.Length / boxBytes;
+			if (boxes < 1 || boxes > 64)
+				continue;
+			int occupied = 0, valid = 0, invalid = 0;
+			for (int i = 0; i < data.Length; i += chunk)
+			{
+				var slice = data.AsSpan(i, Math.Min(chunk, 344));
+				if (slice.IndexOfAnyExcept((byte)0) < 0)
+					continue;
+				occupied++;
+				try
+				{
+					var pk = EntityFormat.GetFromBytes(data.AsSpan(i, chunk).ToArray());
+					if (pk is not null && pk.Species is >= 1 and <= 1025 && pk.ChecksumValid)
+						valid++;
+					else
+						invalid++;
+				}
+				catch { invalid++; }
+			}
+			if (occupied == 0 || valid == 0 || valid < invalid)
+				continue;
+			int score = valid * 2 - invalid;
+			if (score > bestScore)
+			{
+				bestScore = score;
+				best = new BoxBinaryInfo(boxes, chunk, chunk == currentChunk);
+			}
+		}
+		return best;
+	}
+
+	/// <summary>
+	/// Import box .bin starting at <paramref name="startBox"/>.
+	/// Returns (imported occupied count, skipped count).
+	/// Same-format data uses desktop SetBoxBinary/SetPCBinary verbatim;
+	/// other generations are parsed per slot and converted.
+	/// </summary>
+	public static (int Imported, int Skipped) ImportBoxBinary(byte[] data, BoxBinaryInfo info, int startBox)
+	{
+		var sav = EnsureLoaded();
+		if (startBox < 0 || startBox + info.Boxes > sav.BoxCount)
+			throw new InvalidOperationException(
+				$"这个 .bin 有 {info.Boxes} 个盒子，当前存档只有 {sav.BoxCount} 个盒子，放不下。");
+
+		if (info.IsCurrentFormat && info.Boxes == sav.BoxCount && startBox == 0)
+		{
+			if (!sav.SetPCBinary(data))
+				throw new InvalidOperationException("盒子数据被锁定，无法导入。");
+		}
+		else if (info.IsCurrentFormat)
+		{
+			for (int b = 0; b < info.Boxes; b++)
+			{
+				var slice = data.AsSpan(b * info.ChunkSize * 30, info.ChunkSize * 30);
+				if (!sav.SetBoxBinary(slice, startBox + b))
+					throw new InvalidOperationException($"盒子 {startBox + b + 1} 被锁定，无法导入。");
+			}
+		}
+		else
+		{
+			int skipped = 0;
+			for (int i = 0; i < info.Boxes * 30; i++)
+			{
+				int box = startBox + i / 30, slot = i % 30;
+				var chunk = data.AsSpan(i * info.ChunkSize, info.ChunkSize).ToArray();
+				if (chunk.AsSpan().IndexOfAnyExcept((byte)0) < 0)
+				{
+					SetSlot(new SlotRef(false, box, slot), sav.BlankPKM);
+					continue;
+				}
+				try
+				{
+					var pk = EntityFormat.GetFromBytes(chunk);
+					if (pk is null || pk.Species == 0)
+					{
+						SetSlot(new SlotRef(false, box, slot), sav.BlankPKM);
+						continue;
+					}
+					var converted = pk.GetType() == sav.PKMType
+						? pk
+						: EntityConverter.ConvertToType(pk, sav.PKMType, out _);
+					if (converted is null || converted.GetType() != sav.PKMType)
+					{
+						skipped++;
+						continue;
+					}
+					SetSlot(new SlotRef(false, box, slot), converted);
+				}
+				catch { skipped++; }
+			}
+			Edited = true;
+			return (CountOccupied(startBox, info.Boxes), skipped);
+		}
+		Edited = true;
+		return (CountOccupied(startBox, info.Boxes), 0);
+	}
+
+	private static int CountOccupied(int startBox, int boxes)
+	{
+		int count = 0;
+		for (int b = startBox; b < startBox + boxes; b++)
+			for (int slot = 0; slot < 30; slot++)
+				if (SafeGetSlot(new SlotRef(false, b, slot)) is not null)
+					count++;
+		return count;
+	}
+
 	// ---- Export / single-PKM IO ----
 
 	public static byte[] ExportBytes() => EnsureLoaded().Write().ToArray();
