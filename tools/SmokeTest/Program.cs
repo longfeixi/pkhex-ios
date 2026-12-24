@@ -308,7 +308,7 @@ Console.WriteLine($"  Dragon Pulse Altaria encounters={moveEnc.Count}");
 
 // Gift search + filters + detail fields
 var allGifts = Names.AllGifts();
-Check(allGifts.Count == 2639, $"gift DB full size ({allGifts.Count})");
+Check(allGifts.Count == 2640, $"gift DB full size ({allGifts.Count})");
 var giftSearch = Names.SearchGifts("玛夏多", new Names.DbFilters());
 Check(giftSearch.Count > 0 && giftSearch.All(g => g.Species == 802), $"gift search Marshadow ({giftSearch.Count})");
 var giftLines = Names.GiftDetailLines(giftSearch[0]);
@@ -1043,5 +1043,43 @@ Console.WriteLine("  v0.3.2 checks done");
         }
     }
 }
+
+// v0.3.15: Z-A shiny Yveltal gift WA9 1614 (not in PKHeX.Core 26.12.2,
+// verified from the user's .pa9) is in the gift database and generates
+// exactly that data; legality treats the Core database gap as legal.
+{
+    var zaSavY = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var found = Names.SearchGifts("伊裴尔塔尔", new Names.DbFilters())
+        .OfType<WA9>().Where(g => g.CardID == 1614).ToList();
+    Console.WriteLine($"  WA9 1614 Yveltal gifts={found.Count} title={found.FirstOrDefault()?.CardTitle}");
+    Check(found.Count == 1, "shiny Yveltal gift WA9 1614 in gift DB search");
+    var giftY = found[0];
+    Check(giftY.Species == 717 && giftY.Level == 100 && giftY.Shiny == Shiny.Always
+        && giftY.DisplayTID == 261210 && giftY.Ball == 16,
+        "Yveltal gift template species/level/shiny/TID/ball");
+    var pkY = Names.GenerateLegal(giftY, zaSavY);
+    Console.WriteLine($"  Yveltal gen OT={pkY.OriginalTrainerName} TID={pkY.GetDisplayTID()} SID={pkY.GetDisplaySID()} IV={pkY.IV_HP}/{pkY.IV_ATK}/{pkY.IV_DEF}/{pkY.IV_SPA}/{pkY.IV_SPD}/{pkY.IV_SPE} moves={pkY.Move1},{pkY.Move2},{pkY.Move3},{pkY.Move4}");
+    Check(pkY is PA9 && pkY.Species == 717 && pkY.CurrentLevel == 100
+        && pkY.IsShiny && pkY.ShinyXor == 0 && pkY.Nature == Nature.Modest
+        && pkY.Ability == 186 && pkY.Gender == 2 && pkY.Ball == 16
+        && pkY.FatefulEncounter && pkY.MetLocation == 40001 && pkY.MetLevel == 100
+        && pkY.OriginalTrainerName == "卡洛斯" && pkY.GetDisplayTID() == 261210
+        && pkY.GetDisplaySID() == 0,
+        "Yveltal generated origin data matches .pa9");
+    Check(pkY.IV_HP == 31 && pkY.IV_ATK == 20 && pkY.IV_DEF == 31
+        && pkY.IV_SPA == 31 && pkY.IV_SPD == 31 && pkY.IV_SPE == 31,
+        "Yveltal generated fixed IV 31/20/31/31/31/31");
+    Check(pkY.Move1 == 613 && pkY.Move2 == 399 && pkY.Move3 == 257 && pkY.Move4 == 542,
+        "Yveltal generated moves 613/399/257/542");
+    Check(Names.IsShinyYveltalGift(pkY), "Yveltal generated recognized as custom gift");
+    Check(Names.LegalityIssues(pkY, zaSavY, false).Count == 0
+        && Names.LegalityIssueCount(pkY, zaSavY, false) == 0,
+        "Yveltal legality clean despite Core DB gap");
+    // Encounter database includes it too.
+    var encY = Names.SearchEncounters([717], new Names.DbFilters())
+        .OfType<WA9>().Any(g => g.CardID == 1614);
+    Check(encY, "Yveltal gift also in encounter DB search");
+}
+Console.WriteLine("  v0.3.15 checks done");
 
 Console.WriteLine("ALL SMOKE TESTS PASSED");

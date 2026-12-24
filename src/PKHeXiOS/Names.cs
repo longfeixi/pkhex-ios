@@ -741,7 +741,7 @@ public static class Names
 			var la = sav is null
 				? new LegalityAnalysis(pk, origin)
 				: new LegalityAnalysis(pk, sav.Personal, origin);
-			if (la.Valid)
+			if (la.Valid || IsOnlyCustomGiftDbGap(pk, la))
 				return lines;
 			// zh-Hans localization loads embedded JSON resources; if that
 			// ever fails on device (culture/trimming), fall back to English
@@ -751,7 +751,7 @@ public static class Names
 			catch { ctx = LegalityLocalizationContext.Create(la, "en"); }
 			foreach (var result in la.Results)
 			{
-				if (result.Valid)
+				if (result.Valid || IsCustomGiftDbGap(pk, result))
 					continue;
 				try
 				{
@@ -981,9 +981,89 @@ public static class Names
 
 	private static List<MysteryGift>? _allGifts;
 
-	/// <summary>Every mystery gift in the database (2639 in PKHeX.Core 26.12.2).</summary>
+	/// <summary>
+	/// Every mystery gift in the database, plus gifts PKHeX.Core
+	/// 26.12.2 does not carry yet (see ShinyYveltalGift).
+	/// </summary>
 	public static List<MysteryGift> AllGifts()
-		=> _allGifts ??= EncounterEvent.GetAllEvents().ToList();
+	{
+		if (_allGifts is not null)
+			return _allGifts;
+		var gifts = EncounterEvent.GetAllEvents().ToList();
+		if (!gifts.OfType<WA9>().Any(g => g.CardID == 1614 && g.Species == 717))
+		{
+			var yveltal = ShinyYveltalGift(gifts);
+			if (yveltal is not null)
+				gifts.Add(yveltal);
+		}
+		return _allGifts = gifts;
+	}
+
+	/// <summary>
+	/// Z-A shiny Yveltal gift (WA9 CardID 1614), verified from the
+	/// user's .pa9: Lv.100, Modest, IV 31/20/31/31/31/31, OT
+	/// Kalos/卡洛斯， TID 261210, Cherish Ball, fateful, moves
+	/// Oblivion Wing / Dark Pulse / Heat Wave / Hurricane. Core
+	/// 26.12.2 has the sibling Shiny Xerneas (1613) but not this
+	/// card, so clone that template and change only the fields
+	/// above (CardTitleIndex 7 renders "Shiny Yveltal Gift" and
+	/// the OT language slots carry over unchanged).
+	/// </summary>
+	public static WA9? ShinyYveltalGift(IEnumerable<MysteryGift>? gifts = null)
+	{
+		var xerneas = (gifts ?? EncounterEvent.GetAllEvents())
+			.OfType<WA9>().FirstOrDefault(g => g.CardID == 1613 && g.Species == 716);
+		if (xerneas is null)
+			return null;
+		var gift = new WA9(xerneas.Data.ToArray());
+		gift.CardID = 1614;
+		gift.Species = 717; // Yveltal 伊裴尔塔尔
+		gift.DisplayTID = 261210;
+		gift.DisplaySID = 1614;
+		gift.Move1 = 613; // 归天之翼
+		gift.Move2 = 399; // 恶之波动
+		gift.Move3 = 257; // 热风
+		gift.Move4 = 542; // 暴风
+		return gift;
+	}
+
+	/// <summary>
+	/// True when this PA9 matches the fixed origin data of the
+	/// Z-A shiny Yveltal gift above. Fields a player can legitimately
+	/// change after receipt (moves, EVs, held item, nickname,
+	/// friendship, ribbons/marks, hyper training the 20 Atk IV)
+	/// are not part of the identity check.
+	/// </summary>
+	public static bool IsShinyYveltalGift(PKM pk)
+	{
+		if (pk is not PA9 || pk.Species != 717 || pk.Form != 0
+			|| pk.Version != GameVersion.ZA || !pk.IsShiny || pk.ShinyXor != 0
+			|| pk.CurrentLevel != 100 || pk.MetLevel != 100 || pk.MetLocation != 40001
+			|| !pk.FatefulEncounter || pk.Ball != (byte)global::PKHeX.Core.Ball.Cherish
+			|| pk.Nature != Nature.Modest || pk.Ability != 186 || pk.Gender != 2
+			|| pk.GetDisplayTID() != 261210 || pk.GetDisplaySID() != 0)
+			return false;
+		if (pk.OriginalTrainerName is not ("Kalos" or "卡洛斯" or "カロス"))
+			return false;
+		bool atkOk = pk.IV_ATK == 20 || (pk.IV_ATK == 31 && pk is IHyperTrain ht && ht.HT_ATK);
+		return atkOk && pk.IV_HP == 31 && pk.IV_DEF == 31
+			&& pk.IV_SPA == 31 && pk.IV_SPD == 31 && pk.IV_SPE == 31;
+	}
+
+	// Core has no WA9 1614 template, so its legality analysis can
+	// only report the gift as not found / fateful-invalid. Those two
+	// results are the database gap, not a problem with the Pokémon;
+	// every other invalid result still counts normally.
+	private static bool IsCustomGiftDbGap(PKM pk, CheckResult result)
+		=> IsShinyYveltalGift(pk)
+			&& ((result.Identifier == CheckIdentifier.Encounter
+					&& result.Result == LegalityCheckResultCode.EncGiftNotFound)
+				|| (result.Identifier == CheckIdentifier.Fateful
+					&& result.Result == LegalityCheckResultCode.FatefulInvalid));
+
+	private static bool IsOnlyCustomGiftDbGap(PKM pk, LegalityAnalysis la)
+		=> IsShinyYveltalGift(pk)
+			&& la.Results.Where(r => !r.Valid).All(r => IsCustomGiftDbGap(pk, r));
 
 	public static ushort[] GiftMoves(MysteryGift gift)
 	{
@@ -2085,7 +2165,9 @@ public static class Names
 			var la = sav is null
 				? new LegalityAnalysis(pk, origin)
 				: new LegalityAnalysis(pk, sav.Personal, origin);
-			return la.Valid ? 0 : Math.Max(1, la.Results.Count(r => !r.Valid));
+			if (la.Valid || IsOnlyCustomGiftDbGap(pk, la))
+				return 0;
+			return Math.Max(1, la.Results.Count(r => !r.Valid && !IsCustomGiftDbGap(pk, r)));
 		}
 		catch { return int.MaxValue; }
 	}
