@@ -860,7 +860,7 @@ public sealed class DbFilterPage : ContentPage
 /// </summary>
 public sealed class BagView : ContentView
 {
-	private const int PageSize = 40;
+	private const int PageSize = 24;
 	/// <summary>一键添加所有道具 target quantity (clamped per pouch/item max).</summary>
 	private const int AddAllQuantity = 995;
 
@@ -879,6 +879,28 @@ public sealed class BagView : ContentView
 	private List<int> _filteredSlots = [];
 	private int _shownCount;
 	private View? _footer;
+	private Button? _footerButton;
+	private Label? _listHeader;
+	private readonly List<BagRow> _rowPool = new();
+	private readonly Dictionary<InventoryType, Button> _chipPool = new();
+	private Button? _donutChip;
+	private string _chipSignature = "";
+	private InventoryPouch? _footerPouch;
+
+	private sealed class BagRow
+	{
+		public required Border Card;
+		public required HorizontalStackLayout Layout;
+		public required Image Sprite;
+		public required Label Name;
+		public required Entry CountEntry;
+		public InventoryPouch? Pouch;
+		public InventoryItem? Item;
+		public PlayerBag? BagRef;
+		public int ItemId = -1;
+		public bool Applying;
+		public Action? Commit;
+	}
 	private CancellationTokenSource? _searchCts;
 	// The one bag instance whose edits Persist() writes back (see above).
 	private PlayerBag? _bag;
@@ -1053,38 +1075,63 @@ public sealed class BagView : ContentView
 
 	private void RefreshPouches()
 	{
-		_pouchChips.Children.Clear();
 		IReadOnlyList<InventoryPouch> pouches;
 		try { pouches = Bag.Pouches; }
-		catch { pouches = []; } // e.g. PLA blank template inventory throws
+		catch { pouches = []; }
 		if (pouches.Count > 0 && pouches.All(p => p.Type != _pouch))
 			_pouch = pouches[0].Type;
-		foreach (var pouch in pouches)
+		// Chips are pooled: switching pocket only recolors them.
+		// Rebuilding every chip + 40 rows on each tap was the ~1.2s
+		// pocket-switch delay.
+		string signature = string.Join(",", pouches.Select(p => (int)p.Type)) + (IsZA ? "|donut" : "");
+		if (signature != _chipSignature)
 		{
-			var type = pouch.Type;
-			var chip = Ui.Chip(PouchNames.GetValueOrDefault(type, type.ToString()),
-				!_showDonuts && type == _pouch);
-			chip.Clicked += (_, _) =>
+			_chipSignature = signature;
+			_chipPool.Clear();
+			_donutChip = null;
+			_pouchChips.Children.Clear();
+			foreach (var pouch in pouches)
 			{
-				_showDonuts = false;
-				_pouch = type;
-				RefreshPouches();
-				RefreshList();
-			};
-			_pouchChips.Add(chip);
-		}
-		// 甜甜圈： Z-A only, auto-shown (no version selector).
-		if (IsZA)
-		{
-			var donutChip = Ui.Chip("甜甜圈", _showDonuts);
-			donutChip.Clicked += (_, _) =>
+				var type = pouch.Type;
+				var chip = Ui.Chip(PouchNames.GetValueOrDefault(type, type.ToString()), false);
+				chip.Clicked += (_, _) =>
+				{
+					if (!_showDonuts && _pouch == type) return;
+					Ui.Haptic();
+					_showDonuts = false;
+					_pouch = type;
+					RefreshPouches();
+					RefreshList();
+				};
+				_chipPool[type] = chip;
+				_pouchChips.Add(chip);
+			}
+			if (IsZA)
 			{
-				_showDonuts = true;
-				RefreshPouches();
-				RefreshList();
-			};
-			_pouchChips.Add(donutChip);
+				_donutChip = Ui.Chip("甜甜圈", false);
+				_donutChip.Clicked += (_, _) =>
+				{
+					if (_showDonuts) return;
+					Ui.Haptic();
+					_showDonuts = true;
+					RefreshPouches();
+					RefreshList();
+				};
+				_pouchChips.Add(_donutChip);
+			}
+			// Warm every pouch's icons in background so the next
+			// pocket switch hits the synchronous sprite cache.
+			try
+			{
+				Ui.PreloadItemSprites(pouches.SelectMany(p => p.Items)
+					.Where(i => i.Index > 0 && i.Count > 0).Select(i => i.Index));
+			}
+			catch { }
 		}
+		foreach (var (type, chip) in _chipPool)
+			Ui.SetChipSelected(chip, !_showDonuts && type == _pouch);
+		if (_donutChip is not null)
+			Ui.SetChipSelected(_donutChip, _showDonuts);
 	}
 
 	/// <summary>
@@ -1106,15 +1153,29 @@ public sealed class BagView : ContentView
 	private void RefreshList()
 	{
 		_search.IsVisible = !_showDonuts;
-		// Tearing rows down unfocuses quantity entries; their Unfocused
-		// handlers must not commit into rows that are going away.
 		_suppressEntryCommit = true;
 		_pendingFlush = null;
-		try { _list.Children.Clear(); }
+		try
+		{
+			// Remove only non-pooled views (donut section / messages);
+			// pooled item rows stay in the tree and are reused.
+			var keep = new HashSet<View>(_rowPool.Select(r => (View)r.Card));
+			if (_listHeader is not null) keep.Add(_listHeader);
+			if (_footerButton is not null) keep.Add(_footerButton);
+			foreach (var child in _list.Children.ToList())
+			{
+				if (!keep.Contains(child))
+					_list.Children.Remove(child);
+			}
+		}
 		finally { _suppressEntryCommit = false; }
 		_footer = null;
+		if (_footerButton is not null) _footerButton.IsVisible = false;
+
 		if (_showDonuts && SaveSession.Save is SAV9ZA za)
 		{
+			HideRows(0);
+			if (_listHeader is not null) _listHeader.IsVisible = false;
 			BuildDonutSection(za);
 			return;
 		}
@@ -1123,7 +1184,8 @@ public sealed class BagView : ContentView
 		try { pouch = Bag.GetPouch(_pouch); }
 		catch
 		{
-			_list.Add(Ui.Label("这个版本/模板没有可编辑的背包数据。", 14, color: Ui.Sub));
+			HideRows(0);
+			ShowHeader("这个版本/模板没有可编辑的背包数据。");
 			return;
 		}
 
@@ -1142,161 +1204,215 @@ public sealed class BagView : ContentView
 
 		if (_filteredSlots.Count == 0)
 		{
-			_list.Add(Ui.Label(query.Length > 0
+			HideRows(0);
+			ShowHeader(query.Length > 0
 				? "没有匹配的道具。"
-				: "这个口袋是空的，点「添加道具」或「一键添加所有道具」添加。", 14, color: Ui.Sub));
+				: "这个口袋是空的，点「添加道具」或「一键添加所有道具」添加。");
 			return;
 		}
 
-		_list.Add(Ui.Label(query.Length > 0
+		ShowHeader(query.Length > 0
 			? $"匹配 {_filteredSlots.Count} 种道具"
-			: $"本口袋共 {_filteredSlots.Count} 种道具", 13, color: Ui.Sub));
+			: $"本口袋共 {_filteredSlots.Count} 种道具");
 		_shownCount = 0;
 		AppendRows(pouch);
 	}
 
-	/// <summary>Render the next batch of rows; footer offers 加载更多.</summary>
+	private void ShowHeader(string text)
+	{
+		_listHeader ??= Ui.Label("", 13, color: Ui.Sub);
+		_listHeader.Text = text;
+		_listHeader.IsVisible = true;
+		if (!_list.Children.Contains(_listHeader))
+			_list.Children.Insert(0, _listHeader);
+		else if (_list.Children.IndexOf(_listHeader) != 0)
+		{
+			_list.Children.Remove(_listHeader);
+			_list.Children.Insert(0, _listHeader);
+		}
+	}
+
+	private void HideRows(int from)
+	{
+		_suppressEntryCommit = true;
+		try
+		{
+			for (int i = from; i < _rowPool.Count; i++)
+			{
+				_rowPool[i].Card.IsVisible = false;
+				_rowPool[i].Item = null;
+			}
+		}
+		finally { _suppressEntryCommit = false; }
+	}
+
+	/// <summary>Render next batch reusing pooled rows; footer 加载更多.</summary>
 	private void AppendRows(InventoryPouch pouch)
 	{
-		if (_footer is not null)
-		{
-			_list.Children.Remove(_footer);
-			_footer = null;
-		}
+		_footerPouch = pouch;
 		int target = Math.Min(_shownCount + PageSize, _filteredSlots.Count);
-		for (int i = _shownCount; i < target; i++)
-			_list.Add(ItemRow(pouch, _filteredSlots[i]));
+		_suppressEntryCommit = true;
+		try
+		{
+			for (int i = _shownCount; i < target; i++)
+			{
+				var row = i < _rowPool.Count ? _rowPool[i] : CreateRow();
+				UpdateRow(row, pouch, _filteredSlots[i]);
+				if (!_list.Children.Contains(row.Card))
+					_list.Add(row.Card);
+			}
+			HideRows(target);
+		}
+		finally { _suppressEntryCommit = false; }
 		_shownCount = target;
 
 		if (_shownCount < _filteredSlots.Count)
 		{
-			var more = Ui.Button($"加载更多（已显示 {_shownCount} / {_filteredSlots.Count}）", small: true);
-			more.Clicked += (_, _) => AppendRows(pouch);
-			_footer = more;
-			_list.Add(more);
+			if (_footerButton is null)
+			{
+				_footerButton = Ui.Button("", small: true);
+				_footerButton.Clicked += (_, _) =>
+				{
+					if (_footerPouch is not null)
+						AppendRows(_footerPouch);
+				};
+			}
+			_footerButton.Text = $"加载更多（已显示 {_shownCount} / {_filteredSlots.Count}）";
+			_footerButton.IsVisible = true;
+			_footer = _footerButton;
+			if (_list.Children.Contains(_footerButton))
+				_list.Children.Remove(_footerButton);
+			_list.Add(_footerButton);
+		}
+		else if (_footerButton is not null)
+		{
+			_footerButton.IsVisible = false;
 		}
 	}
 
-	private Border ItemRow(InventoryPouch pouch, int slotIndex)
+	private BagRow CreateRow()
 	{
-		var item = pouch.Items[slotIndex];
-		var row = new HorizontalStackLayout { Spacing = 12 };
-		row.Add(Ui.ItemSprite(item.Index, 40));
-		var name = Ui.Label(Names.Item(item.Index), 16);
+		var sprite = Ui.SpriteImage(null, 40);
+		var name = Ui.Label("", 16);
 		name.VerticalTextAlignment = TextAlignment.Center;
-		row.Add(name);
-		row.Add(new BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand });
-
 		var minus = Ui.Button("−", small: true);
-		var countEntry = Ui.Entry(item.Count.ToString(), "", Keyboard.Numeric);
+		var countEntry = Ui.Entry("", "", Keyboard.Numeric);
 		countEntry.WidthRequest = 76;
 		countEntry.HorizontalTextAlignment = TextAlignment.Center;
 		var plus = Ui.Button("＋", small: true);
-
-		Border? card = null;
-		bool applying = false;
-		// The bag instance this row's item belongs to. If the cache was
-		// invalidated (bulk op / tab re-shown) this row is stale and
-		// must not write into the superseded instance.
-		var bag = _bag;
-
-		// In-place update only. Rebuilding the list here used to freeze
-		// the page: clearing children unfocuses the entry, whose
-		// Unfocused handler re-entered this code recursively. The edit
-		// is written through to the save immediately (Persist copies
-		// the SAME bag instance back), and the entry text is always
-		// rewritten to the clamped, stored value.
-		void SetCount(int count)
-		{
-			if (applying || bag is null || !ReferenceEquals(bag, _bag))
-				return;
-			applying = true;
-			int oldIndex = item.Index;
-			int oldCount = item.Count;
-			try
-			{
-				int max;
-				try { max = Math.Max(bag.GetMaxCount(pouch.Type, item.Index), 0); }
-				catch { max = Math.Max(pouch.MaxCount, 0); }
-				count = Math.Clamp(count, 0, max);
-				if (count == 0)
-				{
-					item.Clear();
-					Persist();
-					if (card is not null)
-						_list.Children.Remove(card);
-					return;
-				}
-				item.Count = count;
-				Persist();
-				// Clamp display refresh: typing 50000 shows the stored
-				// max (e.g. 999 / 1), never the raw typed text.
-				countEntry.Text = item.Count.ToString();
-			}
-			catch (Exception ex)
-			{
-				// Write-back failed: revert item + display so the UI
-				// never shows an edit that is not in the save.
-				item.Index = oldIndex;
-				item.Count = oldCount;
-				try { countEntry.Text = oldCount.ToString(); } catch { }
-				_ = _page.DisplayAlert("数量保存失败", ex.Message, "好");
-			}
-			finally
-			{
-				applying = false;
-			}
-		}
-
-		// Commit whatever is typed in the entry (Completed / Unfocused /
-		// tab-leaving flush). long.TryParse so huge input clamps to the
-		// pouch max instead of failing to parse and silently reverting.
-		Action? commitEntry = null;
-		commitEntry = () =>
+		var layout = new HorizontalStackLayout { Spacing = 12 };
+		layout.Add(sprite);
+		layout.Add(name);
+		layout.Add(new BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand });
+		layout.Add(minus);
+		layout.Add(countEntry);
+		layout.Add(plus);
+		var card = Ui.CardView(layout, 10);
+		var row = new BagRow { Card = card, Layout = layout, Sprite = sprite, Name = name, CountEntry = countEntry };
+		row.Commit = () =>
 		{
 			try
 			{
+				if (row.Item is null) return;
 				if (long.TryParse((countEntry.Text ?? "").Trim(), out var v))
-					SetCount((int)Math.Clamp(v, 0, int.MaxValue));
-				else if (item.Index != 0)
-					countEntry.Text = item.Count.ToString();
+					SetCount(row, (int)Math.Clamp(v, 0, int.MaxValue));
+				else if (row.Item.Index != 0)
+					countEntry.Text = row.Item.Count.ToString();
 			}
 			finally
 			{
-				if (ReferenceEquals(_pendingFlush, commitEntry))
+				if (ReferenceEquals(_pendingFlush, row.Commit))
 					_pendingFlush = null;
 			}
 		};
-
-		minus.Clicked += (_, _) => { Ui.Haptic(); SetCount(item.Count - 1); };
-		plus.Clicked += (_, _) => { Ui.Haptic(); SetCount(item.Count + 1); };
-		countEntry.Focused += (_, _) => _pendingFlush = commitEntry;
+		minus.Clicked += (_, _) => { Ui.Haptic(); if (row.Item is not null) SetCount(row, row.Item.Count - 1); };
+		plus.Clicked += (_, _) => { Ui.Haptic(); if (row.Item is not null) SetCount(row, row.Item.Count + 1); };
+		countEntry.Focused += (_, _) => _pendingFlush = row.Commit;
 		countEntry.TextChanged += (_, _) =>
 		{
-			if (!applying && countEntry.IsFocused)
-				_pendingFlush = commitEntry;
+			if (!row.Applying && countEntry.IsFocused)
+				_pendingFlush = row.Commit;
 		};
-		countEntry.Completed += (_, _) => commitEntry?.Invoke();
+		countEntry.Completed += (_, _) => row.Commit?.Invoke();
 		countEntry.Unfocused += (_, _) =>
 		{
-			if (!applying && !_suppressEntryCommit)
-				commitEntry?.Invoke();
+			if (!row.Applying && !_suppressEntryCommit)
+				row.Commit?.Invoke();
 		};
-
-		row.Add(minus);
-		row.Add(countEntry);
-		row.Add(plus);
-
-		card = Ui.CardView(row, 10);
 		var doubleTap = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
 		doubleTap.Tapped += async (_, _) =>
 		{
-			bool delete = await _page.DisplayAlert("删除道具", $"删除 {Names.Item(item.Index)} ×{item.Count}？", "删除", "取消");
+			if (row.Item is null) return;
+			bool delete = await _page.DisplayAlert("删除道具", $"删除 {Names.Item(row.Item.Index)} ×{row.Item.Count}？", "删除", "取消");
 			if (delete)
-				SetCount(0);
+				SetCount(row, 0);
 		};
 		card.GestureRecognizers.Add(doubleTap);
-		return card;
+		_rowPool.Add(row);
+		return row;
+	}
+
+	private void UpdateRow(BagRow row, InventoryPouch pouch, int slotIndex)
+	{
+		var item = pouch.Items[slotIndex];
+		row.Pouch = pouch;
+		row.Item = item;
+		row.BagRef = _bag;
+		row.Card.IsVisible = true;
+		row.Name.Text = Names.Item(item.Index);
+		row.CountEntry.Text = item.Count.ToString();
+		if (row.ItemId != item.Index)
+		{
+			row.ItemId = item.Index;
+			var sprite = Ui.ItemSprite(item.Index, 40);
+			int index = row.Layout.Children.IndexOf(row.Sprite);
+			row.Layout.Children.RemoveAt(index);
+			row.Layout.Children.Insert(index, sprite);
+			row.Sprite = sprite;
+		}
+	}
+
+	private void SetCount(BagRow row, int count)
+	{
+		var item = row.Item;
+		var pouch = row.Pouch;
+		var bag = row.BagRef;
+		if (row.Applying || item is null || pouch is null || bag is null
+			|| !ReferenceEquals(bag, _bag))
+			return;
+		row.Applying = true;
+		int oldIndex = item.Index;
+		int oldCount = item.Count;
+		try
+		{
+			int max;
+			try { max = Math.Max(bag.GetMaxCount(pouch.Type, item.Index), 0); }
+			catch { max = Math.Max(pouch.MaxCount, 0); }
+			count = Math.Clamp(count, 0, max);
+			if (count == 0)
+			{
+				item.Clear();
+				Persist();
+				row.Card.IsVisible = false;
+				row.Item = null;
+				row.ItemId = -1;
+				return;
+			}
+			item.Count = count;
+			Persist();
+			row.CountEntry.Text = item.Count.ToString();
+		}
+		catch (Exception ex)
+		{
+			item.Index = oldIndex;
+			item.Count = oldCount;
+			try { row.CountEntry.Text = oldCount.ToString(); } catch { }
+			_ = _page.DisplayAlert("数量保存失败", ex.Message, "好");
+		}
+		finally
+		{
+			row.Applying = false;
+		}
 	}
 
 	private async Task AddItemAsync()
