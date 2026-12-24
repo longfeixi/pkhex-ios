@@ -1092,7 +1092,7 @@ public sealed class ValueBar : ContentView
 public sealed record PickerItem(int Id, string Title, string? Subtitle = null, string? SpritePath = null, ushort Species = 0, bool Shiny = false, int ItemId = 0, bool Highlight = false);
 
 /// <summary>
-/// retrigger v0.3.16 (runner capacity)
+/// retrigger v0.3.16 #2 (runner capacity)
 /// Searchable list picker page (species / moves / items / locations...).
 /// Performance: rows are pooled and reused (never rebuilt per keystroke),
 /// search is debounced, matching uses precomputed search text, only
