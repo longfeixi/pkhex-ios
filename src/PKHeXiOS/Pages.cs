@@ -1938,18 +1938,7 @@ public sealed class BagView : ContentView
 			using var stream = await result.OpenReadAsync();
 			using var ms = new MemoryStream();
 			await stream.CopyToAsync(ms);
-			await ImportDataAsync(page, ms.ToArray(), result.FileName);
-		}
-		catch (Exception ex)
-		{
-			await page.DisplayAlert("导入失败", ex.Message, "好");
-		}
-	}
-
-	public static async Task ImportDataAsync(Page page, byte[] data, string fileName)
-	{
-		try
-		{
+			var data = ms.ToArray();
 			int records = data.Length / Donut9a.Size;
 			if (records == 0)
 			{
