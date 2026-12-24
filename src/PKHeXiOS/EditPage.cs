@@ -32,6 +32,8 @@ public sealed class EditPage : ContentPage
 	private readonly AbsoluteLayout _overlay;
 	private Action? _overlayOnClose;
 	private int _tab;
+	private readonly List<Button> _tabChips = [];
+	private int _legalityGeneration;
 	private int _memoryTab;
 	// 王冠训练 expanded state lives outside the rebuilt content: toggling
 	// IsVisible on a stack inside the ScrollView left the section
@@ -425,13 +427,22 @@ public sealed class EditPage : ContentPage
 		if (tab != 2)
 			_hyperExpanded = false;
 		_tab = tab;
-		_tabBar.Children.Clear();
-		for (int i = 0; i < TabNames.Length; i++)
+		// Tab chips built once, recolored in place.
+		if (_tabChips.Count == 0)
 		{
-			int index = i;
-			var chip = Ui.Chip(TabNames[i], i == tab);
-			chip.Clicked += (_, _) => ShowTab(index);
-			_tabBar.Add(chip);
+			for (int i = 0; i < TabNames.Length; i++)
+			{
+				int index = i;
+				var chip = Ui.Chip(TabNames[i], i == tab);
+				chip.Clicked += (_, _) => ShowTab(index);
+				_tabChips.Add(chip);
+				_tabBar.Add(chip);
+			}
+		}
+		else
+		{
+			for (int i = 0; i < _tabChips.Count; i++)
+				Ui.SetChipSelected(_tabChips[i], i == tab);
 		}
 		_content.Children.Clear();
 		_content.Spacing = 10;
@@ -762,54 +773,73 @@ public sealed class EditPage : ContentPage
 
 	private void BuildLegality()
 	{
-		var issues = Names.LegalityIssues(_pk, SaveSession.Save, _isParty);
-		var stack = new VerticalStackLayout { Spacing = 4 };
-		if (issues.Count == 0)
+		// Background analysis with placeholder: running it inline
+		// froze tab switches / swipe-switching to the main tab.
+		int generation = ++_legalityGeneration;
+		var host = new VerticalStackLayout { Spacing = 4 };
+		host.Add(Ui.Label("合法性检查中…", 15, color: Ui.Sub));
+		_content.Add(Ui.CardView(host));
+		var clone = _pk.Clone();
+		var sav = SaveSession.Save;
+		bool isParty = _isParty;
+		string? note = _legalizeNote;
+		_ = Task.Run(() =>
 		{
-			var ok = Ui.Label("✓ 合法性检查通过", 16, bold: true);
-			ok.TextColor = Ui.Green;
-			stack.Add(ok);
-		}
-		else
-		{
-			var head = Ui.Label($"✗ 合法性未通过（{issues.Count} 项）", 16, bold: true);
-			head.TextColor = Ui.Accent;
-			stack.Add(head);
-			foreach (var issue in issues.Take(20))
+			List<string> issues;
+			try { issues = Names.LegalityIssues(clone, sav, isParty); }
+			catch { issues = []; }
+			MainThread.BeginInvokeOnMainThread(() =>
 			{
-				var line = Ui.Label("· " + issue, 13, color: Ui.Sub);
-				line.LineBreakMode = LineBreakMode.WordWrap;
-				stack.Add(line);
-			}
-			if (issues.Count > 20)
-				stack.Add(Ui.Label($"…还有 {issues.Count - 20} 项", 13, color: Ui.Sub));
-		}
-		if (_legalizeNote is not null)
-		{
-			var note = Ui.Label(_legalizeNote, 13, color: Ui.Sub);
-			note.LineBreakMode = LineBreakMode.WordWrap;
-			stack.Add(note);
-		}
-		var recheck = Ui.Button("重新检查", small: true);
-		recheck.Clicked += (_, _) => { Ui.Haptic(); _legalizeNote = null; Rebuild(); };
-		if (issues.Count == 0)
-		{
-			stack.Add(recheck);
-		}
-		else
-		{
-			var buttons = new Grid
-			{
-				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
-				ColumnSpacing = 10,
-			};
-			var autofix = Ui.Button("一键自动合法", primary: true, small: true);
-			autofix.Clicked += async (_, _) => { Ui.Haptic(); await AutoLegalizeAsync(autofix); };
-			buttons.Add(recheck, 0, 0);
-			buttons.Add(autofix, 1, 0);
-			stack.Add(buttons);
-		}
-		_content.Add(Ui.CardView(stack));
+				if (generation != _legalityGeneration)
+					return; // a newer tab/Pokémon superseded this check
+				host.Children.Clear();
+				if (issues.Count == 0)
+				{
+					var ok = Ui.Label("✓ 合法性检查通过", 16, bold: true);
+					ok.TextColor = Ui.Green;
+					host.Add(ok);
+				}
+				else
+				{
+					var head = Ui.Label($"✗ 合法性未通过（{issues.Count} 项）", 16, bold: true);
+					head.TextColor = Ui.Accent;
+					host.Add(head);
+					foreach (var issue in issues.Take(20))
+					{
+						var line = Ui.Label("· " + issue, 13, color: Ui.Sub);
+						line.LineBreakMode = LineBreakMode.WordWrap;
+						host.Add(line);
+					}
+					if (issues.Count > 20)
+						host.Add(Ui.Label($"…还有 {issues.Count - 20} 项", 13, color: Ui.Sub));
+				}
+				if (note is not null)
+				{
+					var noteLabel = Ui.Label(note, 13, color: Ui.Sub);
+					noteLabel.LineBreakMode = LineBreakMode.WordWrap;
+					host.Add(noteLabel);
+				}
+				var recheck = Ui.Button("重新检查", small: true);
+				recheck.Clicked += (_, _) => { Ui.Haptic(); _legalizeNote = null; Rebuild(); };
+				if (issues.Count == 0)
+				{
+					host.Add(recheck);
+				}
+				else
+				{
+					var buttons = new Grid
+					{
+						ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
+						ColumnSpacing = 10,
+					};
+					var autofix = Ui.Button("一键自动合法", primary: true, small: true);
+					autofix.Clicked += async (_, _) => { Ui.Haptic(); await AutoLegalizeAsync(autofix); };
+					buttons.Add(recheck, 0, 0);
+					buttons.Add(autofix, 1, 0);
+					host.Add(buttons);
+				}
+			});
+		});
 	}
 
 	/// <summary>Invalid-result count for a candidate (int.MaxValue on throw).</summary>
