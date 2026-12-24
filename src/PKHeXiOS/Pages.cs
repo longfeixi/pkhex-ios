@@ -222,6 +222,7 @@ public sealed class SpeciesPickerPage : ContentPage
 	private readonly HorizontalStackLayout _chips = new() { Spacing = 8, Padding = new Thickness(0, 4) };
 	private readonly Entry _search;
 	private int _generation; // 0 = all
+	private CancellationTokenSource? _searchCts;
 
 	public SpeciesPickerPage(Func<ushort, Task> onPick)
 	{
@@ -230,7 +231,25 @@ public sealed class SpeciesPickerPage : ContentPage
 		Ui.ApplyPageTheme(this);
 
 		_search = Ui.Entry("", "搜索种类 / 编号，如 皮卡丘、25");
-		_search.TextChanged += (_, _) => Refresh();
+		// Debounced: rebuilding up to 150 sprite rows per keystroke stuttered.
+		_search.TextChanged += (_, _) =>
+		{
+			_searchCts?.Cancel();
+			var cts = _searchCts = new CancellationTokenSource();
+			_ = Task.Run(async () =>
+			{
+				try
+				{
+					await Task.Delay(250, cts.Token);
+					MainThread.BeginInvokeOnMainThread(() =>
+					{
+						if (!cts.IsCancellationRequested)
+							Refresh();
+					});
+				}
+				catch (TaskCanceledException) { }
+			});
+		};
 
 		var layout = Ui.PageLayout();
 		layout.Add(_search);
@@ -2061,13 +2080,34 @@ public sealed class PokedexEditorPage : ContentPage
 	private int _filter; // 0 all, 1 unseen, 2 uncaught, 3 selected
 	private int _shown = 60;
 	private bool _completeShiny;
+	private CancellationTokenSource? _searchCts;
 
 	public PokedexEditorPage()
 	{
 		Title = "图鉴编辑";
 		Ui.ApplyPageTheme(this);
 		_search = Ui.Entry("", "搜索种类 / 编号");
-		_search.TextChanged += (_, _) => { _shown = 60; RefreshList(); };
+		_search.TextChanged += (_, _) =>
+		{
+			_searchCts?.Cancel();
+			var cts = _searchCts = new CancellationTokenSource();
+			_ = Task.Run(async () =>
+			{
+				try
+				{
+					await Task.Delay(250, cts.Token);
+					MainThread.BeginInvokeOnMainThread(() =>
+					{
+						if (!cts.IsCancellationRequested)
+						{
+							_shown = 60;
+							RefreshList();
+						}
+					});
+				}
+				catch (TaskCanceledException) { }
+			});
+		};
 		Content = new ScrollView { Content = _layout };
 		Refresh();
 	}
