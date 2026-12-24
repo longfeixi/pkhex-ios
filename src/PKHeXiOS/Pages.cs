@@ -677,6 +677,36 @@ public sealed class DbFilterPage : ContentPage
 	private readonly Func<Names.DbFilters, Task> _onApply;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
 
+	// Species/move picker items are identical every time the filter
+	// page opens; build the ~1000-row lists once, not on every tap.
+	private static List<PickerItem>? _speciesItems;
+	private static List<PickerItem>? _moveItems;
+
+	private static List<PickerItem> SpeciesItems()
+	{
+		if (_speciesItems is not null)
+			return _speciesItems;
+		var items = new List<PickerItem> { new(0, "任意") };
+		int max = Names.Zh.specieslist.Length - 1;
+		for (ushort i = 1; i <= max; i++)
+			items.Add(new PickerItem(i, Names.Species(i), $"#{i:0000}", Species: i));
+		return _speciesItems = items;
+	}
+
+	private static List<PickerItem> MoveItems()
+	{
+		if (_moveItems is not null)
+			return _moveItems;
+		var items = new List<PickerItem> { new(0, "任意") };
+		int max = Names.Zh.movelist.Length - 1;
+		for (ushort m = 1; m <= max; m++)
+		{
+			if (!string.IsNullOrEmpty(Names.Zh.movelist[m]))
+				items.Add(new PickerItem(m, Names.Move(m), $"#{m}"));
+		}
+		return _moveItems = items;
+	}
+
 	public DbFilterPage(bool encounter, Names.DbFilters current, Func<Names.DbFilters, Task> onApply)
 	{
 		_encounter = encounter;
@@ -699,11 +729,7 @@ public sealed class DbFilterPage : ContentPage
 		_layout.Add(Ui.ValueRow("宝可梦",
 			_filters.Species == 0 ? "任意" : Names.Species(_filters.Species), async () =>
 		{
-			var items = new List<PickerItem> { new(0, "任意") };
-			int max = Names.Zh.specieslist.Length - 1;
-			for (ushort i = 1; i <= max; i++)
-				items.Add(new PickerItem(i, Names.Species(i), $"#{i:0000}", Species: i));
-			await Navigation.PushAsync(new PickerPage("选择宝可梦", items, item =>
+			await Navigation.PushAsync(new PickerPage("选择宝可梦", SpeciesItems(), item =>
 			{
 				_filters.Species = (ushort)item.Id;
 				Refresh();
@@ -717,14 +743,7 @@ public sealed class DbFilterPage : ContentPage
 			_layout.Add(Ui.ValueRow($"招式{index + 1}",
 				_filters.Moves[index] == 0 ? "任意" : Names.Move(_filters.Moves[index]), async () =>
 			{
-				var items = new List<PickerItem> { new(0, "任意") };
-				int max = Names.Zh.movelist.Length - 1;
-				for (ushort m = 1; m <= max; m++)
-				{
-					if (!string.IsNullOrEmpty(Names.Zh.movelist[m]))
-						items.Add(new PickerItem(m, Names.Move(m), $"#{m}"));
-				}
-				await Navigation.PushAsync(new PickerPage($"选择招式{index + 1}", items, item =>
+				await Navigation.PushAsync(new PickerPage($"选择招式{index + 1}", MoveItems(), item =>
 				{
 					_filters.Moves[index] = (ushort)item.Id;
 					Refresh();

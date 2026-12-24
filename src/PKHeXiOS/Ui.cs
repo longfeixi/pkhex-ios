@@ -1065,29 +1065,54 @@ public sealed class ValueBar : ContentView
 /// <summary>One selectable row in a picker.</summary>
 public sealed record PickerItem(int Id, string Title, string? Subtitle = null, string? SpritePath = null, ushort Species = 0, bool Shiny = false, int ItemId = 0, bool Highlight = false);
 
-/// <summary>Searchable list picker page (species / moves / items / locations...).</summary>
+/// <summary>
+/// Searchable list picker page (species / moves / items / locations...).
+/// Performance: rows are pooled and reused (never rebuilt per keystroke),
+/// search is debounced, matching uses precomputed search text, only
+/// 40 rows render, and the first fill is deferred until after the page
+/// transition so tapping 宝可梦/招式 in database filters reacts at once
+/// instead of waiting for 150 sprite cards to build.
+/// </summary>
 public sealed class PickerPage : ContentPage
 {
-	private readonly IReadOnlyList<PickerItem> _items;
+	private readonly PickerItem[] _items;
+	private readonly string[] _searchText;
 	private readonly Func<PickerItem, Task> _onPick;
 	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
 	private readonly Entry _search;
+	private readonly Label _footer = Ui.Label("", 13, color: Ui.Sub);
+	private readonly List<Row> _rows = new();
 	private bool _onlyHighlight;
-	private const int MaxRows = 150;
+	private bool _filled;
+	private CancellationTokenSource? _debounce;
+	private const int MaxRows = 40;
+
+	private sealed class Row
+	{
+		public required Border Card;
+		public required HorizontalStackLayout Layout;
+		public required Image Sprite;
+		public required Label Title;
+		public required Label Subtitle;
+		public PickerItem? Item;
+		public string SpriteKey = "";
+	}
 
 	public PickerPage(string title, IReadOnlyList<PickerItem> items, Func<PickerItem, Task> onPick, string searchHint = "搜索名称 / 编号")
 	{
 		Title = title;
-		_items = items;
+		// Highlight-first once, stable for equal keys; search text once.
+		_items = items.OrderByDescending(i => i.Highlight).ToArray();
+		_searchText = _items.Select(i => $"{i.Title}\n{i.Id}\n{i.Subtitle}").ToArray();
 		_onPick = onPick;
 		Ui.ApplyPageTheme(this);
 
 		_search = Ui.Entry("", searchHint);
-		_search.TextChanged += (_, _) => Refresh();
+		_search.TextChanged += (_, _) => DebounceRefresh();
 
 		var layout = Ui.PageLayout();
 		layout.Add(_search);
-		if (items.Any(i => i.Highlight))
+		if (_items.Any(i => i.Highlight))
 		{
 			var filterRow = new HorizontalStackLayout { Spacing = 8 };
 			var all = Ui.Chip("全部招式", true);
@@ -1109,59 +1134,130 @@ public sealed class PickerPage : ContentPage
 			layout.Add(filterRow);
 		}
 		layout.Add(_list);
+		_footer.IsVisible = false;
+		layout.Add(_footer);
 		Content = new ScrollView { Content = layout };
-		Refresh();
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		if (_filled)
+			return;
+		_filled = true;
+		// Let the push transition start before building rows/sprites.
+		Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), Refresh);
+	}
+
+	private void DebounceRefresh()
+	{
+		_debounce?.Cancel();
+		var cts = new CancellationTokenSource();
+		_debounce = cts;
+		_ = Task.Run(async () =>
+		{
+			try
+			{
+				await Task.Delay(160, cts.Token);
+				if (!cts.IsCancellationRequested)
+					MainThread.BeginInvokeOnMainThread(Refresh);
+			}
+			catch (TaskCanceledException) { }
+		});
+	}
+
+	private Row CreateRow()
+	{
+		var sprite = Ui.SpriteImage(null, 44);
+		var title = Ui.Label("", 16);
+		var subtitle = Ui.Label("", 13, color: Ui.Sub);
+		var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+		texts.Add(title);
+		texts.Add(subtitle);
+		var layout = new HorizontalStackLayout { Spacing = 12 };
+		layout.Add(sprite);
+		layout.Add(texts);
+		var card = Ui.CardView(layout, 10);
+		var row = new Row { Card = card, Layout = layout, Sprite = sprite, Title = title, Subtitle = subtitle };
+		var tap = new TapGestureRecognizer();
+		tap.Tapped += async (_, _) =>
+		{
+			if (row.Item is not { } item)
+				return;
+			await Navigation.PopAsync();
+			await _onPick(item);
+		};
+		card.GestureRecognizers.Add(tap);
+		_rows.Add(row);
+		_list.Add(card);
+		return row;
+	}
+
+	private void UpdateRow(Row row, PickerItem item)
+	{
+		row.Item = item;
+		row.Card.IsVisible = true;
+		row.Title.Text = item.Title;
+		row.Title.FontAttributes = item.Highlight ? FontAttributes.Bold : FontAttributes.None;
+		if (item.Highlight)
+			row.Title.TextColor = Ui.Green;
+		else
+			row.Title.Themed(Label.TextColorProperty, Ui.Text);
+		row.Subtitle.Text = item.Subtitle ?? "";
+		row.Subtitle.IsVisible = item.Subtitle is not null;
+
+		string key = item.Species > 0 ? $"p{item.Species}/{(item.Shiny ? 1 : 0)}"
+			: item.ItemId > 0 ? $"i{item.ItemId}"
+			: item.SpritePath ?? "";
+		row.Sprite.IsVisible = key.Length > 0;
+		if (key == row.SpriteKey)
+			return;
+		row.SpriteKey = key;
+		if (key.Length == 0)
+			return;
+		var sprite = item.Species > 0
+			? Ui.PokemonSprite(item.Species, item.Shiny, 44)
+			: item.ItemId > 0
+				? Ui.ItemSprite(item.ItemId, 40)
+				: Ui.SpriteImage(item.SpritePath, 40);
+		int index = row.Layout.Children.IndexOf(row.Sprite);
+		row.Layout.Children.RemoveAt(index);
+		row.Layout.Children.Insert(index, sprite);
+		row.Sprite = sprite;
 	}
 
 	private void Refresh()
 	{
-		_list.Children.Clear();
+		_debounce?.Cancel();
 		var query = (_search.Text ?? "").Trim();
-		var matches = _items
-			.Where(i => !_onlyHighlight || i.Highlight || i.Id == 0)
-			.Where(i => query.Length == 0
-				|| i.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-				|| i.Id.ToString() == query
-				|| (i.Subtitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
-			.OrderByDescending(i => i.Highlight)
-			.Take(MaxRows + 1)
-			.ToList();
-
-		foreach (var item in matches.Take(MaxRows))
+		int shown = 0;
+		bool hasMore = false;
+		for (int i = 0; i < _items.Length; i++)
 		{
-			var row = new HorizontalStackLayout { Spacing = 12 };
-			if (item.Species > 0)
-				row.Add(Ui.PokemonSprite(item.Species, item.Shiny, 52));
-			else if (item.ItemId > 0)
-				row.Add(Ui.ItemSprite(item.ItemId, 40));
-			else if (item.SpritePath is not null)
-				row.Add(Ui.SpriteImage(item.SpritePath, 40));
-
-			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
-			var titleLabel = Ui.Label(item.Highlight ? item.Title : item.Title, 16, bold: item.Highlight);
-			if (item.Highlight)
-				titleLabel.TextColor = Ui.Green;
-			texts.Add(titleLabel);
-			if (item.Subtitle is not null)
-				texts.Add(Ui.Label(item.Subtitle, 13, color: Ui.Sub));
-			row.Add(texts);
-
-			var card = Ui.CardView(row, 10);
-			var tap = new TapGestureRecognizer();
-			var captured = item;
-			tap.Tapped += async (_, _) =>
+			var item = _items[i];
+			if (_onlyHighlight && !item.Highlight && item.Id != 0)
+				continue;
+			if (query.Length > 0
+				&& !_searchText[i].Contains(query, StringComparison.OrdinalIgnoreCase))
+				continue;
+			if (shown >= MaxRows)
 			{
-				await Navigation.PopAsync();
-				await _onPick(captured);
-			};
-			card.GestureRecognizers.Add(tap);
-			_list.Add(card);
+				hasMore = true;
+				break;
+			}
+			var row = shown < _rows.Count ? _rows[shown] : CreateRow();
+			UpdateRow(row, item);
+			shown++;
 		}
-
-		if (matches.Count > MaxRows)
-			_list.Add(Ui.Label($"只显示前 {MaxRows} 条，请输入关键词缩小范围。", 13, color: Ui.Sub));
-		else if (matches.Count == 0)
-			_list.Add(Ui.Label("没有匹配的结果。", 14, color: Ui.Sub));
+		for (int i = shown; i < _rows.Count; i++)
+		{
+			_rows[i].Item = null;
+			_rows[i].Card.IsVisible = false;
+		}
+		_footer.IsVisible = hasMore || shown == 0;
+		_footer.Text = hasMore
+			? $"只显示前 {MaxRows} 条，请输入关键词缩小范围。"
+			: "没有匹配的结果。";
 	}
 }
 
