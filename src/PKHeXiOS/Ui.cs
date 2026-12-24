@@ -1071,7 +1071,7 @@ public sealed record PickerItem(int Id, string Title, string? Subtitle = null, s
 /// search is debounced, matching uses precomputed search text, only
 /// 40 rows render, and the first fill is deferred until after the page
 /// transition so tapping 宝可梦/招式 in database filters reacts at once
-/// instead of waiting for 150 sprite cards to build. (retrigger 4: runner capacity)
+/// instead of waiting for 150 sprite cards to build. (retrigger 5: HD sprite download incomplete in build-165)
 /// </summary>
 public sealed class PickerPage : ContentPage
 {
