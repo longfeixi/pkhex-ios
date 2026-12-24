@@ -927,4 +927,37 @@ Console.WriteLine("  v0.3.1 checks done");
 }
 Console.WriteLine("  v0.3.2 checks done");
 
+
+// Box .bin desktop format: boxdata (1 box) / pcdata (all boxes)
+{
+    var za = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var zapk = za.BlankPKM; zapk.Species = 25; zapk.CurrentLevel = 50; zapk.RefreshChecksum();
+    za.SetBoxSlotAtIndex(zapk, 0, 0, EntityImportSettings.SlotTransition);
+    var boxBin = za.GetBoxBinary(0);
+    var pcBin = za.GetPCBinary();
+    Console.WriteLine($"  ZA boxdata={boxBin.Length} pcdata={pcBin.Length} boxes={za.BoxCount} chunk={za.SIZE_BOXSLOT}");
+    Check(boxBin.Length == za.SIZE_BOXSLOT * 30, "boxdata.bin length = 30 slots");
+    Check(pcBin.Length == za.SIZE_BOXSLOT * 30 * za.BoxCount, "pcdata.bin length = all boxes");
+    var za2 = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    Check(za2.SetBoxBinary(boxBin, 2) && za2.GetBoxSlotAtIndex(2, 0).Species == 25,
+        "boxdata.bin SetBoxBinary round-trip into box 3");
+    var za3 = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    Check(za3.SetPCBinary(pcBin) && za3.GetBoxSlotAtIndex(0, 0).Species == 25,
+        "pcdata.bin SetPCBinary round-trip");
+
+    // Gen7 pcdata.bin (232 * 960 = 222720) parsed per-slot + converted to ZA
+    var gen7 = BlankSaveFile.Get(GameVersion.US, "XKL", LanguageID.ChineseS);
+    var pk7 = gen7.BlankPKM; pk7.Species = 133; pk7.CurrentLevel = 20; pk7.RefreshChecksum();
+    gen7.SetBoxSlotAtIndex(pk7, 0, 0, EntityImportSettings.SlotTransition);
+    var pc7 = gen7.GetPCBinary();
+    Console.WriteLine($"  Gen7 pcdata={pc7.Length} chunk={gen7.SIZE_BOXSLOT}");
+    Check(pc7.Length == 222720, "Gen7 pcdata.bin is 222720 bytes");
+    var chunk = pc7.AsSpan(0, gen7.SIZE_BOXSLOT).ToArray();
+    var parsed = EntityFormat.GetFromBytes(chunk);
+    Check(parsed is not null && parsed.Species == 133 && parsed.ChecksumValid,
+        "Gen7 box chunk parses with valid checksum");
+    var converted = EntityConverter.ConvertToType(parsed!, za.PKMType, out _);
+    Check(converted is not null && converted.Species == 133, "Gen7 box chunk converts to ZA type");
+}
+
 Console.WriteLine("ALL SMOKE TESTS PASSED");

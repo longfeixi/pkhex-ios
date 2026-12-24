@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Devices;
@@ -65,9 +64,7 @@ public sealed class MainPage : ContentPage
 			try
 			{
 				var data = await File.ReadAllBytesAsync(path);
-				var error = SaveSession.Load(data, Path.GetFileName(path));
-				if (error is not null)
-					await DisplayAlert("无法加载存档", error, "好");
+				await Flows.ImportDataAsync(this, data, Path.GetFileName(path));
 			}
 			catch (Exception ex)
 			{
@@ -1594,29 +1591,24 @@ public sealed class SettingsView : ContentView
 					hint: "用 ‹ › 翻盒子，点标题打开盒子一览，点一只宝可梦保存为单只文件（空位不可选）。"));
 			}));
 
-		// 保存箱子信息: export every box, or one chosen box, as a zip
-		// of single-Pokémon files (one .pk* per occupied slot).
+		// 保存箱子信息: desktop format .bin — all boxes pcdata.bin,
+		// one box boxdata {name}.bin (concatenated box slots).
 		_layout.Add(Ui.ValueRow("保存箱子信息",
-			boxOccupied > 0 ? $"全部盒子 / 选择一个盒子 · 共 {boxOccupied} 只" : "盒子为空",
+			$"全部盒子 / 选择一个盒子 · 共 {boxOccupied} 只 · .bin",
 			async () =>
 			{
-				if (boxOccupied == 0)
-				{
-					await _page.DisplayAlert("保存箱子信息", "盒子里没有宝可梦，无可导出。", "好");
-					return;
-				}
 				string choice = await _page.DisplayActionSheet(
 					"保存箱子信息", "取消", null, "全部盒子", "选择一个盒子");
 				if (choice == "全部盒子")
 				{
-					await ExportBoxesZipAsync(sav, null);
+					await ExportBoxesBinAsync(sav, null);
 				}
 				else if (choice == "选择一个盒子")
 				{
 					await _page.Navigation.PushAsync(new BoxOverviewPage(0,
-						box => { _ = ExportBoxesZipAsync(sav, box); },
+						box => { _ = ExportBoxesBinAsync(sav, box); },
 						title: "选择要导出的盒子",
-						hintText: "点一个绿色盒子，导出该盒子的全部宝可梦（zip）。"));
+						hintText: "点一个绿色盒子，导出该盒子为 .bin 文件。"));
 				}
 			}));
 
@@ -1799,56 +1791,51 @@ public sealed class SettingsView : ContentView
 	}
 
 	/// <summary>
-	/// 保存箱子信息 implementation (no shared helper existed): zip of
-	/// one .pk* file per occupied slot — all boxes when
-	/// <paramref name="onlyBox"/> is null, else just that box — shared
-	/// via the system share sheet, same as 保存BAK/导出存档.
-	/// Entry names are box/slot-prefixed so they never collide.
+	/// 保存箱子信息, desktop PKHeX format: all boxes = pcdata.bin
+	/// (SaveFile.GetPCBinary), one box = boxdata {name}.bin
+	/// (SaveFile.GetBoxBinary) — concatenated fixed-size box slots,
+	/// empty slots included, NOT a zip of single files.
 	/// </summary>
-	private async Task ExportBoxesZipAsync(SaveFile sav, int? onlyBox)
+	private async Task ExportBoxesBinAsync(SaveFile sav, int? onlyBox)
 	{
 		try
 		{
-			int firstBox = onlyBox ?? 0;
-			int lastBox = onlyBox ?? sav.BoxCount - 1;
-			string fileName = onlyBox is { } b
-				? $"PKHeX-box-{b + 1}.zip"
-				: "PKHeX-boxes-all.zip";
-			string path = Path.Combine(FileSystem.CacheDirectory, fileName);
+			byte[] bytes;
+			string fileName;
 			int count = 0;
-			using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write))
-			using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+			if (onlyBox is { } b)
 			{
-				for (int box = firstBox; box <= lastBox; box++)
+				bytes = sav.GetBoxBinary(b);
+				string boxName = $"Box {b + 1}";
+				try
 				{
-					for (int slot = 0; slot < sav.BoxSlotCount; slot++)
-					{
-						var pk = SaveSession.SafeGetSlot(new SlotRef(false, box, slot));
-						if (pk is null)
-							continue;
-						string entryName =
-							$"box{box + 1:00}/slot{slot + 1:00}-{Names.Species(pk.Species)}.{pk.Extension}";
-						foreach (var c in Path.GetInvalidFileNameChars())
-						{
-							if (c != '/')
-								entryName = entryName.Replace(c, '_');
-						}
-						var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
-						using var entryStream = entry.Open();
-						var bytes = SaveSession.ExportPkBytes(pk);
-						await entryStream.WriteAsync(bytes);
-						count++;
-					}
+					if (sav is IBoxDetailNameRead named)
+						boxName = named.GetBoxName(b);
 				}
+				catch { /* keep default name */ }
+				foreach (var c in Path.GetInvalidFileNameChars())
+					boxName = boxName.Replace(c, '_');
+				fileName = $"boxdata {boxName}.bin";
+				for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+					if (SaveSession.SafeGetSlot(new SlotRef(false, b, slot)) is not null)
+						count++;
 			}
-			if (count == 0)
+			else
 			{
-				await _page.DisplayAlert("保存箱子信息", "所选盒子没有宝可梦，无可导出。", "好");
-				return;
+				bytes = sav.GetPCBinary();
+				fileName = "pcdata.bin";
+				for (int box = 0; box < sav.BoxCount; box++)
+					for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+						if (SaveSession.SafeGetSlot(new SlotRef(false, box, slot)) is not null)
+							count++;
 			}
+			string path = Path.Combine(FileSystem.CacheDirectory, fileName);
+			await File.WriteAllBytesAsync(path, bytes);
 			await Share.Default.RequestAsync(new ShareFileRequest
 			{
-				Title = onlyBox is { } bb ? $"保存盒子 {bb + 1} 信息（{count} 只）" : $"保存全部盒子信息（{count} 只）",
+				Title = onlyBox is { } bb
+					? $"保存盒子 {bb + 1} 信息（{count} 只，.bin）"
+					: $"保存全部盒子信息（{count} 只，.bin）",
 				File = new ShareFile(path),
 			});
 		}
