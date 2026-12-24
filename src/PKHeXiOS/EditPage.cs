@@ -1,5 +1,7 @@
 using PKHeX.Core;
 #if IOS
+using Foundation;
+using ObjCRuntime;
 using UIKit;
 #endif
 
@@ -144,12 +146,15 @@ public sealed class EditPage : ContentPage
 	}
 
 
-	// ---- swipe card to switch (v0.3.10 retrigger: runner capacity) Pokémon within the same box/party ----
-	// Right swipe = next slot, left swipe = previous slot, wrapping
-	// around (slot 1 left -> slot 30, slot 30 right -> slot 1) and
-	// skipping empty slots. Native UISwipeGestureRecognizer: MAUI
+	// ---- swipe card to switch Pokémon within the same box/party ----
+	// Left swipe = next slot (+1), right swipe = previous slot (-1),
+	// wrapping around (slot 30 left -> slot 1, slot 1 right -> slot 30)
+	// and skipping empty slots. Native UIPanGestureRecognizer (not
+	// UISwipe): a slow drag must switch too, and MAUI
 	// SwipeGestureRecognizer on the Border was swallowed by child
 	// views on device (v0.3.8/0.3.9 swipe never fired).
+	private bool _cardPanFired;
+
 	private void AttachCardSwipe(Border header)
 	{
 #if IOS
@@ -157,26 +162,37 @@ public sealed class EditPage : ContentPage
 		{
 			if (header.Handler?.PlatformView is not UIView view)
 				return;
-			if (view.GestureRecognizers?.Any(r => r is UISwipeGestureRecognizer) == true)
+			if (view.GestureRecognizers?.Any(r => r is UIPanGestureRecognizer) == true)
 				return;
-			foreach (var dir in new[] { UISwipeGestureRecognizerDirection.Right, UISwipeGestureRecognizerDirection.Left })
+			view.UserInteractionEnabled = true;
+			var pan = new UIPanGestureRecognizer(rec =>
 			{
-				var swipe = new UISwipeGestureRecognizer(rec =>
-					SwitchSlot(rec.Direction == UISwipeGestureRecognizerDirection.Right ? 1 : -1))
+				if (rec.State == UIGestureRecognizerState.Began)
+					_cardPanFired = false;
+				else if (rec.State == UIGestureRecognizerState.Changed && !_cardPanFired)
 				{
-					Direction = dir,
-					CancelsTouchesInView = true,
-				};
-				view.AddGestureRecognizer(swipe);
-			}
+					var t = rec.TranslationInView(view);
+					if (Math.Abs(t.X) >= 56 && Math.Abs(t.X) > Math.Abs(t.Y) * 1.5)
+					{
+						_cardPanFired = true;
+						// Dragging left (t.X < 0) advances to the next slot.
+						SwitchSlot(t.X < 0 ? 1 : -1);
+					}
+				}
+			})
+			{
+				MaximumNumberOfTouches = 1,
+				CancelsTouchesInView = false,
+			};
+			view.AddGestureRecognizer(pan);
 		}
 		header.HandlerChanged += (_, _) => Attach();
 		Attach();
 #else
-		foreach (var dir in new[] { SwipeDirection.Right, SwipeDirection.Left })
+		foreach (var dir in new[] { SwipeDirection.Left, SwipeDirection.Right })
 		{
 			var swipe = new SwipeGestureRecognizer { Direction = dir };
-			swipe.Swiped += (_, e) => SwitchSlot(e.Direction == SwipeDirection.Right ? 1 : -1);
+			swipe.Swiped += (_, e) => SwitchSlot(e.Direction == SwipeDirection.Left ? 1 : -1);
 			header.GestureRecognizers.Add(swipe);
 		}
 #endif
@@ -209,11 +225,25 @@ public sealed class EditPage : ContentPage
 		}
 	}
 
-	// ---- no edge-swipe back on the editor ----
-	// Return only via the top-left back button / 取消. The MAUI page
-	// handler's PlatformView is a UIViewController, NOT a UIView --
-	// casting it to UIView (v0.3.8/0.3.9) never found the navigation
-	// controller, so the pop gesture stayed enabled on device.
+	// ---- no swipe back on the editor ----
+	// Return only via the top-left back button / 取消. Two system
+	// gestures must both be disabled:
+	//  1. interactivePopGestureRecognizer (left-edge swipe, all iOS)
+	//  2. interactiveContentPopGestureRecognizer (iOS 26+: rightward
+	//     drag ANYWHERE in the content pops) -- v0.3.10 disabled only
+	//     (1), so on iOS 26 the editor still swiped back to the menu.
+	// The MAUI page handler's PlatformView is a UIViewController, NOT
+	// a UIView -- casting it to UIView (v0.3.8/0.3.9) never found the
+	// navigation controller either.
+#if IOS
+	private sealed class NoPopDelegate : UIGestureRecognizerDelegate
+	{
+		public override bool ShouldBegin(UIGestureRecognizer recognizer) => false;
+	}
+
+	private readonly NoPopDelegate _noPopDelegate = new();
+	private readonly List<(UIGestureRecognizer Gesture, IUIGestureRecognizerDelegate? Delegate)> _popGestures = [];
+#endif
 #if IOS
 	private UINavigationController? FindNavController()
 	{
@@ -251,8 +281,36 @@ public sealed class EditPage : ContentPage
 	{
 		try
 		{
-			if (FindNavController()?.InteractivePopGestureRecognizer is { } gesture)
-				gesture.Enabled = enabled;
+			if (FindNavController() is not { } nav)
+				return;
+			var gestures = new List<UIGestureRecognizer>();
+			if (nav.InteractivePopGestureRecognizer is { } edge)
+				gestures.Add(edge);
+			// iOS 26 content pop: via selector so it also compiles/runs
+			// where the binding or OS does not have it yet.
+			var selector = new Selector("interactiveContentPopGestureRecognizer");
+			if (nav.RespondsToSelector(selector) &&
+				nav.ValueForKey(new NSString("interactiveContentPopGestureRecognizer")) is UIGestureRecognizer content)
+				gestures.Add(content);
+
+			foreach (var gesture in gestures)
+			{
+				if (!enabled)
+				{
+					if (_popGestures.All(p => p.Gesture != gesture))
+						_popGestures.Add((gesture, gesture.Delegate));
+					gesture.Delegate = _noPopDelegate;
+					gesture.Enabled = false;
+				}
+				else
+				{
+					var saved = _popGestures.FirstOrDefault(p => p.Gesture == gesture);
+					gesture.Delegate = saved.Delegate;
+					gesture.Enabled = true;
+				}
+			}
+			if (enabled)
+				_popGestures.Clear();
 		}
 		catch { }
 	}
@@ -263,8 +321,12 @@ public sealed class EditPage : ContentPage
 		base.OnAppearing();
 #if IOS
 		SetInteractivePop(false);
-		// Handler/nav may not be wired on the first appearing pass.
+		// Handler/nav may not be wired on the first appearing pass, and
+		// MAUI's navigation renderer can re-enable the pop gestures
+		// after the push transition -- re-assert after it settles.
 		Dispatcher.Dispatch(() => SetInteractivePop(false));
+		Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), () => SetInteractivePop(false));
+		Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(900), () => SetInteractivePop(false));
 #endif
 	}
 
