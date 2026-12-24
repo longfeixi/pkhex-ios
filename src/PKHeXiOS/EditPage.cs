@@ -144,7 +144,7 @@ public sealed class EditPage : ContentPage
 	}
 
 
-	// ---- swipe card to switch Pokémon within the same box/party ----
+	// ---- swipe card to switch (v0.3.10 retrigger: runner capacity) Pokémon within the same box/party ----
 	// Right swipe = next slot, left swipe = previous slot, wrapping
 	// around (slot 1 left -> slot 30, slot 30 right -> slot 1) and
 	// skipping empty slots. Native UISwipeGestureRecognizer: MAUI
