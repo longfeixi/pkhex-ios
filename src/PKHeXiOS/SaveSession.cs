@@ -235,6 +235,19 @@ public static class SaveSession
 	public static void SetSlot(SlotRef slot, PKM pk)
 	{
 		var sav = EnsureLoaded();
+		// Cross-generation single files (e.g. a .pk7 imported while a
+		// Z-A/SV save is loaded) must be converted to the save's entity
+		// format first; SetBoxSlotAtIndex throws ArgumentException on a
+		// format mismatch, which crashed the import flow.
+		if (pk.GetType() != sav.PKMType)
+		{
+			var converted = EntityConverter.ConvertToType(pk, sav.PKMType, out var result);
+			if (converted is null || converted.GetType() != sav.PKMType)
+				throw new InvalidOperationException(
+					$"这只宝可梦无法转换到当前存档的格式（{result}），不能写入。" +
+					"请换一个包含该宝可梦的游戏版本存档再导入。");
+			pk = converted;
+		}
 		if (slot.IsParty)
 			sav.SetPartySlotAtIndex(pk, slot.Slot, EntityImportSettings.SlotTransition);
 		else
@@ -476,10 +489,18 @@ public static class SaveSession
 		return bytes;
 	}
 
-	/// <summary>Parse a single .pk* file. Null if unrecognized.</summary>
-	public static PKM? ImportPk(byte[] data)
+	/// <summary>
+	/// Parse a single .pk* file. Null if unrecognized. The file name
+	/// extension disambiguates same-size formats (pk6/pk7/pb7,
+	/// pk8/pb8, pk9/pa9), like desktop PKHeX.
+	/// </summary>
+	public static PKM? ImportPk(byte[] data, string? fileName = null)
 	{
-		try { return EntityFormat.GetFromBytes(data); }
+		try
+		{
+			string ext = Path.GetExtension(fileName ?? "").TrimStart('.');
+			return FileUtil.TryGetPKM(data, out var pk, ext, EnsureLoaded()) ? pk : null;
+		}
 		catch { return null; }
 	}
 }

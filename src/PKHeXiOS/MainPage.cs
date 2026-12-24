@@ -76,8 +76,26 @@ public sealed class MainPage : ContentPage
 			return;
 		}
 		// Refresh data-backed tabs after returning from editor/pickers.
+		RefreshData();
+	}
+
+	/// <summary>Rebuild the visible data-backed tab from the save.</summary>
+	public void RefreshData()
+	{
 		if (_tab == 0) _boxView?.Refresh();
 		if (_tab == 1) _partyView?.Refresh();
+	}
+
+	/// <summary>
+	/// Show the box tab at a specific box. Used after a .bin / single-PKM
+	/// import: the picker pops (and OnAppearing refreshes) before the
+	/// import actually writes, so without this the imported Pokémon
+	/// only appeared after manually switching boxes.
+	/// </summary>
+	public void ShowImportedBox(int box)
+	{
+		ShowTab(0);
+		_boxView?.JumpToBox(box);
 	}
 
 	private void ShowTab(int tab)
@@ -223,6 +241,16 @@ public sealed class BoxesView : ContentView
 		root.Add(_selectorHost, 0, 1);
 		root.Add(_scroll, 0, 2);
 		Content = root;
+		Refresh();
+	}
+
+	/// <summary>Switch the visible box and rebuild (after an import).</summary>
+	public void JumpToBox(int box)
+	{
+		var sav = SaveSession.EnsureLoaded();
+		_box = Math.Clamp(box, 0, Math.Max(0, sav.BoxCount - 1));
+		_selected = null;
+		_moveSource = null;
 		Refresh();
 	}
 

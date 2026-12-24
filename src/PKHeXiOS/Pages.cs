@@ -39,7 +39,7 @@ public static class Flows
 		{
 
 			// Single .pk file? Offer to place it in the box instead.
-			var pk = SaveSession.ImportPk(data);
+			var pk = SaveSession.ImportPk(data, fileName);
 			if (pk is not null && pk.Species != 0 && data.Length < 4096)
 			{
 				bool place = await page.DisplayAlert("单只宝可梦文件",
@@ -49,6 +49,7 @@ public static class Flows
 					await page.Navigation.PushAsync(new SlotPickerPage("写入到…", 0, async slot =>
 					{
 						SaveSession.SetSlot(slot, pk);
+						(page as MainPage)?.ShowImportedBox(slot.Box);
 						await page.DisplayAlert("已写入", $"{Names.Species(pk.Species)} 已写入{slot.Describe()}。", "好");
 					}));
 				}
@@ -98,6 +99,9 @@ public static class Flows
 		try
 		{
 			var (imported, skipped) = SaveSession.ImportBoxBinary(data, info, startBox);
+			// Refresh realtime: jump to the first imported box so the
+			// result is visible immediately, no manual box switch.
+			(page as MainPage)?.ShowImportedBox(startBox);
 			await page.DisplayAlert("盒子 .bin 已导入",
 				$"已写入盒子 {startBox + 1}–{startBox + info.Boxes}，共 {imported} 只宝可梦" +
 				(skipped > 0 ? $"，{skipped} 只无法转换已跳过" : "") +

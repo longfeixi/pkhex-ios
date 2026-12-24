@@ -1250,7 +1250,17 @@ public sealed class SlotPickerPage : ContentPage
 			}
 			Ui.Haptic();
 			await Navigation.PopAsync();
-			await _onPick(slotRef);
+			try
+			{
+				await _onPick(slotRef);
+			}
+			catch (Exception ex)
+			{
+				// Unguarded, a write failure here (e.g. cross-generation
+				// format mismatch) crashed the whole app.
+				var host = Application.Current?.Windows.FirstOrDefault()?.Page ?? this;
+				await host.DisplayAlert("写入失败", ex.Message, "好");
+			}
 		};
 		cell.GestureRecognizers.Add(tap);
 		return cell;

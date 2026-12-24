@@ -960,4 +960,88 @@ Console.WriteLine("  v0.3.2 checks done");
     Check(converted is not null && converted.Species == 133, "Gen7 box chunk converts to ZA type");
 }
 
+// Single .pk7 import into a newer-generation save (crash regression):
+// a 260-byte party-format PK7 (Cobalion) written into ZA/SV must be
+// converted to the save's entity type first; direct SetBoxSlotAtIndex
+// with the PK7 throws ArgumentException (format mismatch).
+{
+    var usum = BlankSaveFile.Get(GameVersion.US, "May", LanguageID.ChineseS);
+    var pk7 = usum.BlankPKM;
+    pk7.Species = 638; // Cobalion
+    pk7.CurrentLevel = 100;
+    pk7.RefreshChecksum();
+    var partyBytes = new byte[pk7.SIZE_PARTY];
+    pk7.WriteDecryptedDataParty(partyBytes);
+    Check(partyBytes.Length == 260, $"pk7 party file is 260 bytes ({partyBytes.Length})");
+    var parsed = EntityFormat.GetFromBytes(partyBytes);
+    Check(parsed is PK7 && parsed.Species == 638 && parsed.ChecksumValid,
+        "pk7 file parses as PK7 Cobalion");
+    foreach (var version in new[] { GameVersion.ZA, GameVersion.SL, GameVersion.SW, GameVersion.BD })
+    {
+        var targetSav = BlankSaveFile.Get(version, "XKL", LanguageID.ChineseS);
+        var converted = EntityConverter.ConvertToType(parsed!, targetSav.PKMType, out var result);
+        Check(converted is not null && converted.GetType() == targetSav.PKMType && converted.Species == 638,
+            $"pk7 converts to {version} format ({result})");
+        targetSav.SetBoxSlotAtIndex(converted!, 0, 0, EntityImportSettings.SlotTransition);
+        Check(targetSav.GetBoxSlotAtIndex(0, 0).Species == 638,
+            $"converted pk7 writes into {version} box");
+    }
+    // Incompatible target (PLA has no Cobalion): conversion returns null,
+    // which SetSlot turns into a friendly error instead of a crash.
+    var pla = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS);
+    var incompatible = EntityConverter.ConvertToType(parsed!, pla.PKMType, out var plaResult);
+    Check(incompatible is null, $"pk7 into PLA is incompatible, not a crash ({plaResult})");
+}
+
+// All single-PKM formats (pk1..pa9) imported into other generations:
+// parse with extension hint, convert to the target save format, write.
+// Incompatible routes must return null (friendly error), never throw.
+{
+    var sources = new (string Ext, GameVersion Version)[]
+    {
+        ("pk1", GameVersion.RD), ("pk2", GameVersion.C), ("pk3", GameVersion.E),
+        ("pk4", GameVersion.Pt), ("pk5", GameVersion.B2), ("pk6", GameVersion.OR),
+        ("pk7", GameVersion.US), ("pb7", GameVersion.GP), ("pk8", GameVersion.SW),
+        ("pb8", GameVersion.BD), ("pa8", GameVersion.PLA), ("pk9", GameVersion.SL),
+        ("pa9", GameVersion.ZA),
+    };
+    var targets = new (string Name, GameVersion Version)[]
+    {
+        ("ZA", GameVersion.ZA), ("SV", GameVersion.SL), ("SwSh", GameVersion.SW),
+        ("BDSP", GameVersion.BD), ("PLA", GameVersion.PLA), ("USUM", GameVersion.US),
+    };
+    foreach (var (ext, version) in sources)
+    {
+        var sourceSav = BlankSaveFile.Get(version, "XKL", LanguageID.ChineseS);
+        var sourcePk = sourceSav.BlankPKM;
+        sourcePk.Species = 25;
+        sourcePk.CurrentLevel = 50;
+        try { sourcePk.Version = version; } catch { /* Gen1/2 have no version */ }
+        sourcePk.RefreshChecksum();
+        var fileBytes = new byte[sourcePk.SIZE_PARTY];
+        sourcePk.WriteDecryptedDataParty(fileBytes);
+        Check(FileUtil.TryGetPKM(fileBytes, out var parsed, ext, sourceSav)
+                && parsed.Species == 25,
+            $"{ext} file parses (as {parsed?.GetType().Name})");
+        foreach (var (targetName, targetVersion) in targets)
+        {
+            var targetSav = BlankSaveFile.Get(targetVersion, "XKL", LanguageID.ChineseS);
+            PKM toWrite = parsed!;
+            if (toWrite.GetType() != targetSav.PKMType)
+            {
+                var converted = EntityConverter.ConvertToType(toWrite, targetSav.PKMType, out var result);
+                if (converted is null || converted.GetType() != targetSav.PKMType)
+                {
+                    Console.WriteLine($"  {ext} -> {targetName}: incompatible ({result}), friendly error");
+                    continue;
+                }
+                toWrite = converted;
+            }
+            targetSav.SetBoxSlotAtIndex(toWrite, 0, 0, EntityImportSettings.SlotTransition);
+            Check(targetSav.GetBoxSlotAtIndex(0, 0).Species == 25,
+                $"{ext} -> {targetName} writes Pikachu");
+        }
+    }
+}
+
 Console.WriteLine("ALL SMOKE TESTS PASSED");
