@@ -2194,8 +2194,11 @@ internal static class ScrollLock
 /// </summary>
 internal static class BadgeIcons
 {
-	/// <summary>Every badge renders at exactly this size (pt), everywhere.</summary>
-	public const double Size = 18;
+	/// <summary>Every badge renders at exactly this size (pt), everywhere.
+	/// 22pt (was 18): held mega stone (trimmed to fill, see Ui item
+	/// sprites) now matches the alpha badge, and the original PKHeX
+	/// shiny star vs square sparkle difference is actually visible.</summary>
+	public const double Size = 22;
 
 	private static ImageSource? _alpha;
 	private static ImageSource? _dyna;

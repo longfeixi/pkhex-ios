@@ -566,20 +566,28 @@ public sealed class EditPage : ContentPage
 		}, hint));
 	}
 
+	private static readonly Dictionary<int, List<PickerItem>> SpeciesItemsCache = new();
+	private static readonly Dictionary<int, List<PickerItem>> ItemItemsCache = new();
+
 	private List<PickerItem> SpeciesItems()
 	{
 		var sav = SaveSession.EnsureLoaded();
 		int max = Math.Min((int)sav.MaxSpeciesID, Names.Zh.specieslist.Length - 1);
+		if (SpeciesItemsCache.TryGetValue(max, out var cached))
+			return cached;
 		var items = new List<PickerItem>(max);
 		for (ushort i = 1; i <= max; i++)
 			items.Add(new PickerItem(i, Names.Species(i), $"#{i:0000} · 第{Names.GenerationOfSpecies(i)}世代", Species: i));
-		return items;
+		return SpeciesItemsCache[max] = items;
 	}
 
 	private List<PickerItem> ItemItems(bool includeNone = true)
 	{
 		var sav = SaveSession.EnsureLoaded();
 		int max = Math.Min(sav.MaxItemID, Names.Zh.itemlist.Length - 1);
+		int cacheKey = includeNone ? max : -max;
+		if (ItemItemsCache.TryGetValue(cacheKey, out var cached))
+			return cached;
 		var items = new List<PickerItem>();
 		if (includeNone)
 			items.Add(new PickerItem(0, "（无）"));
@@ -588,7 +596,7 @@ public sealed class EditPage : ContentPage
 			if (!string.IsNullOrEmpty(Names.Zh.itemlist[i]) && Names.Zh.itemlist[i] != "---")
 				items.Add(new PickerItem(i, Names.Item(i), $"#{i}", ItemId: i));
 		}
-		return items;
+		return ItemItemsCache[cacheKey] = items;
 	}
 
 	// ---- 主界面 ----
