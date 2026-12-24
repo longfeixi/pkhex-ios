@@ -29,7 +29,11 @@ public static class Ui
 	public static readonly (Color Light, Color Dark) LegalBg = (Color.FromArgb("#D9F2DF"), Color.FromArgb("#173D24"));
 	public static readonly (Color Light, Color Dark) IllegalBg = (Color.FromArgb("#FBE0E0"), Color.FromArgb("#4A1E22"));
 
-	// Uniform LARGE sprite display sizes (pt). Every Pokémon sprite is
+	// Desktop small-icon style (v0.3.17, user-approved preview):
+	// outer layout boxes below stay stable, but Pokemon artwork is
+	// rendered at PokemonArtworkScale of the box, centered, so corner
+	// badges sit in the margin instead of covering the Pokemon.
+	// Uniform sprite display boxes (pt). Every Pokémon sprite is
 	// rendered in a fixed square box of exactly this size with
 	// AspectFit (see SpriteImage). A fixed box alone is NOT enough:
 	// base sprites sit on a 96x96 PokeAPI canvas with varying
@@ -45,6 +49,7 @@ public static class Ui
 	public const double BoxSpriteSize = 56;
 	public const double PartySpriteSize = 72;
 	public const double DetailSpriteSize = 72;
+	public const double PokemonArtworkScale = 0.70;
 
 	public static T Themed<T>(this T view, BindableProperty property, (Color Light, Color Dark) colors)
 		where T : BindableObject
@@ -283,7 +288,7 @@ public static class Ui
 			try
 			{
 				var raw = Convert.FromBase64String(b64);
-				bytes = PokemonPngTrim.TrimAndUpscale(raw) ?? raw;
+				bytes = PokemonPngTrim.TrimAndUpscale(raw, smooth: true) ?? raw;
 			}
 			catch
 			{
@@ -294,7 +299,7 @@ public static class Ui
 		}
 	}
 
-	public static Image SpriteImage(string? packagePath, double size, string? fallbackPath = null)
+	public static Image SpriteImage(string? packagePath, double size, string? fallbackPath = null, double artworkScale = 1)
 	{
 		// Fixed square display box + AspectFit. For Pokémon sprites
 		// the PNG is alpha-trimmed first (see PokemonPngTrim), so the
@@ -304,8 +309,8 @@ public static class Ui
 		// instead of stopping on the image.
 		var image = new Image
 		{
-			WidthRequest = size,
-			HeightRequest = size,
+			WidthRequest = size * artworkScale,
+			HeightRequest = size * artworkScale,
 			Aspect = Aspect.AspectFit,
 			HorizontalOptions = LayoutOptions.Center,
 			VerticalOptions = LayoutOptions.Center,
@@ -348,7 +353,7 @@ public static class Ui
 	public static Image PokemonSprite(ushort species, bool shiny, double size, byte form)
 	{
 		if (species == 0)
-			return SpriteImage(null, size);
+			return SpriteImage(null, size, artworkScale: PokemonArtworkScale);
 		string suffix = shiny ? "s" : "";
 		string hdExact = form > 0
 			? $"sprites_hd/{species}-{form}{suffix}.png"
@@ -376,7 +381,7 @@ public static class Ui
 			AddPath($"sprites_hd/{species}.png");
 			AddPath($"sprites/{species}.png");
 		}
-		var img = SpriteImage(null, size);
+		var img = SpriteImage(null, size, artworkScale: PokemonArtworkScale);
 		// Synchronous cache walk: use the first step already known to
 		// exist when every earlier step is known missing (or is the
 		// embedded form sprite, whose source is cached too). This
@@ -530,7 +535,10 @@ public static class Ui
 				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes, alphaThreshold: 16)) ?? bytes;
 			else if (path.StartsWith("sprites/", StringComparison.Ordinal)
 				|| path.StartsWith("items/", StringComparison.Ordinal))
-				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes)) ?? bytes;
+				// Smooth (bilinear) upscale, not nearest-neighbor:
+				// mega stones / item icons / pixel-source Pokemon must
+				// not look pixelated at badge or bag size (v0.3.17).
+				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes, smooth: true)) ?? bytes;
 			source = ImageSource.FromStream(() => new MemoryStream(bytes));
 		}
 		catch
@@ -563,11 +571,11 @@ public static class Ui
 		private const int MaxFactor = 16;
 		private const int MaxPixels = 4 * 1024 * 1024;
 
-		public static byte[]? TrimAndUpscale(byte[] png, int alphaThreshold = 0)
+		public static byte[]? TrimAndUpscale(byte[] png, int alphaThreshold = 0, bool smooth = false)
 		{
 			try
 			{
-				return TrimAndUpscaleCore(png, alphaThreshold);
+				return TrimAndUpscaleCore(png, alphaThreshold, smooth);
 			}
 			catch
 			{
@@ -575,7 +583,7 @@ public static class Ui
 			}
 		}
 
-		private static byte[]? TrimAndUpscaleCore(byte[] png, int alphaThreshold)
+		private static byte[]? TrimAndUpscaleCore(byte[] png, int alphaThreshold, bool smooth)
 		{
 			if (png.Length < 8
 				|| png[0] != 0x89 || png[1] != (byte)'P' || png[2] != (byte)'N' || png[3] != (byte)'G'
@@ -823,23 +831,57 @@ public static class Ui
 			if (factor == 1 && cropW * 100 >= width * 94 && cropH * 100 >= height * 94)
 				return null;
 
-			// Nearest-neighbor upscale into filtered scanlines.
+			// Upscale into filtered scanlines. Smooth mode uses
+			// premultiplied-alpha bilinear sampling so small item /
+			// mega-stone icons render clear and smooth instead of
+			// blocky nearest-neighbor pixels.
 			int outW = cropW * factor;
 			int outH = cropH * factor;
 			var outRaw = new byte[(outW * 4 + 1) * outH];
 			for (int oy = 0; oy < outH; oy++)
 			{
-				int sy = minY + oy / factor;
 				int dst = oy * (outW * 4 + 1); // filter byte stays 0
 				for (int ox = 0; ox < outW; ox++)
 				{
-					int sx = minX + ox / factor;
-					int s = (sy * width + sx) * 4;
 					int d = dst + 1 + ox * 4;
-					outRaw[d] = rgba[s];
-					outRaw[d + 1] = rgba[s + 1];
-					outRaw[d + 2] = rgba[s + 2];
-					outRaw[d + 3] = rgba[s + 3];
+					if (!smooth || factor == 1)
+					{
+						int sy = minY + oy / factor;
+						int sx = minX + ox / factor;
+						int s = (sy * width + sx) * 4;
+						outRaw[d] = rgba[s];
+						outRaw[d + 1] = rgba[s + 1];
+						outRaw[d + 2] = rgba[s + 2];
+						outRaw[d + 3] = rgba[s + 3];
+						continue;
+					}
+					double fx = minX + (ox + 0.5) / factor - 0.5;
+					double fy = minY + (oy + 0.5) / factor - 0.5;
+					int x0 = Math.Clamp((int)Math.Floor(fx), minX, maxX);
+					int y0 = Math.Clamp((int)Math.Floor(fy), minY, maxY);
+					int x1 = Math.Min(x0 + 1, maxX);
+					int y1 = Math.Min(y0 + 1, maxY);
+					double tx = Math.Clamp(fx - x0, 0, 1);
+					double ty = Math.Clamp(fy - y0, 0, 1);
+					double aSum = 0, rSum = 0, gSum = 0, bSum = 0;
+					for (int yy = 0; yy < 2; yy++)
+					for (int xx = 0; xx < 2; xx++)
+					{
+						double w = (xx == 0 ? 1 - tx : tx) * (yy == 0 ? 1 - ty : ty);
+						int s = (((yy == 0 ? y0 : y1) * width) + (xx == 0 ? x0 : x1)) * 4;
+						double a = rgba[s + 3] / 255.0;
+						aSum += w * a;
+						rSum += w * a * rgba[s];
+						gSum += w * a * rgba[s + 1];
+						bSum += w * a * rgba[s + 2];
+					}
+					outRaw[d + 3] = (byte)Math.Clamp(Math.Round(aSum * 255), 0, 255);
+					if (aSum > 0.001)
+					{
+						outRaw[d] = (byte)Math.Clamp(Math.Round(rSum / aSum), 0, 255);
+						outRaw[d + 1] = (byte)Math.Clamp(Math.Round(gSum / aSum), 0, 255);
+						outRaw[d + 2] = (byte)Math.Clamp(Math.Round(bSum / aSum), 0, 255);
+					}
 				}
 			}
 
