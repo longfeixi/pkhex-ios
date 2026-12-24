@@ -618,7 +618,22 @@ public static class Names
 		["bike"] = "mach-bike",
 	};
 
+	private static readonly Dictionary<int, string?> ItemSlugCache = new();
+
 	public static string? ItemSlug(int itemId)
+	{
+		lock (ItemSlugCache)
+		{
+			if (ItemSlugCache.TryGetValue(itemId, out var cached))
+				return cached;
+		}
+		var slug = ComputeItemSlug(itemId);
+		lock (ItemSlugCache)
+			ItemSlugCache[itemId] = slug;
+		return slug;
+	}
+
+	private static string? ComputeItemSlug(int itemId)
 	{
 		if (itemId <= 0 || itemId >= En.itemlist.Length)
 			return null;
