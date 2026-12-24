@@ -138,14 +138,16 @@ def download_one(job, out_dir, size, tool):
         sub = f"{kind}/shiny" if shiny else kind
         for source in sources:
             url = f"{BASE_URL}/{sub}/{source}.png"
-            for _attempt in range(2):
+            for attempt in range(6):
                 try:
                     data = fetch(url)
                 except urllib.error.HTTPError as exc:
                     if exc.code == 404:
                         break  # no such file; try next source/kind
-                    continue  # transient: one retry
+                    time.sleep(1.5 * (attempt + 1))  # transient / rate limit
+                    continue
                 except Exception:
+                    time.sleep(1.5 * (attempt + 1))
                     continue
                 if len(data) > 500 and data.startswith(PNG_MAGIC):
                     tmp = dest + ".tmp"
@@ -188,13 +190,32 @@ def main(argv):
     start = time.time()
     counts = {"official-artwork": 0, "home": 0, "skipped": 0, "failed": 0}
     failed = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         futures = [pool.submit(download_one, job, out_dir, size, tool) for job in jobs]
         for fut in concurrent.futures.as_completed(futures):
             kind, dest_name, sources = fut.result()
             counts[kind] += 1
             if kind == "failed":
                 failed.append((dest_name, sources))
+
+    # Second pass for transient failures (build-165 lost 177 files to
+    # rate limiting); known-missing artwork 404s quickly again.
+    if failed:
+        by_name = {job[0]: job for job in jobs}
+        retry = [by_name[name] for name, _ in failed if name in by_name]
+        print(f"HD sprites: retrying {len(retry)} failed downloads", flush=True)
+        time.sleep(5)
+        still_failed = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(download_one, job, out_dir, size, tool) for job in retry]
+            for fut in concurrent.futures.as_completed(futures):
+                kind, dest_name, sources = fut.result()
+                if kind == "failed":
+                    still_failed.append((dest_name, sources))
+                else:
+                    counts[kind] += 1
+                    counts["failed"] -= 1
+        failed = still_failed
 
     present = [f for f in os.listdir(out_dir) if f.endswith(".png")]
     total_mb = sum(os.path.getsize(os.path.join(out_dir, f)) for f in present) / 1e6
