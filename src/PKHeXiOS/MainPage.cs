@@ -2194,11 +2194,14 @@ internal static class ScrollLock
 /// </summary>
 internal static class BadgeIcons
 {
-	/// <summary>Every badge renders at exactly this size (pt), everywhere.
-	/// 22pt (was 18): held mega stone (trimmed to fill, see Ui item
-	/// sprites) now matches the alpha badge, and the original PKHeX
-	/// shiny star vs square sparkle difference is actually visible.</summary>
-	public const double Size = 22;
+	/// <summary>Default small desktop-style badge size (pt). Box cells
+	/// use 14pt; larger party/detail sprites scale to at most 18pt.
+	/// Badges sit in the margin around the shrunken Pokemon artwork
+	/// and must not cover it (v0.3.17).</summary>
+	public const double Size = 14;
+
+	public static double SizeFor(double spriteSize)
+		=> Math.Clamp(spriteSize * 0.25, 12, 18);
 
 	private static ImageSource? _alpha;
 	private static ImageSource? _dyna;
@@ -2228,11 +2231,11 @@ internal static class BadgeIcons
 		return ImageSource.FromStream(() => new MemoryStream(bytes));
 	}
 
-	public static Image BadgeImage(ImageSource source) => new()
+	public static Image BadgeImage(ImageSource source, double size = Size) => new()
 	{
 		Source = source,
-		WidthRequest = Size,
-		HeightRequest = Size,
+		WidthRequest = size,
+		HeightRequest = size,
 		Aspect = Aspect.AspectFit,
 		HorizontalOptions = LayoutOptions.End,
 		VerticalOptions = LayoutOptions.Start,
@@ -2271,25 +2274,25 @@ internal static class BadgeIcons
 	/// (⚠, lazily computed + cached). No form text label: form
 	/// sprites are embedded now, incl. Eternal Floette.
 	/// </summary>
-	public static void AddBadges(Grid grid, PKM pk, bool isParty = false)
+	public static void AddBadges(Grid grid, PKM pk, bool isParty = false, double badgeSize = Size)
 	{
 		if (pk.IsShiny)
 		{
-			var shiny = BadgeImage(Names.IsSquareShiny(pk) ? ShinySquare : ShinyStar);
+			var shiny = BadgeImage(Names.IsSquareShiny(pk) ? ShinySquare : ShinyStar, badgeSize);
 			shiny.HorizontalOptions = LayoutOptions.Start;
 			grid.Add(shiny);
 		}
 		if (TopRight(pk) is { } badge)
-			grid.Add(BadgeImage(badge));
+			grid.Add(BadgeImage(badge, badgeSize));
 		if (pk.HeldItem > 0)
 		{
-			var item = Ui.ItemSprite(pk.HeldItem, Size);
+			var item = Ui.ItemSprite(pk.HeldItem, badgeSize);
 			item.HorizontalOptions = LayoutOptions.End;
 			item.VerticalOptions = LayoutOptions.End;
 			item.InputTransparent = true;
 			grid.Add(item);
 		}
-		AddIllegalBadge(grid, pk, isParty);
+		AddIllegalBadge(grid, pk, isParty, badgeSize);
 	}
 
 	// ---- Illegal warning: legality is too heavy to run synchronously
@@ -2337,7 +2340,7 @@ internal static class BadgeIcons
 		return hash;
 	}
 
-	private static void AddIllegalBadge(Grid grid, PKM pk, bool isParty)
+	private static void AddIllegalBadge(Grid grid, PKM pk, bool isParty, double badgeSize = Size)
 	{
 		if (pk.Species == 0 || pk.IsEgg)
 			return;
@@ -2346,7 +2349,7 @@ internal static class BadgeIcons
 			Content = new Label
 			{
 				Text = "⚠",
-				FontSize = 11,
+				FontSize = Math.Max(8, badgeSize * 0.62),
 				FontAttributes = FontAttributes.Bold,
 				TextColor = Colors.White,
 				HorizontalTextAlignment = TextAlignment.Center,
@@ -2354,9 +2357,9 @@ internal static class BadgeIcons
 			},
 			BackgroundColor = Color.FromArgb("#E67E00"),
 			StrokeThickness = 0,
-			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = Size / 2 },
-			WidthRequest = Size,
-			HeightRequest = Size,
+			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = badgeSize / 2 },
+			WidthRequest = badgeSize,
+			HeightRequest = badgeSize,
 			Padding = 0,
 			HorizontalOptions = LayoutOptions.Start,
 			VerticalOptions = LayoutOptions.End,
@@ -2454,7 +2457,7 @@ internal static class BadgeIcons
 		sprite.HorizontalOptions = LayoutOptions.Center;
 		sprite.VerticalOptions = LayoutOptions.Center;
 		grid.Add(sprite);
-		AddBadges(grid, pk, isParty);
+		AddBadges(grid, pk, isParty, SizeFor(size));
 		return grid;
 	}
 

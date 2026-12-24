@@ -253,7 +253,7 @@ public sealed class SpeciesPickerPage : ContentPage
 
 		var layout = Ui.PageLayout();
 		layout.Add(_search);
-		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _chips });
+		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _chips });
 		layout.Add(_list);
 		layout.Add(Ui.Label("也可以从相遇数据库 / 配信数据库生成合法来源的宝可梦。", 13, color: Ui.Sub));
 		Content = new ScrollView { Content = layout };
@@ -970,7 +970,7 @@ public sealed class BagView : ContentView
 		bulkButtons.Add(_deleteAllButton, 1, 0);
 		layout.Add(bulkButtons);
 
-		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _pouchChips });
+		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _pouchChips });
 		layout.Add(_search);
 		_list.Add(Ui.Label("加载中…", 14, color: Ui.Sub));
 		layout.Add(_list);

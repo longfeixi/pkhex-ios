@@ -59,8 +59,8 @@ public sealed class EditPage : ContentPage
 		Ui.ApplyPageTheme(this);
 
 		_headerSprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
-		_headerSprite.WidthRequest = HeaderSpriteSize;
-		_headerSprite.HeightRequest = HeaderSpriteSize;
+		_headerSprite.WidthRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
+		_headerSprite.HeightRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
 		_headerSprite.Aspect = Aspect.AspectFit;
 		_headerSprite.VerticalOptions = LayoutOptions.Center;
 		_headerName = Ui.Label("", 22, bold: true);
@@ -118,7 +118,7 @@ public sealed class EditPage : ContentPage
 		};
 		_scroll = new ScrollView { Content = _content };
 		root.Add(header, 0, 0);
-		root.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _tabBar }, 0, 1);
+		root.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _tabBar }, 0, 1);
 		root.Add(_scroll, 0, 2);
 		root.Add(bottom, 0, 3);
 
@@ -359,8 +359,8 @@ public sealed class EditPage : ContentPage
 		if (_headerRow is not null && _headerRow.Children.Count > 0)
 		{
 			var sprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
-			sprite.WidthRequest = HeaderSpriteSize;
-			sprite.HeightRequest = HeaderSpriteSize;
+			sprite.WidthRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
+			sprite.HeightRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
 			sprite.Aspect = Aspect.AspectFit;
 			sprite.VerticalOptions = LayoutOptions.Center;
 			sprite.InputTransparent = true;
@@ -759,8 +759,8 @@ public sealed class EditPage : ContentPage
 	private async Task ReloadSprite()
 	{
 		var fresh = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
-		_headerSprite.WidthRequest = HeaderSpriteSize;
-		_headerSprite.HeightRequest = HeaderSpriteSize;
+		_headerSprite.WidthRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
+		_headerSprite.HeightRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
 		// SpriteImage loads async into itself; mirror by swapping source later.
 		await Task.Delay(50);
 		_headerSprite.Source = fresh.Source;
