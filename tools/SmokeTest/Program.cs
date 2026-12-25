@@ -1082,4 +1082,32 @@ Console.WriteLine("  v0.3.2 checks done");
 }
 Console.WriteLine("  v0.3.15 checks done");
 
+// v0.3.19: TM/HM/TR rows show the move they teach, per save game.
+// TM001 differs by game (Z-A 头锤 vs SV 百万吨重拳), so the mapping
+// must follow the save context, not the item id alone.
+{
+    (GameVersion Version, string First, string Last)[] tmCases =
+    [
+        (GameVersion.ZA, "头锤 · 招式学习器001", "疯狂植物 · 招式学习器160"),
+        (GameVersion.SL, "百万吨重拳 · 招式学习器001", "快手还击 · 招式学习器230"),
+        (GameVersion.SW, "百万吨重拳 · 招式学习器01", "扑击 · 招式记录99"),
+        (GameVersion.BD, "真气拳 · 招式学习器01", "攀岩 · 秘传学习器08"),
+        (GameVersion.GP, "头锤 · 招式学习器01", "超级角击 · 招式学习器60"),
+        (GameVersion.UM, "自我激励 · 招式学习器01", "密语 · 招式学习器100"),
+    ];
+    foreach (var (version, first, last) in tmCases)
+    {
+        var tmSav = BlankSaveFile.Get(version, "XKL", LanguageID.ChineseS);
+        var legal = tmSav.Inventory.Info.GetItems(InventoryType.TMHMs).ToArray();
+        string firstName = Names.ItemDisplayName(tmSav, legal[0]);
+        string lastName = Names.ItemDisplayName(tmSav, legal[^1]);
+        Console.WriteLine($"  TM {version}: {firstName} ... {lastName}");
+        Check(firstName == first && lastName == last, $"TM display names {version}");
+    }
+    // Non-TM items keep their plain name.
+    var zaSavTm = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    Check(Names.ItemDisplayName(zaSavTm, 1) == Names.Item(1), "non-TM item plain name");
+}
+Console.WriteLine("  v0.3.19 TM checks done");
+
 Console.WriteLine("ALL SMOKE TESTS PASSED");
