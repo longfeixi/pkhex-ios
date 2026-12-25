@@ -1869,7 +1869,8 @@ public static class Names
 
 	/// <summary>Dex state of one species in the loaded save.</summary>
 	public sealed record DexState(bool Seen, bool Caught, bool ShinySeen,
-		bool SupportsShiny, bool SupportsGenderFormLanguage, string Note);
+		bool SupportsShiny, bool SupportsGenderFormLanguage, string Note,
+		bool AlphaSeen = false, bool SupportsAlpha = false, bool HasStorage = true);
 
 	private static bool DexShinySeen(SaveFile sav, ushort species)
 	{
@@ -1918,23 +1919,255 @@ public static class Names
 		}
 	}
 
-	public static DexState GetDexState(SaveFile sav, ushort species)
+	/// <summary>False when this save's dex has no storage entry for
+	/// the species at all (SwSh 其他/HOME species: the dex only holds
+	/// the three regional blocks, obtaining them registers nothing,
+	/// and every write is a silent no-op in PKHeX.Core). UI must say
+	/// 本作图鉴不收录 instead of pretending a write happened.</summary>
+	public static bool DexHasStorage(SaveFile sav, ushort species)
+		=> sav is not SAV8SWSH sw || sw.Zukan.GetEntry(species, out _);
+
+	// Regional-form (species, form) pairs that get their own dex row,
+	// independent from the normal form (普通穿山鼠 vs 阿罗拉穿山鼠).
+	// Only rows whose form is present in the loaded game are emitted.
+	private static readonly (ushort Species, byte Form)[] RegionalDexForms =
+	[
+		// 阿罗拉
+		(19,1),(20,1),(26,1),(27,1),(28,1),(37,1),(38,1),(50,1),(51,1),
+		(52,1),(53,1),(74,1),(75,1),(76,1),(88,1),(89,1),(103,1),(105,1),
+		// 伽勒尔 (喵喵 f2, 呆壳兽 f2, 达摩狒狒 f2/f3)
+		(52,2),(77,1),(78,1),(79,1),(80,2),(83,1),(110,1),(122,1),
+		(144,1),(145,1),(146,1),(199,1),(222,1),(263,1),(264,1),
+		(554,1),(555,2),(555,3),(562,1),(618,1),
+		// 洗翠
+		(58,1),(59,1),(100,1),(101,1),(157,1),(211,1),(215,1),(503,1),
+		(549,1),(570,1),(571,1),(628,1),(705,1),(706,1),(713,1),(724,1),
+		// 帕底亚 (肯泰罗三形态, 乌波)
+		(128,1),(128,2),(128,3),(194,1),
+	];
+
+	private static bool IsRegionalDexForm(ushort species, byte form)
+		=> RegionalDexForms.Contains((species, form));
+
+	/// <summary>Forms of this species that get independent dex rows
+	/// in this game: regional forms present in-game, plus every
+	/// Unown form (28) where Unown is in-game and the dex stores
+	/// per-form flags (Gen4+; Gen2/3 have no per-form storage).
+	/// Empty = single species row (form 0, or the only present
+	/// regional form e.g. PLA 洗翠卡蒂狗).</summary>
+	public static List<byte> DexRowForms(SaveFile sav, ushort species)
+	{
+		var forms = new List<byte>();
+		if (species == 201 && sav.Generation >= 4
+			&& sav.Personal.IsPresentInGame(species, 0))
+		{
+			for (byte f = 0; f < 28; f++) forms.Add(f);
+			return forms;
+		}
+		foreach (var (sp, form) in RegionalDexForms)
+		{
+			if (sp != species) continue;
+			try
+			{
+				if (sav.Personal.IsPresentInGame(species, form))
+					forms.Add(form);
+			}
+			catch { }
+		}
+		if (forms.Count == 0)
+			return forms;
+		// Normal form gets its own row too when present in-game;
+		// when only the regional form exists (PLA/SV), that form
+		// is the species' single row.
+		bool normalPresent;
+		try { normalPresent = sav.Personal.IsPresentInGame(species, 0); }
+		catch { normalPresent = true; }
+		if (normalPresent && !forms.Contains(0))
+			forms.Insert(0, 0);
+		return forms;
+	}
+
+	/// <summary>Expand species entries into form rows: duplicate
+	/// species across sections share the same (species, form) state
+	/// (sync), regional/Unown forms are independent rows.</summary>
+	private static List<DexEntry> ExpandDexForms(SaveFile sav, List<DexEntry> entries)
+	{
+		var result = new List<DexEntry>(entries.Count);
+		foreach (var entry in entries)
+		{
+			var forms = DexRowForms(sav, entry.Species);
+			if (forms.Count == 0)
+				result.Add(entry);
+			else
+				foreach (byte form in forms)
+					result.Add(entry with { Form = form });
+		}
+		return result;
+	}
+
+	public static DexState GetDexState(SaveFile sav, ushort species, byte form = 0)
 	{
 		bool seen = false, caught = false;
 		try { seen = sav.GetSeen(species); } catch { }
 		try { caught = sav.GetCaught(species); } catch { }
+		bool shiny = DexShinySeen(sav, species);
+		bool alpha = false;
+		bool supportsAlpha = sav is SAV8LA or SAV9ZA;
+		bool formRow = DexRowForms(sav, species).Contains(form);
+		try
+		{
+			switch (sav)
+			{
+				case SAV9ZA za:
+				{
+					var e = za.Zukan.GetEntry(species);
+					alpha = e.GetIsSeenAlpha();
+					if (formRow)
+					{
+						seen = e.GetIsFormSeen(form);
+						caught = e.GetIsFormCaught(form);
+						shiny = e.GetIsShinySeen(form);
+					}
+					break;
+				}
+				case SAV9SV sv:
+					if (formRow)
+					{
+						var e = sv.Zukan.DexKitakami.Get(species);
+						seen = e.GetSeenForm(form);
+						caught = e.GetObtainedForm(form);
+					}
+					break;
+				case SAV8LA la:
+				{
+					byte f = form;
+					if (!la.PokedexSave.HasFormStorage(species, f))
+					{
+						// e.g. 洗翠形态 only: fall back to stored form.
+						for (byte i = 0; i < 4; i++)
+							if (la.PokedexSave.HasFormStorage(species, i)) { f = i; break; }
+					}
+					if (la.PokedexSave.HasFormStorage(species, f))
+					{
+						byte seenFlags = la.PokedexSave.GetPokeSeenInWildFlags(species, f);
+						byte obtainFlags = la.PokedexSave.GetPokeObtainFlags(species, f);
+						byte caughtFlags = la.PokedexSave.GetPokeCaughtInWildFlags(species, f);
+						if (formRow || true)
+						{
+							seen = seen || seenFlags != 0 || obtainFlags != 0;
+							caught = obtainFlags != 0;
+							shiny = ((seenFlags | obtainFlags | caughtFlags) & 0xF0) != 0
+								|| la.PokedexSave.GetSelectedShiny(species);
+						}
+						alpha = ((seenFlags | obtainFlags | caughtFlags) & 0xCC) != 0;
+					}
+					break;
+				}
+				case SAV8SWSH sw:
+					if (formRow && sw.Zukan.GetEntry(species, out _))
+					{
+						seen = sw.Zukan.GetSeenRegion(species, form, 0)
+							|| sw.Zukan.GetSeenRegion(species, form, 1)
+							|| sw.Zukan.GetSeenRegion(species, form, 2)
+							|| sw.Zukan.GetSeenRegion(species, form, 3);
+						shiny = sw.Zukan.GetSeenRegion(species, form, 2)
+							|| sw.Zukan.GetSeenRegion(species, form, 3);
+					}
+					break;
+				case SAV8BS bs:
+					if (formRow && Zukan8b.GetFormCount(species) > form)
+					{
+						seen = bs.Zukan.GetHasFormFlag(species, form, false)
+							|| bs.Zukan.GetHasFormFlag(species, form, true);
+						shiny = bs.Zukan.GetHasFormFlag(species, form, true);
+					}
+					break;
+				case SAV7 s7:
+					if (formRow && DexFormCount7(s7, species) > form)
+					{
+						int idx = s7.Zukan.GetEntryIndex(species, form);
+						seen = s7.Zukan.GetSeen((ushort)(idx + 1), 0)
+							|| s7.Zukan.GetSeen((ushort)(idx + 1), 1)
+							|| s7.Zukan.GetSeen((ushort)(idx + 1), 2)
+							|| s7.Zukan.GetSeen((ushort)(idx + 1), 3);
+						shiny = s7.Zukan.GetSeen((ushort)(idx + 1), 2)
+							|| s7.Zukan.GetSeen((ushort)(idx + 1), 3);
+					}
+					break;
+				case SAV7b s7b:
+					if (formRow && DexFormUtil.GetDexFormCountGG(species) > form)
+					{
+						int idx = s7b.Zukan.GetEntryIndex(species, form);
+						seen = s7b.Zukan.GetSeen((ushort)(idx + 1), 0)
+							|| s7b.Zukan.GetSeen((ushort)(idx + 1), 1)
+							|| s7b.Zukan.GetSeen((ushort)(idx + 1), 2)
+							|| s7b.Zukan.GetSeen((ushort)(idx + 1), 3);
+						shiny = s7b.Zukan.GetSeen((ushort)(idx + 1), 2)
+							|| s7b.Zukan.GetSeen((ushort)(idx + 1), 3);
+					}
+					break;
+				case SAV5 s5:
+					if (formRow)
+					{
+						var (index, count) = s5.Zukan.GetFormIndex(species);
+						if (count > form)
+						{
+							seen = s5.Zukan.GetFormSeen(index + form, false)
+								|| s5.Zukan.GetFormSeen(index + form, true);
+							shiny = s5.Zukan.GetFormSeen(index + form, true);
+						}
+					}
+					break;
+				case SAV6XY s6:
+					if (formRow)
+					{
+						var (index, count) = s6.Zukan.GetFormIndex(species);
+						if (count > form)
+						{
+							seen = s6.Zukan.GetFormSeen(index + form, false)
+								|| s6.Zukan.GetFormSeen(index + form, true);
+							shiny = s6.Zukan.GetFormSeen(index + form, true);
+						}
+					}
+					break;
+				case SAV6AO s6:
+					if (formRow)
+					{
+						var (index, count) = s6.Zukan.GetFormIndex(species);
+						if (count > form)
+						{
+							seen = s6.Zukan.GetFormSeen(index + form, false)
+								|| s6.Zukan.GetFormSeen(index + form, true);
+							shiny = s6.Zukan.GetFormSeen(index + form, true);
+						}
+					}
+					break;
+				case SAV4 s4:
+					if (formRow)
+						seen = s4.Dex.GetForms(species).Contains(form);
+					break;
+			}
+		}
+		catch { /* species-level state above still reported */ }
 		bool shinySupport = sav.Generation >= 5;
 		bool detailSupport = sav.Generation >= 4;
 		string note = sav switch
 		{
-			SAV8LA => "阿尔宙斯图鉴为调查课题制：见过/捕获按获得标记写入，闪光为图鉴展示标记。",
+			SAV8LA => "阿尔宙斯图鉴为调查课题制：见过/捕获按获得标记写入，闪光为图鉴展示标记，头目见过单独标记。",
+			SAV9ZA => "支持见过/捕获/闪光见过/头目见过，以及性别/形态/语言标记。",
 			_ when sav.Generation <= 3 => "第1-3世代图鉴只有见过/捕获标记（无闪光/性别/形态/语言）。",
 			_ when sav.Generation == 4 => "第4世代支持性别/形态/语言（部分种类），无闪光见过标记。",
 			_ => "支持见过/捕获/闪光见过，以及性别/形态/语言标记。",
 		};
-		return new DexState(seen, caught, shinySupport && DexShinySeen(sav, species),
-			shinySupport, detailSupport, note);
+		return new DexState(seen, caught, shinySupport && shiny,
+			shinySupport, detailSupport, note,
+			alpha, supportsAlpha, DexHasStorage(sav, species));
 	}
+
+	private static int DexFormCount7(SAV7 sav, ushort species)
+		=> sav is SAV7USUM
+			? DexFormUtil.GetDexFormCountUSUM(species)
+			: DexFormUtil.GetDexFormCountSM(species);
 
 	// ---- 锁闪判定 (shiny availability) ----
 
@@ -2133,7 +2366,7 @@ public static class Names
 
 	/// <summary>One dex entry: species + its number in this section
 	/// (regional numbering; national number for 全国/其他 sections).</summary>
-	public sealed record DexEntry(ushort Species, int Number);
+	public sealed record DexEntry(ushort Species, int Number, byte Form = 0);
 
 	/// <summary>One dex section (tab): e.g. 帕底亚 / 北上乡 / 蓝莓学园,
 	/// entries in regional-dex order.</summary>
@@ -2168,12 +2401,32 @@ public static class Names
 	private static List<DexEntry> DexEntriesFromPersonal(SaveFile sav,
 		Func<PersonalInfo, bool> present, Func<PersonalInfo, int> dexIndex)
 	{
-		var bySpecies = new Dictionary<ushort, int>();
+		// (species, form, index): regional/Unown forms whose own
+		// personal entry carries this dex index get independent
+		// rows in this section only (an Alolan form present via
+		// HOME but not in this dex does not inflate its count).
+		var rows = new List<(ushort Species, byte Form, int Index)>();
+		var speciesIndex = new Dictionary<ushort, int>();
 		for (ushort sp = 1; sp <= sav.MaxSpeciesID; sp++)
 		{
 			int forms;
 			try { forms = Math.Max(1, (int)sav.Personal[sp].FormCount); }
 			catch { forms = 1; }
+			// Unown personal table has one entry; expand 28 rows
+			// when its index is in this dex.
+			if (sp == 201)
+			{
+				try
+				{
+					var info0 = sav.Personal.GetFormEntry(sp, 0);
+					int idx0 = present(info0) ? dexIndex(info0) : 0;
+					if (idx0 > 0)
+						for (byte f = 0; f < 28; f++)
+							rows.Add((sp, f, idx0));
+				}
+				catch { }
+				continue;
+			}
 			for (byte form = 0; form < forms; form++)
 			{
 				PersonalInfo info;
@@ -2182,14 +2435,32 @@ public static class Names
 				if (!present(info))
 					continue;
 				int index = dexIndex(info);
-				if (index > 0 && !bySpecies.ContainsKey(sp))
-					bySpecies[sp] = index;
+				if (index <= 0)
+					continue;
+				if (!speciesIndex.ContainsKey(sp))
+					speciesIndex[sp] = index;
+				if (form == 0 || IsRegionalDexForm(sp, form))
+					rows.Add((sp, form, index));
 			}
 		}
-		return bySpecies
-			.OrderBy(kv => kv.Value)
-			.Select(kv => new DexEntry(kv.Key, kv.Value))
-			.ToList();
+		// Species with a regional row but no normal row in this
+		// section keep just the regional row; species whose only
+		// indexed form is non-regional (e.g. Mega) get form 0.
+		var result = new List<DexEntry>();
+		foreach (var group in rows.GroupBy(r => r.Species))
+		{
+			var list = group.OrderBy(r => r.Form).ToList();
+			// Drop normal row when a regional form is the dex's
+			// native form and normal is only HOME-present with
+			// the same index in PLA (Hisui natives): both rows
+			// only when both forms truly occur (Sneasel/Zorua).
+			foreach (var r in list)
+				result.Add(new DexEntry(r.Species, r.Index, r.Form));
+		}
+		foreach (var (sp, index) in speciesIndex)
+			if (!result.Any(e => e.Species == sp))
+				result.Add(new DexEntry(sp, index));
+		return result.OrderBy(e => e.Number).ThenBy(e => e.Form).ToList();
 	}
 
 	/// <summary>Species in the game but in no regional/DLC dex section
@@ -2249,10 +2520,11 @@ public static class Names
 	public static List<DexSection> DexSections(SaveFile sav)
 	{
 		var sections = new List<DexSection>();
-		void Add(string name, List<DexEntry> entries)
+		void Add(string name, List<DexEntry> entries, bool expand = true)
 		{
 			if (entries.Count > 0)
-				sections.Add(new DexSection(name, entries));
+				sections.Add(new DexSection(name,
+					expand ? ExpandDexForms(sav, entries) : entries));
 		}
 		void AddOther()
 		{
@@ -2264,11 +2536,11 @@ public static class Names
 		{
 			case SAV9SV:
 				Add("帕底亚", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexPaldea));
+					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexPaldea), expand: false);
 				Add("北上乡", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexKitakami));
+					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexKitakami), expand: false);
 				Add("蓝莓学园", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexBlueberry));
+					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexBlueberry), expand: false);
 				AddOther();
 				break;
 			case SAV9ZA:
@@ -2276,29 +2548,40 @@ public static class Names
 				// (numbered 1-132 in-game).
 				Add("密阿雷", DexEntriesFromPersonal(sav,
 					p => ((PersonalInfo9ZA)p).IsPresentInGame && ((PersonalInfo9ZA)p).IsLumioseNative,
-					p => ((PersonalInfo9ZA)p).DexIndex));
+					p => ((PersonalInfo9ZA)p).DexIndex), expand: false);
 				Add("异次元", DexEntriesFromPersonal(sav,
 					p => ((PersonalInfo9ZA)p).IsPresentInGame && ((PersonalInfo9ZA)p).IsHyperspaceNative,
-					p => ((PersonalInfo9ZA)p).DexIndex - 232));
+					p => ((PersonalInfo9ZA)p).DexIndex - 232), expand: false);
 				AddOther();
 				break;
 			case SAV8SWSH:
 				Add("伽勒尔", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).PokeDexIndex));
+					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).PokeDexIndex), expand: false);
 				Add("铠之孤岛", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).ArmorDexIndex));
+					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).ArmorDexIndex), expand: false);
 				Add("王冠雪原", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).CrownDexIndex));
+					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).CrownDexIndex), expand: false);
 				AddOther();
 				break;
 			case SAV8LA:
+				// 洗翠 total + five local dexes (Local1-5 values are
+				// the Hisui number itself, so rows keep 洗翠编号).
 				Add("洗翠", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexHisui));
-				AddOther();
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexHisui), expand: false);
+				Add("黑曜原野", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexLocal1), expand: false);
+				Add("红莲湿地", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexLocal2), expand: false);
+				Add("群青海岸", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexLocal3), expand: false);
+				Add("天冠山麓", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexLocal4), expand: false);
+				Add("纯白冻土", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexLocal5), expand: false);
 				break;
 			case SAV8BS:
 				Add("神奥", DexEntriesFromPersonal(sav,
-					p => ((PersonalInfo8BDSP)p).IsPresentInGame, p => ((PersonalInfo8BDSP)p).PokeDexIndex));
+					p => ((PersonalInfo8BDSP)p).IsPresentInGame, p => ((PersonalInfo8BDSP)p).PokeDexIndex), expand: false);
 				AddOther();
 				Add("全国", NationalDexEntries(sav));
 				break;
@@ -2393,7 +2676,7 @@ public static class Names
 		int seen = 0, caught = 0, shiny = 0;
 		foreach (var entry in section.Entries)
 		{
-			var st = GetDexState(sav, entry.Species);
+			var st = GetDexState(sav, entry.Species, entry.Form);
 			if (st.Seen) seen++;
 			if (st.Caught) caught++;
 			if (st.ShinySeen) shiny++;
@@ -2412,27 +2695,17 @@ public static class Names
 	{
 		if (!sav.HasPokeDex)
 			return "此版本没有图鉴数据。";
+		int noStorage = section.Entries.Count(e => !DexHasStorage(sav, e.Species));
 		try
 		{
 			foreach (var entry in section.Entries)
 			{
-				ushort sp = entry.Species;
-				// 锁闪 species never gain shiny-seen from one-click,
-				// and a pre-existing (impossible) shiny flag is stripped.
-				bool shinyHere = shinyToo && DexShinyAvailable(sav, sp);
-				if (sav is SAV8LA la)
-					SetDexFlagsLA(la, sp, true, true, shinyHere);
-				else if (sav.Generation <= 3)
-				{
-					sav.SetSeen(sp, true);
-					sav.SetCaught(sp, true);
-				}
-				else
-				{
-					DexApply(sav, ops => ops.EntryAll(sp, shinyHere));
-					if (shinyToo && !shinyHere)
-						ClearDexShinyOnly(sav, sp);
-				}
+				if (!DexHasStorage(sav, entry.Species))
+					continue;
+				bool shinyHere = shinyToo && DexShinyAvailable(sav, entry.Species);
+				// 锁闪 species never gain shiny-seen from one-click.
+				SetDexFlags(sav, entry.Species, true, true, shinyHere,
+					entry.Form, alpha: sav is SAV8LA or SAV9ZA ? true : null);
 			}
 		}
 		catch (Exception ex)
@@ -2441,10 +2714,14 @@ public static class Names
 		}
 		var (seen, caught, shiny, total) = DexSectionCompletion(sav, section);
 		int locked = shinyToo
-			? section.Entries.Count(e => !DexShinyAvailable(sav, e.Species)) : 0;
+			? section.Entries.Count(e => DexHasStorage(sav, e.Species)
+				&& !DexShinyAvailable(sav, e.Species)) : 0;
+		if (noStorage == total)
+			return $"{section.Name}图鉴不收录这 {total} 种（本作图鉴没有它们的条目，获得也不会登记），无法写入。";
 		return $"{section.Name}图鉴完成：见过 {seen}/{total} · 捕获 {caught}/{total}"
 			+ (shinyToo ? $" · 闪光见过 {shiny}/{total}" : "")
 			+ (locked > 0 ? $"（{locked} 种锁闪未给闪光）" : "")
+			+ (noStorage > 0 ? $"（{noStorage} 种本作图鉴不收录，未写入）" : "")
 			+ "（已写入存档，导出 SAV 生效）";
 	}
 
@@ -2454,31 +2731,31 @@ public static class Names
 	/// by the generation's own entry-all logic when caught/shiny is on.
 	/// </summary>
 	public static string SetDexFlags(SaveFile sav, ushort species,
-		bool? seen, bool? caught, bool? shinySeen)
+		bool? seen, bool? caught, bool? shinySeen, byte form = 0, bool? alpha = null)
 	{
 		if (!sav.HasPokeDex)
 			return "此版本没有图鉴数据。";
-		var current = GetDexState(sav, species);
+		if (!DexHasStorage(sav, species))
+			return $"{Species(species)}：本作图鉴不收录（没有图鉴条目，获得也不会登记），无法写入。";
+		var current = GetDexState(sav, species, form);
 		bool wantSeen = seen ?? current.Seen;
 		bool wantCaught = caught ?? current.Caught;
 		bool wantShiny = shinySeen ?? current.ShinySeen;
-		// 锁闪 species cannot be manually marked shiny-seen either:
-		// an explicit shiny-on request is dropped, and a pre-existing
-		// impossible shiny flag is stripped by the write below.
+		bool wantAlpha = alpha ?? current.AlphaSeen;
+		// 锁闪 species cannot be manually marked shiny-seen either.
 		bool shinyLocked = sav.Generation >= 5 && !DexShinyAvailable(sav, species);
 		if (shinyLocked)
 			wantShiny = false;
-		if (wantCaught || wantShiny)
+		if (wantCaught || wantShiny || wantAlpha)
 			wantSeen = true;
 		if (!wantSeen)
-			wantCaught = wantShiny = false;
+			wantCaught = wantShiny = wantAlpha = false;
+		bool formRow = DexRowForms(sav, species).Count > 0;
 
 		try
 		{
-			if (sav is SAV8LA la)
-			{
-				SetDexFlagsLA(la, species, wantSeen, wantCaught, wantShiny);
-			}
+			if (formRow || alpha is not null || sav is SAV8LA)
+				SetDexFormFlags(sav, species, form, wantSeen, wantCaught, wantShiny, wantAlpha);
 			else if (sav.Generation <= 3)
 			{
 				sav.SetSeen(species, wantSeen);
@@ -2490,11 +2767,6 @@ public static class Names
 			}
 			else if (wantCaught || wantShiny)
 			{
-				// Entry-all sets seen (all genders/forms) + caught +
-				// languages, plus shiny-seen when requested. If caught
-				// is not wanted but shiny is, entry-all still marks
-				// caught on most gens — undo caught where a granular
-				// API exists (SV/ZA/BDSP entries, generic Zukan).
 				DexApply(sav, ops => ops.EntryAll(species, wantShiny));
 				if (!wantCaught)
 					ClearDexCaughtOnly(sav, species);
@@ -2503,7 +2775,6 @@ public static class Names
 			}
 			else
 			{
-				// Seen only: entry-all then strip caught/shiny/language.
 				DexApply(sav, ops => ops.EntryAll(species, false));
 				ClearDexCaughtOnly(sav, species);
 				ClearDexShinyOnly(sav, species);
@@ -2513,10 +2784,219 @@ public static class Names
 		{
 			return $"图鉴写入失败：{ex.Message}";
 		}
-		var after = GetDexState(sav, species);
-		return $"{Species(species)}：见过 {(after.Seen ? "✓" : "✗")} · 捕获 {(after.Caught ? "✓" : "✗")}"
+		var after = GetDexState(sav, species, form);
+		string formLabel = formRow && (form != 0 || species == 201)
+			? $"（{FormName(species, form, sav.Context)}）" : "";
+		return $"{Species(species)}{formLabel}：见过 {(after.Seen ? "✓" : "✗")} · 捕获 {(after.Caught ? "✓" : "✗")}"
 			+ (after.SupportsShiny ? $" · 闪光见过 {(after.ShinySeen ? "✓" : "✗")}" : "")
+			+ (after.SupportsAlpha ? $" · 头目见过 {(after.AlphaSeen ? "✓" : "✗")}" : "")
 			+ "（已写入存档，导出 SAV 生效）";
+	}
+
+	/// <summary>
+	/// Write one form row independently (regional form / Unown form /
+	/// alpha toggle). Caught is species-level in most generations
+	/// (only SV/ZA/LA store per-form caught) and SV shiny is
+	/// species-level; seen/shiny form flags are independent where
+	/// the save stores them.
+	/// </summary>
+	private static void SetDexFormFlags(SaveFile sav, ushort species, byte form,
+		bool wantSeen, bool wantCaught, bool wantShiny, bool wantAlpha)
+	{
+		switch (sav)
+		{
+			case SAV9ZA za:
+			{
+				var e = za.Zukan.GetEntry(species);
+				e.SetIsFormSeen(form, wantSeen);
+				e.SetIsFormCaught(form, wantCaught);
+				e.SetIsShinySeen(form, wantShiny);
+				e.SetIsSeenAlpha(wantAlpha);
+				if (wantSeen)
+				{
+					e.SetIsGenderSeen(0, true);
+					e.SetLanguageFlag((int)LanguageID.ChineseS, wantCaught);
+				}
+				break;
+			}
+			case SAV9SV sv:
+			{
+				var e = sv.Zukan.DexKitakami.Get(species);
+				e.SetSeenForm(form, wantSeen);
+				e.SetHeardForm(form, wantSeen);
+				e.SetCheckedForm(form, wantSeen);
+				e.SetObtainedForm(form, wantCaught);
+				// SV shiny-seen is species-level (both blocks).
+				e.SetIsModelSeen(true, wantShiny);
+				sv.Zukan.DexPaldea.Get(species).SetSeenIsShiny(wantShiny);
+				if (wantSeen)
+				{
+					e.SetIsGenderSeen(0, true);
+					if (wantCaught)
+						e.SetLanguageFlag((int)LanguageID.ChineseS, true);
+				}
+				// Mirror species state into Paldea block when this
+				// form is the only/one of the seen forms.
+				var paldea = sv.Zukan.DexPaldea.Get(species);
+				paldea.SetIsFormSeen(form, wantSeen);
+				break;
+			}
+			case SAV8LA la:
+			{
+				byte f = form;
+				if (!la.PokedexSave.HasFormStorage(species, f))
+					for (byte i = 0; i < 4; i++)
+						if (la.PokedexSave.HasFormStorage(species, i)) { f = i; break; }
+				if (la.PokedexSave.HasFormStorage(species, f))
+				{
+					byte bits = 0;
+					if (wantSeen) bits |= 0x03;
+					if (wantAlpha) bits |= 0x0C;
+					if (wantShiny) bits |= 0x30;
+					if (wantAlpha && wantShiny) bits |= 0xC0;
+					la.PokedexSave.SetPokeSeenInWildFlags(species, f, wantSeen ? bits : (byte)0);
+					la.PokedexSave.SetPokeObtainFlags(species, f, wantCaught ? bits : (byte)0);
+					la.PokedexSave.SetPokeCaughtInWildFlags(species, f, wantCaught ? bits : (byte)0);
+				}
+				if (wantSeen)
+				{
+					try { la.PokedexSave.SetPokeHasBeenUpdated(species); } catch { }
+					try { la.PokedexSave.SetSelectedGenderForm(species, f, false, wantShiny, wantAlpha); } catch { }
+					try
+					{
+						la.PokedexSave.SetResearchTaskProgressByForce(species,
+							PokedexResearchTaskType8a.CatchAlpha, wantAlpha && wantCaught ? 1 : 0, 0);
+					}
+					catch { }
+				}
+				break;
+			}
+			case SAV8SWSH sw:
+			{
+				for (int region = 0; region < 4; region++)
+				{
+					bool v = wantSeen && (region < 2 ? !wantShiny || true : wantShiny);
+					// regions 0/1 normal seen, 2/3 shiny seen
+					v = region < 2 ? wantSeen : wantSeen && wantShiny;
+					sw.Zukan.SetSeenRegion(species, form, region, v);
+				}
+				sw.Zukan.SetCaught(species, wantCaught
+					|| DexRowForms(sav, species).Any(other => other != form
+						&& GetDexState(sav, species, other).Seen && sav.GetCaught(species)));
+				if (wantSeen)
+					sw.Zukan.SetFormDisplayed(species, form);
+				break;
+			}
+			case SAV8BS bs:
+			{
+				if (Zukan8b.GetFormCount(species) > form)
+				{
+					bs.Zukan.SetHasFormFlag(species, form, false, wantSeen);
+					bs.Zukan.SetHasFormFlag(species, form, true, wantSeen && wantShiny);
+				}
+				if (wantCaught)
+					bs.Zukan.SetState(species, ZukanState8b.Caught);
+				else if (wantSeen && bs.Zukan.GetState(species) < ZukanState8b.Seen)
+					bs.Zukan.SetState(species, ZukanState8b.Seen);
+				break;
+			}
+			case SAV7 s7:
+			{
+				if (DexFormCount7(s7, species) > form)
+				{
+					int idx = s7.Zukan.GetEntryIndex(species, form);
+					for (int region = 0; region < 4; region++)
+					{
+						bool v = region < 2 ? wantSeen : wantSeen && wantShiny;
+						s7.Zukan.SetSeen((ushort)(idx + 1), region, v);
+						s7.Zukan.SetDisplayed(idx, region, v);
+					}
+				}
+				// Species seen bit IS the form-0 bit in Gen7:
+				// setting it for a regional form would mark the
+				// normal form seen too.
+				if (wantSeen && form == 0)
+					s7.Zukan.SetSeen(species, true);
+				s7.Zukan.SetCaught(species, wantCaught);
+				break;
+			}
+			case SAV7b s7b:
+			{
+				if (DexFormUtil.GetDexFormCountGG(species) > form)
+				{
+					int idx = s7b.Zukan.GetEntryIndex(species, form);
+					for (int region = 0; region < 4; region++)
+					{
+						bool v = region < 2 ? wantSeen : wantSeen && wantShiny;
+						s7b.Zukan.SetSeen((ushort)(idx + 1), region, v);
+						s7b.Zukan.SetDisplayed(idx, region, v);
+					}
+				}
+				if (wantSeen && form == 0)
+					s7b.Zukan.SetSeen(species, true);
+				s7b.Zukan.SetCaught(species, wantCaught);
+				break;
+			}
+			case SAV5 s5:
+			{
+				var (index, count) = s5.Zukan.GetFormIndex(species);
+				if (count > form)
+				{
+					s5.Zukan.SetFormSeen(index + form, false, wantSeen);
+					s5.Zukan.SetFormSeen(index + form, true, wantSeen && wantShiny);
+				}
+				if (wantSeen)
+					s5.Zukan.SetSeen(species, 0, true);
+				s5.Zukan.SetCaught(species, wantCaught);
+				break;
+			}
+			case SAV6XY s6:
+			{
+				var (index, count) = s6.Zukan.GetFormIndex(species);
+				if (count > form)
+				{
+					s6.Zukan.SetFormSeen(index + form, false, wantSeen);
+					s6.Zukan.SetFormSeen(index + form, true, wantSeen && wantShiny);
+				}
+				if (wantSeen)
+					s6.Zukan.SetSeen(species, 0, true);
+				s6.Zukan.SetCaught(species, wantCaught);
+				break;
+			}
+			case SAV6AO s6:
+			{
+				var (index, count) = s6.Zukan.GetFormIndex(species);
+				if (count > form)
+				{
+					s6.Zukan.SetFormSeen(index + form, false, wantSeen);
+					s6.Zukan.SetFormSeen(index + form, true, wantSeen && wantShiny);
+				}
+				if (wantSeen)
+					s6.Zukan.SetSeen(species, 0, true);
+				s6.Zukan.SetCaught(species, wantCaught);
+				break;
+			}
+			case SAV4 s4:
+			{
+				var forms = s4.Dex.GetForms(species).Where(f => f != 0xFF).ToList();
+				if (wantSeen && !forms.Contains(form))
+					forms.Add(form);
+				if (!wantSeen)
+					forms.Remove(form);
+				var span = new byte[Math.Max(forms.Count, 1)];
+				for (int i = 0; i < span.Length; i++)
+					span[i] = i < forms.Count ? forms[i] : (byte)0xFF;
+				try { s4.Dex.SetForms(species, span); } catch { }
+				s4.Dex.SetSeen(species, wantSeen || forms.Count > 0);
+				s4.Dex.SetCaught(species, wantCaught);
+				break;
+			}
+			default:
+				// Gen1-3: no per-form storage.
+				sav.SetSeen(species, wantSeen);
+				sav.SetCaught(species, wantCaught);
+				break;
+		}
 	}
 
 	private static void ClearDexCaughtOnly(SaveFile sav, ushort species)
@@ -2603,24 +3083,30 @@ public static class Names
 		if (seen)
 		{
 			try { dex.SetPokeHasBeenUpdated(species); } catch { }
-			try { dex.SetSelectedGenderForm(species, 0, false, shiny, false); } catch { }
+			try { dex.SetSelectedGenderForm(species, 0, false, shiny, seen && caught); } catch { }
 		}
 	}
 
 	/// <summary>Batch-modify a selection. Null = leave that flag alone.</summary>
 	public static string SetDexBatch(SaveFile sav, IReadOnlyCollection<ushort> species,
 		bool? seen, bool? caught, bool? shinySeen)
+		=> SetDexBatch(sav, species.Select(sp => new DexEntry(sp, sp)).ToList(),
+			seen, caught, shinySeen);
+
+	public static string SetDexBatch(SaveFile sav, IReadOnlyCollection<DexEntry> entries,
+		bool? seen, bool? caught, bool? shinySeen, bool? alpha = null)
 	{
 		int ok = 0, fail = 0;
-		foreach (var sp in species)
+		foreach (var entry in entries)
 		{
-			var msg = SetDexFlags(sav, sp, seen, caught, shinySeen);
+			var msg = SetDexFlags(sav, entry.Species, seen, caught, shinySeen,
+				entry.Form, alpha);
 			if (msg.Contains("失败") || msg.Contains("没有图鉴"))
 				fail++;
 			else
 				ok++;
 		}
-		return $"批量修改完成：{ok} 种已写入{(fail > 0 ? $"，{fail} 种失败" : "")}（导出 SAV 生效）。";
+		return $"批量修改完成：{ok} 条已写入{(fail > 0 ? $"，{fail} 种失败" : "")}（导出 SAV 生效）。";
 	}
 
 	/// <summary>
@@ -2632,29 +3118,22 @@ public static class Names
 	{
 		if (!sav.HasPokeDex)
 			return "此版本没有图鉴数据。";
+		var entries = DexSections(sav)
+			.SelectMany(sec => sec.Entries)
+			.GroupBy(e => (e.Species, e.Form))
+			.Select(g => g.First())
+			.ToList();
+		int noStorage = entries.Count(e => !DexHasStorage(sav, e.Species));
 		try
 		{
-			// Per-species (not the generation bulk CompleteDex) so
-			// 锁闪 species are excluded from shiny-seen and species
-			// outside every regional dex （其他/HOME) are completed too.
-			foreach (var sp in DexSpecies(sav))
+			foreach (var entry in entries)
 			{
-				bool shinyHere = shinyToo && DexShinyAvailable(sav, sp);
-				if (sav is SAV8LA la)
-					SetDexFlagsLA(la, sp, true, true, shinyHere);
-				else if (sav.Generation <= 3)
-				{
-					sav.SetSeen(sp, true);
-					sav.SetCaught(sp, true);
-				}
-				else
-				{
-					DexApply(sav, ops => ops.EntryAll(sp, shinyHere));
-					if (shinyToo && !shinyHere)
-						ClearDexShinyOnly(sav, sp);
-				}
+				if (!DexHasStorage(sav, entry.Species))
+					continue;
+				bool shinyHere = shinyToo && DexShinyAvailable(sav, entry.Species);
+				SetDexFlags(sav, entry.Species, true, true, shinyHere,
+					entry.Form, alpha: sav is SAV8LA or SAV9ZA ? true : null);
 			}
-			// National dex unlock where the save exposes it.
 			if (sav is SAV3 s3)
 				try { s3.NationalDex = true; } catch { }
 			if (sav is SAV4 s4)
@@ -2665,18 +3144,88 @@ public static class Names
 			return $"获得全部图鉴失败：{ex.Message}";
 		}
 		int seen = 0, caught = 0, shiny = 0;
-		var all = DexSpecies(sav);
-		foreach (var sp in all)
+		foreach (var entry in entries)
 		{
-			var st = GetDexState(sav, sp);
+			var st = GetDexState(sav, entry.Species, entry.Form);
 			if (st.Seen) seen++;
 			if (st.Caught) caught++;
 			if (st.ShinySeen) shiny++;
 		}
-		int locked = shinyToo ? all.Count(sp => !DexShinyAvailable(sav, sp)) : 0;
-		return $"获得全部图鉴完成：见过 {seen}/{all.Count} · 捕获 {caught}/{all.Count}"
-			+ (shinyToo ? $" · 闪光见过 {shiny}/{all.Count}" : "")
-			+ (locked > 0 ? $"（{locked} 种锁闪未给闪光）" : "")
+		int locked = shinyToo ? entries.Count(e => DexHasStorage(sav, e.Species)
+			&& !DexShinyAvailable(sav, e.Species)) : 0;
+		return $"获得全部图鉴完成：见过 {seen}/{entries.Count} · 捕获 {caught}/{entries.Count}"
+			+ (shinyToo ? $" · 闪光见过 {shiny}/{entries.Count}" : "")
+			+ (locked > 0 ? $"（{locked} 条锁闪未给闪光）" : "")
+			+ (noStorage > 0 ? $"（{noStorage} 条本作图鉴不收录，未写入）" : "")
+			+ "（已写入存档，导出 SAV 生效）";
+	}
+
+	/// <summary>
+	/// Clear every dex state (seen + caught + shiny-seen + gender/
+	/// form/language/display) for the given species only. Species
+	/// shared with other sections clear there too (one flag set per
+	/// species in the save; regional forms are separate entries).
+	/// SV clears both dex blocks (Paldea + Kitakami/Blueberry):
+	/// Zukan9.ClearDexEntryAll only clears the active block while
+	/// the shiny read ORs both, which left shiny behind before.
+	/// </summary>
+	private static void ClearDexSpecies(SaveFile sav, IEnumerable<ushort> species)
+	{
+		foreach (var sp in species.Distinct())
+		{
+			if (sav is SAV8LA la)
+				SetDexFlagsLA(la, sp, false, false, false);
+			else if (sav.Generation <= 3)
+			{
+				sav.SetSeen(sp, false);
+				sav.SetCaught(sp, false);
+			}
+			else
+			{
+				if (sav is SAV9SV sv)
+				{
+					sv.Zukan.DexPaldea.ClearDexEntryAll(sp);
+					sv.Zukan.DexKitakami.ClearDexEntryAll(sp);
+				}
+				else
+					DexApply(sav, ops => ops.ClearEntry(sp));
+				ClearDexShinyOnly(sav, sp);
+				ClearDexCaughtOnly(sav, sp);
+			}
+		}
+	}
+
+	/// <summary>Clear form rows independently; species rows clear
+	/// the whole species entry.</summary>
+	private static void ClearDexEntries(SaveFile sav, IEnumerable<DexEntry> entries)
+	{
+		foreach (var entry in entries.GroupBy(e => (e.Species, e.Form)).Select(g => g.First()))
+		{
+			if (!DexHasStorage(sav, entry.Species))
+				continue;
+			if (DexRowForms(sav, entry.Species).Count > 0 || sav is SAV8LA or SAV9ZA)
+				SetDexFlags(sav, entry.Species, false, false, false, entry.Form, alpha: false);
+			else
+				ClearDexSpecies(sav, [entry.Species]);
+		}
+	}
+
+	/// <summary>
+	/// 清空本图鉴： clear every state for this section's species
+	/// only (shared species clear in other sections too, since the
+	/// save stores one flag set per species).
+	/// </summary>
+	public static string ClearDexSection(SaveFile sav, DexSection section)
+	{
+		if (!sav.HasPokeDex)
+			return "此版本没有图鉴数据。";
+		try { ClearDexEntries(sav, section.Entries); }
+		catch (Exception ex) { return $"清空{section.Name}图鉴失败：{ex.Message}"; }
+		var (seen, caught, shiny, total) = DexSectionCompletion(sav, section);
+		if (section.Entries.All(e => !DexHasStorage(sav, e.Species)))
+			return $"{section.Name}图鉴不收录这 {total} 种（本作图鉴没有它们的条目），无需清空。";
+		return $"{section.Name}图鉴已清空：见过 {seen}/{total} · 捕获 {caught}/{total}"
+			+ (sav.Generation >= 5 ? $" · 闪光见过 {shiny}/{total}" : "")
 			+ "（已写入存档，导出 SAV 生效）";
 	}
 
@@ -2685,14 +3234,9 @@ public static class Names
 	/// language/display flags, every species. A shiny-seen flag left
 	/// behind without seen/caught is an impossible state (the game
 	/// only registers shiny-seen together with seen), so clearing
-	/// must remove it too — the previous version left shiny behind
-	/// on SV because Zukan9.ClearDexEntryAll only clears the active
-	/// dex block (Paldea or Kitakami/Blueberry storage), while the
-	/// shiny read ORs both blocks. Both blocks are cleared here,
-	/// plus the granular shiny/caught strippers as a belt-and-braces
-	/// pass for every generation. Clearing is safe in-game: the dex
-	/// simply shows nothing seen/caught, like a fresh save; owned
-	/// Pokémon are untouched and re-register when next obtained.
+	/// must remove it too. Clearing is safe in-game: the dex simply
+	/// shows nothing seen/caught, like a fresh save; owned Pokémon
+	/// are untouched and re-register when next obtained.
 	/// </summary>
 	public static string ClearDex(SaveFile sav)
 	{
@@ -2700,33 +3244,11 @@ public static class Names
 			return "此版本没有图鉴数据。";
 		try
 		{
-			foreach (var sp in DexSpecies(sav))
-			{
-				if (sav is SAV8LA la)
-					SetDexFlagsLA(la, sp, false, false, false);
-				else if (sav.Generation <= 3)
-				{
-					sav.SetSeen(sp, false);
-					sav.SetCaught(sp, false);
-				}
-				else
-				{
-					if (sav is SAV9SV sv)
-					{
-						sv.Zukan.DexPaldea.ClearDexEntryAll(sp);
-						sv.Zukan.DexKitakami.ClearDexEntryAll(sp);
-					}
-					else
-						DexApply(sav, ops => ops.ClearEntry(sp));
-					ClearDexShinyOnly(sav, sp);
-					ClearDexCaughtOnly(sav, sp);
-				}
-			}
+			ClearDexEntries(sav, DexSections(sav).SelectMany(sec => sec.Entries));
+			ClearDexSpecies(sav, DexSpecies(sav).Where(sp =>
+				DexRowForms(sav, sp).Count == 0 && sav is not (SAV8LA or SAV9ZA)));
 		}
-		catch (Exception ex)
-		{
-			return $"清空图鉴失败：{ex.Message}";
-		}
+		catch (Exception ex) { return $"清空图鉴失败：{ex.Message}"; }
 		int seen = 0, caught = 0, shiny = 0;
 		var all = DexSpecies(sav);
 		foreach (var sp in all)
