@@ -1,0 +1,2527 @@
+# Item HD icon map: item id, slug, English name (tab separated)
+# Generated 2026-12-25 from PKHeX.Core 26.12.2 item list + Names.ItemSlug rules.
+# DownloadHdItems.py uses it to fetch HD bag sprites into items_hd/{slug}.png.
+1	master-ball	Master Ball
+2	ultra-ball	Ultra Ball
+3	great-ball	Great Ball
+4	poke-ball	Poké Ball
+5	safari-ball	Safari Ball
+6	net-ball	Net Ball
+7	dive-ball	Dive Ball
+8	nest-ball	Nest Ball
+9	repeat-ball	Repeat Ball
+10	timer-ball	Timer Ball
+11	luxury-ball	Luxury Ball
+12	premier-ball	Premier Ball
+13	dusk-ball	Dusk Ball
+14	heal-ball	Heal Ball
+15	quick-ball	Quick Ball
+16	cherish-ball	Cherish Ball
+17	potion	Potion
+18	antidote	Antidote
+19	burn-heal	Burn Heal
+20	ice-heal	Ice Heal
+21	awakening	Awakening
+22	paralyze-heal	Paralyze Heal
+23	full-restore	Full Restore
+24	max-potion	Max Potion
+25	hyper-potion	Hyper Potion
+26	super-potion	Super Potion
+27	full-heal	Full Heal
+28	revive	Revive
+29	max-revive	Max Revive
+30	fresh-water	Fresh Water
+31	soda-pop	Soda Pop
+32	lemonade	Lemonade
+33	moomoo-milk	Moomoo Milk
+34	energy-powder	Energy Powder
+35	energy-root	Energy Root
+36	heal-powder	Heal Powder
+37	revival-herb	Revival Herb
+38	ether	Ether
+39	max-ether	Max Ether
+40	elixir	Elixir
+41	max-elixir	Max Elixir
+42	lava-cookie	Lava Cookie
+43	berry-juice	Berry Juice
+44	sacred-ash	Sacred Ash
+45	hp-up	HP Up
+46	protein	Protein
+47	iron	Iron
+48	carbos	Carbos
+49	calcium	Calcium
+50	rare-candy	Rare Candy
+51	pp-up	PP Up
+52	zinc	Zinc
+53	pp-max	PP Max
+54	old-gateau	Old Gateau
+55	guard-spec	Guard Spec.
+56	dire-hit	Dire Hit
+57	x-attack	X Attack
+58	x-defense	X Defense
+59	x-speed	X Speed
+60	x-accuracy	X Accuracy
+61	x-sp-atk	X Sp. Atk
+62	x-sp-def	X Sp. Def
+63	poke-doll	Poké Doll
+64	fluffy-tail	Fluffy Tail
+65	blue-flute	Blue Flute
+66	yellow-flute	Yellow Flute
+67	red-flute	Red Flute
+68	black-flute	Black Flute
+69	white-flute	White Flute
+70	shoal-salt	Shoal Salt
+71	shoal-shell	Shoal Shell
+72	red-shard	Red Shard
+73	blue-shard	Blue Shard
+74	yellow-shard	Yellow Shard
+75	green-shard	Green Shard
+76	super-repel	Super Repel
+77	max-repel	Max Repel
+78	escape-rope	Escape Rope
+79	repel	Repel
+80	sun-stone	Sun Stone
+81	moon-stone	Moon Stone
+82	fire-stone	Fire Stone
+83	thunder-stone	Thunder Stone
+84	water-stone	Water Stone
+85	leaf-stone	Leaf Stone
+86	tiny-mushroom	Tiny Mushroom
+87	big-mushroom	Big Mushroom
+88	pearl	Pearl
+89	big-pearl	Big Pearl
+90	stardust	Stardust
+91	star-piece	Star Piece
+92	nugget	Nugget
+93	heart-scale	Heart Scale
+94	honey	Honey
+95	growth-mulch	Growth Mulch
+96	damp-mulch	Damp Mulch
+97	stable-mulch	Stable Mulch
+98	gooey-mulch	Gooey Mulch
+99	root-fossil	Root Fossil
+100	claw-fossil	Claw Fossil
+101	helix-fossil	Helix Fossil
+102	dome-fossil	Dome Fossil
+103	old-amber	Old Amber
+104	armor-fossil	Armor Fossil
+105	skull-fossil	Skull Fossil
+106	rare-bone	Rare Bone
+107	shiny-stone	Shiny Stone
+108	dusk-stone	Dusk Stone
+109	dawn-stone	Dawn Stone
+110	oval-stone	Oval Stone
+111	odd-keystone	Odd Keystone
+112	griseous-orb	Griseous Orb
+113	tea	Tea
+115	autograph	Autograph
+116	douse-drive	Douse Drive
+117	shock-drive	Shock Drive
+118	burn-drive	Burn Drive
+119	chill-drive	Chill Drive
+121	pokemon-box-link	Pokémon Box Link
+122	medicine-pocket	Medicine Pocket
+123	tm-case	TM Case
+124	candy-jar	Candy Jar
+125	power-up-pocket	Power-Up Pocket
+126	clothing-trunk	Clothing Trunk
+127	catching-pocket	Catching Pocket
+128	battle-pocket	Battle Pocket
+134	sweet-heart	Sweet Heart
+135	adamant-orb	Adamant Orb
+136	lustrous-orb	Lustrous Orb
+137	greet-mail	Greet Mail
+138	favored-mail	Favored Mail
+139	rsvp-mail	RSVP Mail
+140	thanks-mail	Thanks Mail
+141	inquiry-mail	Inquiry Mail
+142	like-mail	Like Mail
+143	reply-mail	Reply Mail
+144	bridge-mail-s	Bridge Mail S
+145	bridge-mail-d	Bridge Mail D
+146	bridge-mail-t	Bridge Mail T
+147	bridge-mail-v	Bridge Mail V
+148	bridge-mail-m	Bridge Mail M
+149	cheri-berry	Cheri Berry
+150	chesto-berry	Chesto Berry
+151	pecha-berry	Pecha Berry
+152	rawst-berry	Rawst Berry
+153	aspear-berry	Aspear Berry
+154	leppa-berry	Leppa Berry
+155	oran-berry	Oran Berry
+156	persim-berry	Persim Berry
+157	lum-berry	Lum Berry
+158	sitrus-berry	Sitrus Berry
+159	figy-berry	Figy Berry
+160	wiki-berry	Wiki Berry
+161	mago-berry	Mago Berry
+162	aguav-berry	Aguav Berry
+163	iapapa-berry	Iapapa Berry
+164	razz-berry	Razz Berry
+165	bluk-berry	Bluk Berry
+166	nanab-berry	Nanab Berry
+167	wepear-berry	Wepear Berry
+168	pinap-berry	Pinap Berry
+169	pomeg-berry	Pomeg Berry
+170	kelpsy-berry	Kelpsy Berry
+171	qualot-berry	Qualot Berry
+172	hondew-berry	Hondew Berry
+173	grepa-berry	Grepa Berry
+174	tamato-berry	Tamato Berry
+175	cornn-berry	Cornn Berry
+176	magost-berry	Magost Berry
+177	rabuta-berry	Rabuta Berry
+178	nomel-berry	Nomel Berry
+179	spelon-berry	Spelon Berry
+180	pamtre-berry	Pamtre Berry
+181	watmel-berry	Watmel Berry
+182	durin-berry	Durin Berry
+183	belue-berry	Belue Berry
+184	occa-berry	Occa Berry
+185	passho-berry	Passho Berry
+186	wacan-berry	Wacan Berry
+187	rindo-berry	Rindo Berry
+188	yache-berry	Yache Berry
+189	chople-berry	Chople Berry
+190	kebia-berry	Kebia Berry
+191	shuca-berry	Shuca Berry
+192	coba-berry	Coba Berry
+193	payapa-berry	Payapa Berry
+194	tanga-berry	Tanga Berry
+195	charti-berry	Charti Berry
+196	kasib-berry	Kasib Berry
+197	haban-berry	Haban Berry
+198	colbur-berry	Colbur Berry
+199	babiri-berry	Babiri Berry
+200	chilan-berry	Chilan Berry
+201	liechi-berry	Liechi Berry
+202	ganlon-berry	Ganlon Berry
+203	salac-berry	Salac Berry
+204	petaya-berry	Petaya Berry
+205	apicot-berry	Apicot Berry
+206	lansat-berry	Lansat Berry
+207	starf-berry	Starf Berry
+208	enigma-berry	Enigma Berry
+209	micle-berry	Micle Berry
+210	custap-berry	Custap Berry
+211	jaboca-berry	Jaboca Berry
+212	rowap-berry	Rowap Berry
+213	bright-powder	Bright Powder
+214	white-herb	White Herb
+215	macho-brace	Macho Brace
+216	exp-share	Exp. Share
+217	quick-claw	Quick Claw
+218	soothe-bell	Soothe Bell
+219	mental-herb	Mental Herb
+220	choice-band	Choice Band
+221	kings-rock	King’s Rock
+222	silver-powder	Silver Powder
+223	amulet-coin	Amulet Coin
+224	cleanse-tag	Cleanse Tag
+225	soul-dew	Soul Dew
+226	deep-sea-tooth	Deep Sea Tooth
+227	deep-sea-scale	Deep Sea Scale
+228	smoke-ball	Smoke Ball
+229	everstone	Everstone
+230	focus-band	Focus Band
+231	lucky-egg	Lucky Egg
+232	scope-lens	Scope Lens
+233	metal-coat	Metal Coat
+234	leftovers	Leftovers
+235	dragon-scale	Dragon Scale
+236	light-ball	Light Ball
+237	soft-sand	Soft Sand
+238	hard-stone	Hard Stone
+239	miracle-seed	Miracle Seed
+240	black-glasses	Black Glasses
+241	black-belt	Black Belt
+242	magnet	Magnet
+243	mystic-water	Mystic Water
+244	sharp-beak	Sharp Beak
+245	poison-barb	Poison Barb
+246	never-melt-ice	Never-Melt Ice
+247	spell-tag	Spell Tag
+248	twisted-spoon	Twisted Spoon
+249	charcoal	Charcoal
+250	dragon-fang	Dragon Fang
+251	silk-scarf	Silk Scarf
+252	up-grade	Upgrade
+253	shell-bell	Shell Bell
+254	sea-incense	Sea Incense
+255	lax-incense	Lax Incense
+256	lucky-punch	Lucky Punch
+257	metal-powder	Metal Powder
+258	thick-club	Thick Club
+259	stick	Leek
+260	red-scarf	Red Scarf
+261	blue-scarf	Blue Scarf
+262	pink-scarf	Pink Scarf
+263	green-scarf	Green Scarf
+264	yellow-scarf	Yellow Scarf
+265	wide-lens	Wide Lens
+266	muscle-band	Muscle Band
+267	wise-glasses	Wise Glasses
+268	expert-belt	Expert Belt
+269	light-clay	Light Clay
+270	life-orb	Life Orb
+271	power-herb	Power Herb
+272	toxic-orb	Toxic Orb
+273	flame-orb	Flame Orb
+274	quick-powder	Quick Powder
+275	focus-sash	Focus Sash
+276	zoom-lens	Zoom Lens
+277	metronome	Metronome
+278	iron-ball	Iron Ball
+279	lagging-tail	Lagging Tail
+280	destiny-knot	Destiny Knot
+281	black-sludge	Black Sludge
+282	icy-rock	Icy Rock
+283	smooth-rock	Smooth Rock
+284	heat-rock	Heat Rock
+285	damp-rock	Damp Rock
+286	grip-claw	Grip Claw
+287	choice-scarf	Choice Scarf
+288	sticky-barb	Sticky Barb
+289	power-bracer	Power Bracer
+290	power-belt	Power Belt
+291	power-lens	Power Lens
+292	power-band	Power Band
+293	power-anklet	Power Anklet
+294	power-weight	Power Weight
+295	shed-shell	Shed Shell
+296	big-root	Big Root
+297	choice-specs	Choice Specs
+298	flame-plate	Flame Plate
+299	splash-plate	Splash Plate
+300	zap-plate	Zap Plate
+301	meadow-plate	Meadow Plate
+302	icicle-plate	Icicle Plate
+303	fist-plate	Fist Plate
+304	toxic-plate	Toxic Plate
+305	earth-plate	Earth Plate
+306	sky-plate	Sky Plate
+307	mind-plate	Mind Plate
+308	insect-plate	Insect Plate
+309	stone-plate	Stone Plate
+310	spooky-plate	Spooky Plate
+311	draco-plate	Draco Plate
+312	dread-plate	Dread Plate
+313	iron-plate	Iron Plate
+314	odd-incense	Odd Incense
+315	rock-incense	Rock Incense
+316	full-incense	Full Incense
+317	wave-incense	Wave Incense
+318	rose-incense	Rose Incense
+319	luck-incense	Luck Incense
+320	pure-incense	Pure Incense
+321	protector	Protector
+322	electirizer	Electirizer
+323	magmarizer	Magmarizer
+324	dubious-disc	Dubious Disc
+325	reaper-cloth	Reaper Cloth
+326	razor-claw	Razor Claw
+327	razor-fang	Razor Fang
+328	tm-normal	TM01
+329	tm-normal	TM02
+330	tm-normal	TM03
+331	tm-normal	TM04
+332	tm-normal	TM05
+333	tm-normal	TM06
+334	tm-normal	TM07
+335	tm-normal	TM08
+336	tm-normal	TM09
+337	tm-normal	TM10
+338	tm-normal	TM11
+339	tm-normal	TM12
+340	tm-normal	TM13
+341	tm-normal	TM14
+342	tm-normal	TM15
+343	tm-normal	TM16
+344	tm-normal	TM17
+345	tm-normal	TM18
+346	tm-normal	TM19
+347	tm-normal	TM20
+348	tm-normal	TM21
+349	tm-normal	TM22
+350	tm-normal	TM23
+351	tm-normal	TM24
+352	tm-normal	TM25
+353	tm-normal	TM26
+354	tm-normal	TM27
+355	tm-normal	TM28
+356	tm-normal	TM29
+357	tm-normal	TM30
+358	tm-normal	TM31
+359	tm-normal	TM32
+360	tm-normal	TM33
+361	tm-normal	TM34
+362	tm-normal	TM35
+363	tm-normal	TM36
+364	tm-normal	TM37
+365	tm-normal	TM38
+366	tm-normal	TM39
+367	tm-normal	TM40
+368	tm-normal	TM41
+369	tm-normal	TM42
+370	tm-normal	TM43
+371	tm-normal	TM44
+372	tm-normal	TM45
+373	tm-normal	TM46
+374	tm-normal	TM47
+375	tm-normal	TM48
+376	tm-normal	TM49
+377	tm-normal	TM50
+378	tm-normal	TM51
+379	tm-normal	TM52
+380	tm-normal	TM53
+381	tm-normal	TM54
+382	tm-normal	TM55
+383	tm-normal	TM56
+384	tm-normal	TM57
+385	tm-normal	TM58
+386	tm-normal	TM59
+387	tm-normal	TM60
+388	tm-normal	TM61
+389	tm-normal	TM62
+390	tm-normal	TM63
+391	tm-normal	TM64
+392	tm-normal	TM65
+393	tm-normal	TM66
+394	tm-normal	TM67
+395	tm-normal	TM68
+396	tm-normal	TM69
+397	tm-normal	TM70
+398	tm-normal	TM71
+399	tm-normal	TM72
+400	tm-normal	TM73
+401	tm-normal	TM74
+402	tm-normal	TM75
+403	tm-normal	TM76
+404	tm-normal	TM77
+405	tm-normal	TM78
+406	tm-normal	TM79
+407	tm-normal	TM80
+408	tm-normal	TM81
+409	tm-normal	TM82
+410	tm-normal	TM83
+411	tm-normal	TM84
+412	tm-normal	TM85
+413	tm-normal	TM86
+414	tm-normal	TM87
+415	tm-normal	TM88
+416	tm-normal	TM89
+417	tm-normal	TM90
+418	tm-normal	TM91
+419	tm-normal	TM92
+420	tm-normal	HM01
+421	tm-normal	HM02
+422	tm-normal	HM03
+423	tm-normal	HM04
+424	tm-normal	HM05
+425	tm-normal	HM06
+426	tm-normal	HM07
+427	tm-normal	HM08
+428	explorer-kit	Explorer Kit
+429	loot-sack	Loot Sack
+430	rule-book	Rule Book
+431	poke-radar	Poké Radar
+432	point-card	Point Card
+433	guidebook	Guidebook
+434	sticker-case	Sticker Case
+435	fashion-case	Fashion Case
+436	sticker-bag	Sticker Bag
+437	pal-pad	Pal Pad
+438	works-key	Works Key
+439	old-charm	Old Charm
+440	galactic-key	Galactic Key
+441	red-chain	Red Chain
+442	town-map	Town Map
+443	vs-seeker	Vs. Seeker
+444	coin-case	Coin Case
+445	old-rod	Old Rod
+446	good-rod	Good Rod
+447	super-rod	Super Rod
+448	sprayduck	Sprayduck
+449	poffin-case	Poffin Case
+450	mach-bike	Bike
+451	suite-key	Suite Key
+452	oaks-letter	Oak’s Letter
+453	lunar-wing	Lunar Feather
+454	member-card	Member Card
+455	azure-flute	Azure Flute
+456	ss-ticket	S.S. Ticket
+457	contest-pass	Contest Pass
+458	magma-stone	Magma Stone
+459	parcel	Parcel
+460	coupon-1	Coupon 1
+461	coupon-2	Coupon 2
+462	coupon-3	Coupon 3
+463	storage-key	Storage Key
+464	secret-medicine	Secret Medicine
+465	vs-recorder	Vs. Recorder
+466	gracidea	Gracidea
+467	secret-key	Secret Key
+468	apricorn-box	Apricorn Box
+469	unown-report	Unown Report
+470	berry-pots	Berry Pots
+471	dowsing-machine	Dowsing Machine
+472	blue-card	Blue Card
+473	slowpoke-tail	Slowpoke Tail
+474	clear-bell	Clear Bell
+475	card-key	Card Key
+476	basement-key	Basement Key
+477	squirt-bottle	Squirt Bottle
+478	red-scale	Red Scale
+479	lost-item	Lost Item
+480	pass	Pass
+481	machine-part	Machine Part
+482	silver-wing	Silver Feather
+483	rainbow-wing	Rainbow Feather
+484	mystery-egg	Mystery Egg
+485	red-apricorn	Red Apricorn
+486	blue-apricorn	Blue Apricorn
+487	yellow-apricorn	Yellow Apricorn
+488	green-apricorn	Green Apricorn
+489	pink-apricorn	Pink Apricorn
+490	white-apricorn	White Apricorn
+491	black-apricorn	Black Apricorn
+492	fast-ball	Fast Ball
+493	level-ball	Level Ball
+494	lure-ball	Lure Ball
+495	heavy-ball	Heavy Ball
+496	love-ball	Love Ball
+497	friend-ball	Friend Ball
+498	moon-ball	Moon Ball
+499	sport-ball	Sport Ball
+500	park-ball	Park Ball
+501	photo-album	Photo Album
+502	gb-sounds	GB Sounds
+503	tidal-bell	Tidal Bell
+504	rage-candy-bar	Rage Candy Bar
+505	data-card-01	Data Card 01
+506	data-card-02	Data Card 02
+507	data-card-03	Data Card 03
+508	data-card-04	Data Card 04
+509	data-card-05	Data Card 05
+510	data-card-06	Data Card 06
+511	data-card-07	Data Card 07
+512	data-card-08	Data Card 08
+513	data-card-09	Data Card 09
+514	data-card-10	Data Card 10
+515	data-card-11	Data Card 11
+516	data-card-12	Data Card 12
+517	data-card-13	Data Card 13
+518	data-card-14	Data Card 14
+519	data-card-15	Data Card 15
+520	data-card-16	Data Card 16
+521	data-card-17	Data Card 17
+522	data-card-18	Data Card 18
+523	data-card-19	Data Card 19
+524	data-card-20	Data Card 20
+525	data-card-21	Data Card 21
+526	data-card-22	Data Card 22
+527	data-card-23	Data Card 23
+528	data-card-24	Data Card 24
+529	data-card-25	Data Card 25
+530	data-card-26	Data Card 26
+531	data-card-27	Data Card 27
+532	jade-orb	Jade Orb
+533	lock-capsule	Lock Capsule
+534	red-orb	Red Orb
+535	blue-orb	Blue Orb
+536	enigma-stone	Enigma Stone
+537	prism-scale	Prism Scale
+538	eviolite	Eviolite
+539	float-stone	Float Stone
+540	rocky-helmet	Rocky Helmet
+541	air-balloon	Air Balloon
+542	red-card	Red Card
+543	ring-target	Ring Target
+544	binding-band	Binding Band
+545	absorb-bulb	Absorb Bulb
+546	cell-battery	Cell Battery
+547	eject-button	Eject Button
+548	fire-gem	Fire Gem
+549	water-gem	Water Gem
+550	electric-gem	Electric Gem
+551	grass-gem	Grass Gem
+552	ice-gem	Ice Gem
+553	fighting-gem	Fighting Gem
+554	poison-gem	Poison Gem
+555	ground-gem	Ground Gem
+556	flying-gem	Flying Gem
+557	psychic-gem	Psychic Gem
+558	bug-gem	Bug Gem
+559	rock-gem	Rock Gem
+560	ghost-gem	Ghost Gem
+561	dragon-gem	Dragon Gem
+562	dark-gem	Dark Gem
+563	steel-gem	Steel Gem
+564	normal-gem	Normal Gem
+565	health-wing	Health Feather
+566	muscle-wing	Muscle Feather
+567	resist-wing	Resist Feather
+568	genius-wing	Genius Feather
+569	clever-wing	Clever Feather
+570	swift-wing	Swift Feather
+571	pretty-wing	Pretty Feather
+572	cover-fossil	Cover Fossil
+573	plume-fossil	Plume Fossil
+574	liberty-pass	Liberty Pass
+575	pass-orb	Pass Orb
+576	dream-ball	Dream Ball
+577	poke-toy	Poké Toy
+578	prop-case	Prop Case
+579	dragon-skull	Dragon Skull
+580	balm-mushroom	Balm Mushroom
+581	big-nugget	Big Nugget
+582	pearl-string	Pearl String
+583	comet-shard	Comet Shard
+584	relic-copper	Relic Copper
+585	relic-silver	Relic Silver
+586	relic-gold	Relic Gold
+587	relic-vase	Relic Vase
+588	relic-band	Relic Band
+589	relic-statue	Relic Statue
+590	relic-crown	Relic Crown
+591	casteliacone	Casteliacone
+592	dire-hit-2	Dire Hit 2
+593	x-speed-2	X Speed 2
+594	x-sp-atk-2	X Sp. Atk 2
+595	x-sp-def-2	X Sp. Def 2
+596	x-defense-2	X Defense 2
+597	x-attack-2	X Attack 2
+598	x-accuracy-2	X Accuracy 2
+599	x-speed-3	X Speed 3
+600	x-sp-atk-3	X Sp. Atk 3
+601	x-sp-def-3	X Sp. Def 3
+602	x-defense-3	X Defense 3
+603	x-attack-3	X Attack 3
+604	x-accuracy-3	X Accuracy 3
+605	x-speed-6	X Speed 6
+606	x-sp-atk-6	X Sp. Atk 6
+607	x-sp-def-6	X Sp. Def 6
+608	x-defense-6	X Defense 6
+609	x-attack-6	X Attack 6
+610	x-accuracy-6	X Accuracy 6
+611	ability-urge	Ability Urge
+612	item-drop	Item Drop
+613	item-urge	Item Urge
+614	reset-urge	Reset Urge
+615	dire-hit-3	Dire Hit 3
+616	light-stone	Light Stone
+617	dark-stone	Dark Stone
+618	tm-normal	TM93
+619	tm-normal	TM94
+620	tm-normal	TM95
+621	xtransceiver	Xtransceiver
+623	gram-1	Gram 1
+624	gram-2	Gram 2
+625	gram-3	Gram 3
+626	xtransceiver	Xtransceiver
+627	medal-box	Medal Box
+628	dna-splicers	DNA Splicers
+629	dna-splicers	DNA Splicers
+630	permit	Permit
+631	oval-charm	Oval Charm
+632	shiny-charm	Shiny Charm
+633	plasma-card	Plasma Card
+634	grubby-hanky	Grubby Hanky
+635	colress-machine	Colress Machine
+636	dropped-item	Dropped Item
+637	dropped-item	Dropped Item
+638	reveal-glass	Reveal Glass
+639	weakness-policy	Weakness Policy
+640	assault-vest	Assault Vest
+641	holo-caster	Holo Caster
+642	profs-letter	Prof’s Letter
+643	roller-skates	Roller Skates
+644	pixie-plate	Pixie Plate
+645	ability-capsule	Ability Capsule
+646	whipped-dream	Whipped Dream
+647	sachet	Sachet
+648	luminous-moss	Luminous Moss
+649	snowball	Snowball
+650	safety-goggles	Safety Goggles
+651	poke-flute	Poké Flute
+652	rich-mulch	Rich Mulch
+653	surprise-mulch	Surprise Mulch
+654	boost-mulch	Boost Mulch
+655	amaze-mulch	Amaze Mulch
+656	gengarite	Gengarite
+657	gardevoirite	Gardevoirite
+658	ampharosite	Ampharosite
+659	venusaurite	Venusaurite
+660	charizardite-x	Charizardite X
+661	blastoisinite	Blastoisinite
+662	mewtwonite-x	Mewtwonite X
+663	mewtwonite-y	Mewtwonite Y
+664	blazikenite	Blazikenite
+665	medichamite	Medichamite
+666	houndoominite	Houndoominite
+667	aggronite	Aggronite
+668	banettite	Banettite
+669	tyranitarite	Tyranitarite
+670	scizorite	Scizorite
+671	pinsirite	Pinsirite
+672	aerodactylite	Aerodactylite
+673	lucarionite	Lucarionite
+674	abomasite	Abomasite
+675	kangaskhanite	Kangaskhanite
+676	gyaradosite	Gyaradosite
+677	absolite	Absolite
+678	charizardite-y	Charizardite Y
+679	alakazite	Alakazite
+680	heracronite	Heracronite
+681	mawilite	Mawilite
+682	manectite	Manectite
+683	garchompite	Garchompite
+684	latiasite	Latiasite
+685	latiosite	Latiosite
+686	roseli-berry	Roseli Berry
+687	kee-berry	Kee Berry
+688	maranga-berry	Maranga Berry
+689	sprinklotad	Sprinklotad
+690	tm-normal	TM96
+691	tm-normal	TM97
+692	tm-normal	TM98
+693	tm-normal	TM99
+694	tm-normal	TM100
+695	power-plant-pass	Power Plant Pass
+696	mega-ring	Mega Ring
+697	intriguing-stone	Intriguing Stone
+698	common-stone	Common Stone
+699	discount-coupon	Discount Coupon
+700	elevator-key	Elevator Key
+701	tmv-pass	TMV Pass
+702	honor-of-kalos	Honor of Kalos
+703	adventure-guide	Adventure Guide
+704	strange-souvenir	Strange Souvenir
+705	lens-case	Lens Case
+706	makeup-bag	Makeup Bag
+707	travel-trunk	Travel Trunk
+708	lumiose-galette	Lumiose Galette
+709	shalour-sable	Shalour Sable
+710	jaw-fossil	Jaw Fossil
+711	sail-fossil	Sail Fossil
+712	looker-ticket	Looker Ticket
+713	mach-bike	Bike
+714	holo-caster	Holo Caster
+715	fairy-gem	Fairy Gem
+716	mega-charm	Mega Charm
+717	mega-glove	Mega Glove
+718	mach-bike	Mach Bike
+719	acro-bike	Acro Bike
+720	wailmer-pail	Wailmer Pail
+721	devon-parts	Devon Parts
+722	soot-sack	Soot Sack
+723	basement-key	Basement Key
+724	pokeblock-kit	Pokéblock Kit
+725	letter	Letter
+726	eon-ticket	Eon Ticket
+727	scanner	Scanner
+728	go-goggles	Go-Goggles
+729	meteorite	Meteorite
+730	key-to-room-1	Key to Room 1
+731	key-to-room-2	Key to Room 2
+732	key-to-room-4	Key to Room 4
+733	key-to-room-6	Key to Room 6
+734	storage-key	Storage Key
+735	devon-scope	Devon Scope
+736	ss-ticket	S.S. Ticket
+737	tm-normal	HM07
+738	devon-scuba-gear	Devon Scuba Gear
+739	contest-costume	Contest Costume
+740	contest-costume	Contest Costume
+741	magma-suit	Magma Suit
+742	aqua-suit	Aqua Suit
+743	pair-of-tickets	Pair of Tickets
+744	mega-bracelet	Mega Bracelet
+745	mega-pendant	Mega Pendant
+746	mega-glasses	Mega Glasses
+747	mega-anchor	Mega Anchor
+748	mega-stickpin	Mega Stickpin
+749	mega-tiara	Mega Tiara
+750	mega-anklet	Mega Anklet
+751	meteorite	Meteorite
+752	swampertite	Swampertite
+753	sceptilite	Sceptilite
+754	sablenite	Sablenite
+755	altarianite	Altarianite
+756	galladite	Galladite
+757	audinite	Audinite
+758	metagrossite	Metagrossite
+759	sharpedonite	Sharpedonite
+760	slowbronite	Slowbronite
+761	steelixite	Steelixite
+762	pidgeotite	Pidgeotite
+763	glalitite	Glalitite
+764	diancite	Diancite
+765	prison-bottle	Prison Bottle
+766	mega-cuff	Mega Cuff
+767	cameruptite	Cameruptite
+768	lopunnite	Lopunnite
+769	salamencite	Salamencite
+770	beedrillite	Beedrillite
+771	meteorite	Meteorite
+772	meteorite	Meteorite
+773	key-stone	Key Stone
+774	meteorite-shard	Meteorite Shard
+775	eon-flute	Eon Flute
+776	normalium-z--held	Normalium Z
+777	firium-z--held	Firium Z
+778	waterium-z--held	Waterium Z
+779	electrium-z--held	Electrium Z
+780	grassium-z--held	Grassium Z
+781	icium-z--held	Icium Z
+782	fightinium-z--held	Fightinium Z
+783	poisonium-z--held	Poisonium Z
+784	groundium-z--held	Groundium Z
+785	flyinium-z--held	Flyinium Z
+786	psychium-z--held	Psychium Z
+787	buginium-z--held	Buginium Z
+788	rockium-z--held	Rockium Z
+789	ghostium-z--held	Ghostium Z
+790	dragonium-z--held	Dragonium Z
+791	darkinium-z--held	Darkinium Z
+792	steelium-z--held	Steelium Z
+793	fairium-z--held	Fairium Z
+794	pikanium-z--held	Pikanium Z
+795	bottle-cap	Bottle Cap
+796	gold-bottle-cap	Gold Bottle Cap
+797	z-ring	Z-Ring
+798	decidium-z--held	Decidium Z
+799	incinium-z--held	Incinium Z
+800	primarium-z--held	Primarium Z
+801	tapunium-z--held	Tapunium Z
+802	marshadium-z--held	Marshadium Z
+803	aloraichium-z--held	Aloraichium Z
+804	snorlium-z--held	Snorlium Z
+805	eevium-z--held	Eevium Z
+806	mewnium-z--held	Mewnium Z
+807	normalium-z--held	Normalium Z
+808	firium-z--held	Firium Z
+809	waterium-z--held	Waterium Z
+810	electrium-z--held	Electrium Z
+811	grassium-z--held	Grassium Z
+812	icium-z--held	Icium Z
+813	fightinium-z--held	Fightinium Z
+814	poisonium-z--held	Poisonium Z
+815	groundium-z--held	Groundium Z
+816	flyinium-z--held	Flyinium Z
+817	psychium-z--held	Psychium Z
+818	buginium-z--held	Buginium Z
+819	rockium-z--held	Rockium Z
+820	ghostium-z--held	Ghostium Z
+821	dragonium-z--held	Dragonium Z
+822	darkinium-z--held	Darkinium Z
+823	steelium-z--held	Steelium Z
+824	fairium-z--held	Fairium Z
+825	pikanium-z--held	Pikanium Z
+826	decidium-z--held	Decidium Z
+827	incinium-z--held	Incinium Z
+828	primarium-z--held	Primarium Z
+829	tapunium-z--held	Tapunium Z
+830	marshadium-z--held	Marshadium Z
+831	aloraichium-z--held	Aloraichium Z
+832	snorlium-z--held	Snorlium Z
+833	eevium-z--held	Eevium Z
+834	mewnium-z--held	Mewnium Z
+835	pikashunium-z--held	Pikashunium Z
+836	pikashunium-z--held	Pikashunium Z
+841	forage-bag	Forage Bag
+842	fishing-rod	Fishing Rod
+843	professors-mask	Professor’s Mask
+844	festival-ticket	Festival Ticket
+845	sparkling-stone	Sparkling Stone
+846	adrenaline-orb	Adrenaline Orb
+847	zygarde-cube	Zygarde Cube
+849	ice-stone	Ice Stone
+850	ride-pager	Ride Pager
+851	beast-ball	Beast Ball
+852	big-malasada	Big Malasada
+853	red-nectar	Red Nectar
+854	yellow-nectar	Yellow Nectar
+855	pink-nectar	Pink Nectar
+856	purple-nectar	Purple Nectar
+857	sun-flute	Sun Flute
+858	moon-flute	Moon Flute
+860	enigmatic-card	Enigmatic Card
+861	silver-razz-berry	Silver Razz Berry
+862	golden-razz-berry	Golden Razz Berry
+863	silver-nanab-berry	Silver Nanab Berry
+864	golden-nanab-berry	Golden Nanab Berry
+865	silver-pinap-berry	Silver Pinap Berry
+866	golden-pinap-berry	Golden Pinap Berry
+872	secret-key	Secret Key
+873	ss-ticket	S.S. Ticket
+874	silph-scope	Silph Scope
+875	parcel	Parcel
+876	card-key	Card Key
+877	gold-teeth	Gold Teeth
+878	lift-key	Lift Key
+879	terrain-extender	Terrain Extender
+880	protective-pads	Protective Pads
+881	electric-seed	Electric Seed
+882	psychic-seed	Psychic Seed
+883	misty-seed	Misty Seed
+884	grassy-seed	Grassy Seed
+885	stretchy-spring	Stretchy Spring
+886	chalky-stone	Chalky Stone
+887	marble	Marble
+888	lone-earring	Lone Earring
+889	beach-glass	Beach Glass
+890	gold-leaf	Gold Leaf
+891	silver-leaf	Silver Leaf
+892	polished-mud-ball	Polished Mud Ball
+893	tropical-shell	Tropical Shell
+894	leaf-letter	Leaf Letter
+895	leaf-letter	Leaf Letter
+896	small-bouquet	Small Bouquet
+900	lure	Lure
+901	super-lure	Super Lure
+902	max-lure	Max Lure
+903	pewter-crunchies	Pewter Crunchies
+904	fighting-memory	Fighting Memory
+905	flying-memory	Flying Memory
+906	poison-memory	Poison Memory
+907	ground-memory	Ground Memory
+908	rock-memory	Rock Memory
+909	bug-memory	Bug Memory
+910	ghost-memory	Ghost Memory
+911	steel-memory	Steel Memory
+912	fire-memory	Fire Memory
+913	water-memory	Water Memory
+914	grass-memory	Grass Memory
+915	electric-memory	Electric Memory
+916	psychic-memory	Psychic Memory
+917	ice-memory	Ice Memory
+918	dragon-memory	Dragon Memory
+919	dark-memory	Dark Memory
+920	fairy-memory	Fairy Memory
+921	solganium-z--held	Solganium Z
+922	lunalium-z--held	Lunalium Z
+923	ultranecrozium-z--held	Ultranecrozium Z
+924	mimikium-z--held	Mimikium Z
+925	lycanium-z--held	Lycanium Z
+926	kommonium-z--held	Kommonium Z
+927	solganium-z--held	Solganium Z
+928	lunalium-z--held	Lunalium Z
+929	ultranecrozium-z--held	Ultranecrozium Z
+930	mimikium-z--held	Mimikium Z
+931	lycanium-z--held	Lycanium Z
+932	kommonium-z--held	Kommonium Z
+933	z-power-ring	Z-Power Ring
+934	pink-petal	Pink Petal
+935	orange-petal	Orange Petal
+936	blue-petal	Blue Petal
+937	red-petal	Red Petal
+938	green-petal	Green Petal
+939	yellow-petal	Yellow Petal
+940	purple-petal	Purple Petal
+941	rainbow-flower	Rainbow Flower
+942	surge-badge	Surge Badge
+943	n-solarizer	N-Solarizer
+944	n-lunarizer	N-Lunarizer
+945	n-solarizer	N-Solarizer
+946	n-lunarizer	N-Lunarizer
+947	ilimas-normalium-z--held	Ilima’s Normalium Z
+948	left-poke-ball	Left Poké Ball
+949	roto-hatch	Roto Hatch
+950	roto-bargain	Roto Bargain
+951	roto-prize-money	Roto Prize Money
+952	roto-exp-points	Roto Exp. Points
+953	roto-friendship	Roto Friendship
+954	roto-encounter	Roto Encounter
+955	roto-stealth	Roto Stealth
+956	roto-hp-restore	Roto HP Restore
+957	roto-pp-restore	Roto PP Restore
+958	roto-boost	Roto Boost
+959	roto-catch	Roto Catch
+960	health-candy	Health Candy
+961	mighty-candy	Mighty Candy
+962	tough-candy	Tough Candy
+963	smart-candy	Smart Candy
+964	courage-candy	Courage Candy
+965	quick-candy	Quick Candy
+966	health-candy-l	Health Candy L
+967	mighty-candy-l	Mighty Candy L
+968	tough-candy-l	Tough Candy L
+969	smart-candy-l	Smart Candy L
+970	courage-candy-l	Courage Candy L
+971	quick-candy-l	Quick Candy L
+972	health-candy-xl	Health Candy XL
+973	mighty-candy-xl	Mighty Candy XL
+974	tough-candy-xl	Tough Candy XL
+975	smart-candy-xl	Smart Candy XL
+976	courage-candy-xl	Courage Candy XL
+977	quick-candy-xl	Quick Candy XL
+978	bulbasaur-candy	Bulbasaur Candy
+979	charmander-candy	Charmander Candy
+980	squirtle-candy	Squirtle Candy
+981	caterpie-candy	Caterpie Candy
+982	weedle-candy	Weedle Candy
+983	pidgey-candy	Pidgey Candy
+984	rattata-candy	Rattata Candy
+985	spearow-candy	Spearow Candy
+986	ekans-candy	Ekans Candy
+987	pikachu-candy	Pikachu Candy
+988	sandshrew-candy	Sandshrew Candy
+989	nidoran-candy	Nidoran♀ Candy
+990	nidoran-candy	Nidoran♂ Candy
+991	clefairy-candy	Clefairy Candy
+992	vulpix-candy	Vulpix Candy
+993	jigglypuff-candy	Jigglypuff Candy
+994	zubat-candy	Zubat Candy
+995	oddish-candy	Oddish Candy
+996	paras-candy	Paras Candy
+997	venonat-candy	Venonat Candy
+998	diglett-candy	Diglett Candy
+999	meowth-candy	Meowth Candy
+1000	psyduck-candy	Psyduck Candy
+1001	mankey-candy	Mankey Candy
+1002	growlithe-candy	Growlithe Candy
+1003	poliwag-candy	Poliwag Candy
+1004	abra-candy	Abra Candy
+1005	machop-candy	Machop Candy
+1006	bellsprout-candy	Bellsprout Candy
+1007	tentacool-candy	Tentacool Candy
+1008	geodude-candy	Geodude Candy
+1009	ponyta-candy	Ponyta Candy
+1010	slowpoke-candy	Slowpoke Candy
+1011	magnemite-candy	Magnemite Candy
+1012	farfetchd-candy	Farfetch’d Candy
+1013	doduo-candy	Doduo Candy
+1014	seel-candy	Seel Candy
+1015	grimer-candy	Grimer Candy
+1016	shellder-candy	Shellder Candy
+1017	gastly-candy	Gastly Candy
+1018	onix-candy	Onix Candy
+1019	drowzee-candy	Drowzee Candy
+1020	krabby-candy	Krabby Candy
+1021	voltorb-candy	Voltorb Candy
+1022	exeggcute-candy	Exeggcute Candy
+1023	cubone-candy	Cubone Candy
+1024	hitmonlee-candy	Hitmonlee Candy
+1025	hitmonchan-candy	Hitmonchan Candy
+1026	lickitung-candy	Lickitung Candy
+1027	koffing-candy	Koffing Candy
+1028	rhyhorn-candy	Rhyhorn Candy
+1029	chansey-candy	Chansey Candy
+1030	tangela-candy	Tangela Candy
+1031	kangaskhan-candy	Kangaskhan Candy
+1032	horsea-candy	Horsea Candy
+1033	goldeen-candy	Goldeen Candy
+1034	staryu-candy	Staryu Candy
+1035	mr-mime-candy	Mr. Mime Candy
+1036	scyther-candy	Scyther Candy
+1037	jynx-candy	Jynx Candy
+1038	electabuzz-candy	Electabuzz Candy
+1039	pinsir-candy	Pinsir Candy
+1040	tauros-candy	Tauros Candy
+1041	magikarp-candy	Magikarp Candy
+1042	lapras-candy	Lapras Candy
+1043	ditto-candy	Ditto Candy
+1044	eevee-candy	Eevee Candy
+1045	porygon-candy	Porygon Candy
+1046	omanyte-candy	Omanyte Candy
+1047	kabuto-candy	Kabuto Candy
+1048	aerodactyl-candy	Aerodactyl Candy
+1049	snorlax-candy	Snorlax Candy
+1050	articuno-candy	Articuno Candy
+1051	zapdos-candy	Zapdos Candy
+1052	moltres-candy	Moltres Candy
+1053	dratini-candy	Dratini Candy
+1054	mewtwo-candy	Mewtwo Candy
+1055	mew-candy	Mew Candy
+1056	meltan-candy	Meltan Candy
+1057	magmar-candy	Magmar Candy
+1074	endorsement	Endorsement
+1075	pokemon-box-link	Pokémon Box Link
+1076	wishing-star	Wishing Star
+1077	dynamax-band	Dynamax Band
+1080	fishing-rod	Fishing Rod
+1081	rotom-bike	Rotom Bike
+1084	sausages	Sausages
+1085	bobs-food-tin	Bob’s Food Tin
+1086	bachs-food-tin	Bach’s Food Tin
+1087	tin-of-beans	Tin of Beans
+1088	bread	Bread
+1089	pasta	Pasta
+1090	mixed-mushrooms	Mixed Mushrooms
+1091	smoke-poke-tail	Smoke-Poke Tail
+1092	large-leek	Large Leek
+1093	fancy-apple	Fancy Apple
+1094	brittle-bones	Brittle Bones
+1095	pack-of-potatoes	Pack of Potatoes
+1096	pungent-root	Pungent Root
+1097	salad-mix	Salad Mix
+1098	fried-food	Fried Food
+1099	boiled-egg	Boiled Egg
+1100	camping-gear	Camping Gear
+1103	rusted-sword	Rusted Sword
+1104	rusted-shield	Rusted Shield
+1105	fossilized-bird	Fossilized Bird
+1106	fossilized-fish	Fossilized Fish
+1107	fossilized-drake	Fossilized Drake
+1108	fossilized-dino	Fossilized Dino
+1109	strawberry-sweet	Strawberry Sweet
+1110	love-sweet	Love Sweet
+1111	berry-sweet	Berry Sweet
+1112	clover-sweet	Clover Sweet
+1113	flower-sweet	Flower Sweet
+1114	star-sweet	Star Sweet
+1115	ribbon-sweet	Ribbon Sweet
+1116	sweet-apple	Sweet Apple
+1117	tart-apple	Tart Apple
+1118	throat-spray	Throat Spray
+1119	eject-pack	Eject Pack
+1120	heavy-duty-boots	Heavy-Duty Boots
+1121	blunder-policy	Blunder Policy
+1122	room-service	Room Service
+1123	utility-umbrella	Utility Umbrella
+1124	exp-candy-xs	Exp. Candy XS
+1125	exp-candy-s	Exp. Candy S
+1126	exp-candy-m	Exp. Candy M
+1127	exp-candy-l	Exp. Candy L
+1128	exp-candy-xl	Exp. Candy XL
+1129	dynamax-candy	Dynamax Candy
+1130	tr00	TR00
+1131	tr01	TR01
+1132	tr02	TR02
+1133	tr03	TR03
+1134	tr04	TR04
+1135	tr05	TR05
+1136	tr06	TR06
+1137	tr07	TR07
+1138	tr08	TR08
+1139	tr09	TR09
+1140	tr10	TR10
+1141	tr11	TR11
+1142	tr12	TR12
+1143	tr13	TR13
+1144	tr14	TR14
+1145	tr15	TR15
+1146	tr16	TR16
+1147	tr17	TR17
+1148	tr18	TR18
+1149	tr19	TR19
+1150	tr20	TR20
+1151	tr21	TR21
+1152	tr22	TR22
+1153	tr23	TR23
+1154	tr24	TR24
+1155	tr25	TR25
+1156	tr26	TR26
+1157	tr27	TR27
+1158	tr28	TR28
+1159	tr29	TR29
+1160	tr30	TR30
+1161	tr31	TR31
+1162	tr32	TR32
+1163	tr33	TR33
+1164	tr34	TR34
+1165	tr35	TR35
+1166	tr36	TR36
+1167	tr37	TR37
+1168	tr38	TR38
+1169	tr39	TR39
+1170	tr40	TR40
+1171	tr41	TR41
+1172	tr42	TR42
+1173	tr43	TR43
+1174	tr44	TR44
+1175	tr45	TR45
+1176	tr46	TR46
+1177	tr47	TR47
+1178	tr48	TR48
+1179	tr49	TR49
+1180	tr50	TR50
+1181	tr51	TR51
+1182	tr52	TR52
+1183	tr53	TR53
+1184	tr54	TR54
+1185	tr55	TR55
+1186	tr56	TR56
+1187	tr57	TR57
+1188	tr58	TR58
+1189	tr59	TR59
+1190	tr60	TR60
+1191	tr61	TR61
+1192	tr62	TR62
+1193	tr63	TR63
+1194	tr64	TR64
+1195	tr65	TR65
+1196	tr66	TR66
+1197	tr67	TR67
+1198	tr68	TR68
+1199	tr69	TR69
+1200	tr70	TR70
+1201	tr71	TR71
+1202	tr72	TR72
+1203	tr73	TR73
+1204	tr74	TR74
+1205	tr75	TR75
+1206	tr76	TR76
+1207	tr77	TR77
+1208	tr78	TR78
+1209	tr79	TR79
+1210	tr80	TR80
+1211	tr81	TR81
+1212	tr82	TR82
+1213	tr83	TR83
+1214	tr84	TR84
+1215	tr85	TR85
+1216	tr86	TR86
+1217	tr87	TR87
+1218	tr88	TR88
+1219	tr89	TR89
+1220	tr90	TR90
+1221	tr91	TR91
+1222	tr92	TR92
+1223	tr93	TR93
+1224	tr94	TR94
+1225	tr95	TR95
+1226	tr96	TR96
+1227	tr97	TR97
+1228	tr98	TR98
+1229	tr99	TR99
+1230	tm-normal	TM00
+1231	lonely-mint	Lonely Mint
+1232	adamant-mint	Adamant Mint
+1233	naughty-mint	Naughty Mint
+1234	brave-mint	Brave Mint
+1235	bold-mint	Bold Mint
+1236	impish-mint	Impish Mint
+1237	lax-mint	Lax Mint
+1238	relaxed-mint	Relaxed Mint
+1239	modest-mint	Modest Mint
+1240	mild-mint	Mild Mint
+1241	rash-mint	Rash Mint
+1242	quiet-mint	Quiet Mint
+1243	calm-mint	Calm Mint
+1244	gentle-mint	Gentle Mint
+1245	careful-mint	Careful Mint
+1246	sassy-mint	Sassy Mint
+1247	timid-mint	Timid Mint
+1248	hasty-mint	Hasty Mint
+1249	jolly-mint	Jolly Mint
+1250	naive-mint	Naive Mint
+1251	serious-mint	Serious Mint
+1252	wishing-piece	Wishing Piece
+1253	cracked-pot	Cracked Pot
+1254	chipped-pot	Chipped Pot
+1255	hi-tech-earbuds	Hi-tech Earbuds
+1256	fruit-bunch	Fruit Bunch
+1257	moomoo-cheese	Moomoo Cheese
+1258	spice-mix	Spice Mix
+1259	fresh-cream	Fresh Cream
+1260	packaged-curry	Packaged Curry
+1261	coconut-milk	Coconut Milk
+1262	instant-noodles	Instant Noodles
+1263	precooked-burger	Precooked Burger
+1264	gigantamix	Gigantamix
+1265	wishing-chip	Wishing Chip
+1266	rotom-bike	Rotom Bike
+1267	catching-charm	Catching Charm
+1269	old-letter	Old Letter
+1270	band-autograph	Band Autograph
+1271	sonias-book	Sonia’s Book
+1278	rotom-catalog	Rotom Catalog
+1279	and458	★And458
+1280	and15	★And15
+1281	and337	★And337
+1282	and603	★And603
+1283	and390	★And390
+1284	sgr6879	★Sgr6879
+1285	sgr6859	★Sgr6859
+1286	sgr6913	★Sgr6913
+1287	sgr7348	★Sgr7348
+1288	sgr7121	★Sgr7121
+1289	sgr6746	★Sgr6746
+1290	sgr7194	★Sgr7194
+1291	sgr7337	★Sgr7337
+1292	sgr7343	★Sgr7343
+1293	sgr6812	★Sgr6812
+1294	sgr7116	★Sgr7116
+1295	sgr7264	★Sgr7264
+1296	sgr7597	★Sgr7597
+1297	del7882	★Del7882
+1298	del7906	★Del7906
+1299	del7852	★Del7852
+1300	psc596	★Psc596
+1301	psc361	★Psc361
+1302	psc510	★Psc510
+1303	psc437	★Psc437
+1304	psc8773	★Psc8773
+1305	lep1865	★Lep1865
+1306	lep1829	★Lep1829
+1307	boo5340	★Boo5340
+1308	boo5506	★Boo5506
+1309	boo5435	★Boo5435
+1310	boo5602	★Boo5602
+1311	boo5733	★Boo5733
+1312	boo5235	★Boo5235
+1313	boo5351	★Boo5351
+1314	hya3748	★Hya3748
+1315	hya3903	★Hya3903
+1316	hya3418	★Hya3418
+1317	hya3482	★Hya3482
+1318	hya3845	★Hya3845
+1319	eri1084	★Eri1084
+1320	eri472	★Eri472
+1321	eri1666	★Eri1666
+1322	eri897	★Eri897
+1323	eri1231	★Eri1231
+1324	eri874	★Eri874
+1325	eri1298	★Eri1298
+1326	eri1325	★Eri1325
+1327	eri984	★Eri984
+1328	eri1464	★Eri1464
+1329	eri1393	★Eri1393
+1330	eri850	★Eri850
+1331	tau1409	★Tau1409
+1332	tau1457	★Tau1457
+1333	tau1165	★Tau1165
+1334	tau1791	★Tau1791
+1335	tau1910	★Tau1910
+1336	tau1346	★Tau1346
+1337	tau1373	★Tau1373
+1338	tau1412	★Tau1412
+1339	cma2491	★CMa2491
+1340	cma2693	★CMa2693
+1341	cma2294	★CMa2294
+1342	cma2827	★CMa2827
+1343	cma2282	★CMa2282
+1344	cma2618	★CMa2618
+1345	cma2657	★CMa2657
+1346	cma2646	★CMa2646
+1347	uma4905	★UMa4905
+1348	uma4301	★UMa4301
+1349	uma5191	★UMa5191
+1350	uma5054	★UMa5054
+1351	uma4295	★UMa4295
+1352	uma4660	★UMa4660
+1353	uma4554	★UMa4554
+1354	uma4069	★UMa4069
+1355	uma3569	★UMa3569
+1356	uma3323	★UMa3323
+1357	uma4033	★UMa4033
+1358	uma4377	★UMa4377
+1359	uma4375	★UMa4375
+1360	uma4518	★UMa4518
+1361	uma3594	★UMa3594
+1362	vir5056	★Vir5056
+1363	vir4825	★Vir4825
+1364	vir4932	★Vir4932
+1365	vir4540	★Vir4540
+1366	vir4689	★Vir4689
+1367	vir5338	★Vir5338
+1368	vir4910	★Vir4910
+1369	vir5315	★Vir5315
+1370	vir5359	★Vir5359
+1371	vir5409	★Vir5409
+1372	vir5107	★Vir5107
+1373	ari617	★Ari617
+1374	ari553	★Ari553
+1375	ari546	★Ari546
+1376	ari951	★Ari951
+1377	ori1713	★Ori1713
+1378	ori2061	★Ori2061
+1379	ori1790	★Ori1790
+1380	ori1903	★Ori1903
+1381	ori1948	★Ori1948
+1382	ori2004	★Ori2004
+1383	ori1852	★Ori1852
+1384	ori1879	★Ori1879
+1385	ori1899	★Ori1899
+1386	ori1543	★Ori1543
+1387	cas21	★Cas21
+1388	cas168	★Cas168
+1389	cas403	★Cas403
+1390	cas153	★Cas153
+1391	cas542	★Cas542
+1392	cas219	★Cas219
+1393	cas265	★Cas265
+1394	cnc3572	★Cnc3572
+1395	cnc3208	★Cnc3208
+1396	cnc3461	★Cnc3461
+1397	cnc3449	★Cnc3449
+1398	cnc3429	★Cnc3429
+1399	cnc3627	★Cnc3627
+1400	cnc3268	★Cnc3268
+1401	cnc3249	★Cnc3249
+1402	com4968	★Com4968
+1403	crv4757	★Crv4757
+1404	crv4623	★Crv4623
+1405	crv4662	★Crv4662
+1406	crv4786	★Crv4786
+1407	aur1708	★Aur1708
+1408	aur2088	★Aur2088
+1409	aur1605	★Aur1605
+1410	aur2095	★Aur2095
+1411	aur1577	★Aur1577
+1412	aur1641	★Aur1641
+1413	aur1612	★Aur1612
+1414	pav7790	★Pav7790
+1415	cet911	★Cet911
+1416	cet681	★Cet681
+1417	cet188	★Cet188
+1418	cet539	★Cet539
+1419	cet804	★Cet804
+1420	cep8974	★Cep8974
+1421	cep8162	★Cep8162
+1422	cep8238	★Cep8238
+1423	cep8417	★Cep8417
+1424	cen5267	★Cen5267
+1425	cen5288	★Cen5288
+1426	cen551	★Cen551
+1427	cen5459	★Cen5459
+1428	cen5460	★Cen5460
+1429	cmi2943	★CMi2943
+1430	cmi2845	★CMi2845
+1431	equ8131	★Equ8131
+1432	vul7405	★Vul7405
+1433	umi424	★UMi424
+1434	umi5563	★UMi5563
+1435	umi5735	★UMi5735
+1436	umi6789	★UMi6789
+1437	crt4287	★Crt4287
+1438	lyr7001	★Lyr7001
+1439	lyr7178	★Lyr7178
+1440	lyr7106	★Lyr7106
+1441	lyr7298	★Lyr7298
+1442	ara6585	★Ara6585
+1443	sco6134	★Sco6134
+1444	sco6527	★Sco6527
+1445	sco6553	★Sco6553
+1446	sco5953	★Sco5953
+1447	sco5984	★Sco5984
+1448	sco6508	★Sco6508
+1449	sco6084	★Sco6084
+1450	sco5944	★Sco5944
+1451	sco6630	★Sco6630
+1452	sco6027	★Sco6027
+1453	sco6247	★Sco6247
+1454	sco6252	★Sco6252
+1455	sco5928	★Sco5928
+1456	sco6241	★Sco6241
+1457	sco6165	★Sco6165
+1458	tri544	★Tri544
+1459	leo3982	★Leo3982
+1460	leo4534	★Leo4534
+1461	leo4357	★Leo4357
+1462	leo4057	★Leo4057
+1463	leo4359	★Leo4359
+1464	leo4031	★Leo4031
+1465	leo3852	★Leo3852
+1466	leo3905	★Leo3905
+1467	leo3773	★Leo3773
+1468	gru8425	★Gru8425
+1469	gru8636	★Gru8636
+1470	gru8353	★Gru8353
+1471	lib5685	★Lib5685
+1472	lib5531	★Lib5531
+1473	lib5787	★Lib5787
+1474	lib5603	★Lib5603
+1475	pup3165	★Pup3165
+1476	pup3185	★Pup3185
+1477	pup3045	★Pup3045
+1478	cyg7924	★Cyg7924
+1479	cyg7417	★Cyg7417
+1480	cyg7796	★Cyg7796
+1481	cyg8301	★Cyg8301
+1482	cyg7949	★Cyg7949
+1483	cyg7528	★Cyg7528
+1484	oct7228	★Oct7228
+1485	col1956	★Col1956
+1486	col2040	★Col2040
+1487	col2177	★Col2177
+1488	gem2990	★Gem2990
+1489	gem2891	★Gem2891
+1490	gem2421	★Gem2421
+1491	gem2473	★Gem2473
+1492	gem2216	★Gem2216
+1493	gem2777	★Gem2777
+1494	gem2650	★Gem2650
+1495	gem2286	★Gem2286
+1496	gem2484	★Gem2484
+1497	gem2930	★Gem2930
+1498	peg8775	★Peg8775
+1499	peg8781	★Peg8781
+1500	peg39	★Peg39
+1501	peg8308	★Peg8308
+1502	peg8650	★Peg8650
+1503	peg8634	★Peg8634
+1504	peg8684	★Peg8684
+1505	peg8450	★Peg8450
+1506	peg8880	★Peg8880
+1507	peg8905	★Peg8905
+1508	oph6556	★Oph6556
+1509	oph6378	★Oph6378
+1510	oph6603	★Oph6603
+1511	oph6149	★Oph6149
+1512	oph6056	★Oph6056
+1513	oph6075	★Oph6075
+1514	ser5854	★Ser5854
+1515	ser7141	★Ser7141
+1516	ser5879	★Ser5879
+1517	her6406	★Her6406
+1518	her6148	★Her6148
+1519	her6410	★Her6410
+1520	her6526	★Her6526
+1521	her6117	★Her6117
+1522	her6008	★Her6008
+1523	per936	★Per936
+1524	per1017	★Per1017
+1525	per1131	★Per1131
+1526	per1228	★Per1228
+1527	per834	★Per834
+1528	per941	★Per941
+1529	phe99	★Phe99
+1530	phe338	★Phe338
+1531	vel3634	★Vel3634
+1532	vel3485	★Vel3485
+1533	vel3734	★Vel3734
+1534	aqr8232	★Aqr8232
+1535	aqr8414	★Aqr8414
+1536	aqr8709	★Aqr8709
+1537	aqr8518	★Aqr8518
+1538	aqr7950	★Aqr7950
+1539	aqr8499	★Aqr8499
+1540	aqr8610	★Aqr8610
+1541	aqr8264	★Aqr8264
+1542	cru4853	★Cru4853
+1543	cru4730	★Cru4730
+1544	cru4763	★Cru4763
+1545	cru4700	★Cru4700
+1546	cru4656	★Cru4656
+1547	psa8728	★PsA8728
+1548	tra6217	★TrA6217
+1549	cap7776	★Cap7776
+1550	cap7754	★Cap7754
+1551	cap8278	★Cap8278
+1552	cap8322	★Cap8322
+1553	cap7773	★Cap7773
+1554	sge7479	★Sge7479
+1555	car2326	★Car2326
+1556	car3685	★Car3685
+1557	car3307	★Car3307
+1558	car3699	★Car3699
+1559	dra5744	★Dra5744
+1560	dra5291	★Dra5291
+1561	dra6705	★Dra6705
+1562	dra6536	★Dra6536
+1563	dra7310	★Dra7310
+1564	dra6688	★Dra6688
+1565	dra4434	★Dra4434
+1566	dra6370	★Dra6370
+1567	dra7462	★Dra7462
+1568	dra6396	★Dra6396
+1569	dra6132	★Dra6132
+1570	dra6636	★Dra6636
+1571	cvn4915	★CVn4915
+1572	cvn4785	★CVn4785
+1573	cvn4846	★CVn4846
+1574	aql7595	★Aql7595
+1575	aql7557	★Aql7557
+1576	aql7525	★Aql7525
+1577	aql7602	★Aql7602
+1578	aql7235	★Aql7235
+1579	max-honey	Max Honey
+1580	max-mushrooms	Max Mushrooms
+1581	galarica-twig	Galarica Twig
+1582	galarica-cuff	Galarica Cuff
+1583	style-card	Style Card
+1584	armor-pass	Armor Pass
+1585	rotom-bike	Rotom Bike
+1586	rotom-bike	Rotom Bike
+1587	exp-charm	Exp. Charm
+1588	armorite-ore	Armorite Ore
+1589	mark-charm	Mark Charm
+1590	reins-of-unity	Reins of Unity
+1591	reins-of-unity	Reins of Unity
+1592	galarica-wreath	Galarica Wreath
+1593	legendary-clue-1	Legendary Clue 1
+1594	legendary-clue-2	Legendary Clue 2
+1595	legendary-clue-3	Legendary Clue 3
+1596	legendary-clue	Legendary Clue?
+1597	crown-pass	Crown Pass
+1598	wooden-crown	Wooden Crown
+1599	radiant-petal	Radiant Petal
+1600	white-mane-hair	White Mane Hair
+1601	black-mane-hair	Black Mane Hair
+1602	iceroot-carrot	Iceroot Carrot
+1603	shaderoot-carrot	Shaderoot Carrot
+1604	dynite-ore	Dynite Ore
+1605	carrot-seeds	Carrot Seeds
+1606	ability-patch	Ability Patch
+1607	reins-of-unity	Reins of Unity
+1608	time-balm	Time Balm
+1609	space-balm	Space Balm
+1610	mysterious-balm	Mysterious Balm
+1611	linking-cord	Linking Cord
+1612	hometown-muffin	Hometown Muffin
+1613	apricorn	Apricorn
+1614	jubilife-muffin	Jubilife Muffin
+1615	aux-powerguard	Aux Powerguard
+1616	dire-hit	Dire Hit
+1617	choice-dumpling	Choice Dumpling
+1618	twice-spiced-radish	Twice-Spiced Radish
+1619	swap-snack	Swap Snack
+1620	caster-fern	Caster Fern
+1621	seed-of-mastery	Seed of Mastery
+1622	poke-ball	Poké Ball
+1624	eternal-ice	Eternal Ice
+1625	uxies-claw	Uxie’s Claw
+1626	azelfs-fang	Azelf’s Fang
+1627	mesprits-plume	Mesprit’s Plume
+1628	tumblestone	Tumblestone
+1629	celestica-flute	Celestica Flute
+1630	remedy	Remedy
+1631	fine-remedy	Fine Remedy
+1632	dazzling-honey	Dazzling Honey
+1633	hearty-grains	Hearty Grains
+1634	plump-beans	Plump Beans
+1635	springy-mushroom	Springy Mushroom
+1636	crunchy-salt	Crunchy Salt
+1637	wood	Wood
+1638	kings-leaf	King’s Leaf
+1639	marsh-balm	Marsh Balm
+1640	poke-ball	Poké Ball
+1641	great-ball	Great Ball
+1642	ultra-ball	Ultra Ball
+1643	feather-ball	Feather Ball
+1644	pokeshi-doll	Pokéshi Doll
+1646	smoke-bomb	Smoke Bomb
+1647	scatter-bang	Scatter Bang
+1648	sticky-glob	Sticky Glob
+1649	star-piece	Star Piece
+1650	mushroom-cake	Mushroom Cake
+1651	bugwort	Bugwort
+1652	honey-cake	Honey Cake
+1653	grain-cake	Grain Cake
+1654	bean-cake	Bean Cake
+1655	salt-cake	Salt Cake
+1656	potion	Potion
+1657	super-potion	Super Potion
+1658	hyper-potion	Hyper Potion
+1659	max-potion	Max Potion
+1660	full-restore	Full Restore
+1661	remedy	Remedy
+1662	fine-remedy	Fine Remedy
+1663	superb-remedy	Superb Remedy
+1664	old-gateau	Old Gateau
+1665	jubilife-muffin	Jubilife Muffin
+1666	full-heal	Full Heal
+1667	revive	Revive
+1668	max-revive	Max Revive
+1669	max-ether	Max Ether
+1670	max-elixir	Max Elixir
+1671	stealth-spray	Stealth Spray
+1673	aux-power	Aux Power
+1674	aux-guard	Aux Guard
+1675	dire-hit	Dire Hit
+1676	aux-evasion	Aux Evasion
+1677	aux-powerguard	Aux Powerguard
+1678	forest-balm	Forest Balm
+1679	iron-chunk	Iron Chunk
+1681	black-tumblestone	Black Tumblestone
+1682	sky-tumblestone	Sky Tumblestone
+1684	ball-of-mud	Ball of Mud
+1686	pop-pod	Pop Pod
+1687	sootfoot-root	Sootfoot Root
+1688	spoiled-apricorn	Spoiled Apricorn
+1689	snowball	Snowball
+1690	sticky-glob	Sticky Glob
+1691	black-augurite	Black Augurite
+1692	peat-block	Peat Block
+1693	stealth-spray	Stealth Spray
+1694	medicinal-leek	Medicinal Leek
+1695	vivichoke	Vivichoke
+1696	pep-up-plant	Pep-Up Plant
+1699	tempting-charm-b	Tempting Charm B
+1700	tempting-charm-p	Tempting Charm P
+1701	swordcap	Swordcap
+1702	iron-barktongue	Iron Barktongue
+1703	doppel-bonnets	Doppel Bonnets
+1704	direshroom	Direshroom
+1705	sand-radish	Sand Radish
+1706	tempting-charm-t	Tempting Charm T
+1707	tempting-charm-y	Tempting Charm Y
+1708	candy-truffle	Candy Truffle
+1709	cake-lure-base	Cake-Lure Base
+1710	poke-ball	Poké Ball
+1711	great-ball	Great Ball
+1712	ultra-ball	Ultra Ball
+1713	feather-ball	Feather Ball
+1716	scatter-bang	Scatter Bang
+1717	smoke-bomb	Smoke Bomb
+1720	pokeshi-doll	Pokéshi Doll
+1721	volcano-balm	Volcano Balm
+1722	mountain-balm	Mountain Balm
+1723	snow-balm	Snow Balm
+1724	honey-cake	Honey Cake
+1725	grain-cake	Grain Cake
+1726	bean-cake	Bean Cake
+1727	mushroom-cake	Mushroom Cake
+1728	salt-cake	Salt Cake
+1729	swap-snack	Swap Snack
+1730	choice-dumpling	Choice Dumpling
+1731	twice-spiced-radish	Twice-Spiced Radish
+1732	survival-charm-r	Survival Charm R
+1733	survival-charm-b	Survival Charm B
+1734	survival-charm-p	Survival Charm P
+1735	survival-charm-t	Survival Charm T
+1736	survival-charm-y	Survival Charm Y
+1737	torn-journal	Torn Journal
+1738	warding-charm-r	Warding Charm R
+1739	warding-charm-b	Warding Charm B
+1740	warding-charm-p	Warding Charm P
+1741	warding-charm-t	Warding Charm T
+1742	warding-charm-y	Warding Charm Y
+1743	wall-fragment	Wall Fragment
+1744	basculegion-food	Basculegion Food
+1745	old-journal	Old Journal
+1746	wing-ball	Wing Ball
+1747	jet-ball	Jet Ball
+1748	heavy-ball	Heavy Ball
+1749	leaden-ball	Leaden Ball
+1750	gigaton-ball	Gigaton Ball
+1751	wing-ball	Wing Ball
+1752	jet-ball	Jet Ball
+1753	heavy-ball	Heavy Ball
+1754	hopo-berry	Hopo Berry
+1755	superb-remedy	Superb Remedy
+1756	aux-power	Aux Power
+1757	aux-guard	Aux Guard
+1758	aux-evasion	Aux Evasion
+1759	grit-dust	Grit Dust
+1760	grit-gravel	Grit Gravel
+1761	grit-pebble	Grit Pebble
+1762	grit-rock	Grit Rock
+1763	secret-medicine	Secret Medicine
+1764	tempting-charm-r	Tempting Charm R
+1765	lost-satchel	Lost Satchel
+1766	lost-satchel	Lost Satchel
+1767	lost-satchel	Lost Satchel
+1768	lost-satchel	Lost Satchel
+1769	lost-satchel	Lost Satchel
+1771	origin-ball	Origin Ball
+1776	origin-ore	Origin Ore
+1777	adamant-crystal	Adamant Crystal
+1778	lustrous-globe	Lustrous Globe
+1779	griseous-core	Griseous Core
+1780	blank-plate	Blank Plate
+1782	crafting-kit	Crafting Kit
+1783	leaden-ball	Leaden Ball
+1784	gigaton-ball	Gigaton Ball
+1785	strange-ball	Strange Ball
+1786	pokedex	Pokédex
+1787	old-verse-1	Old Verse 1
+1788	old-verse-2	Old Verse 2
+1789	old-verse-3	Old Verse 3
+1790	old-verse-4	Old Verse 4
+1792	old-verse-5	Old Verse 5
+1793	old-verse-6	Old Verse 6
+1794	old-verse-7	Old Verse 7
+1795	old-verse-8	Old Verse 8
+1796	old-verse-9	Old Verse 9
+1797	old-verse-10	Old Verse 10
+1798	old-verse-11	Old Verse 11
+1799	old-verse-12	Old Verse 12
+1800	old-verse-13	Old Verse 13
+1801	old-verse-14	Old Verse 14
+1802	old-verse-15	Old Verse 15
+1803	old-verse-16	Old Verse 16
+1804	old-verse-17	Old Verse 17
+1805	old-verse-18	Old Verse 18
+1806	old-verse-19	Old Verse 19
+1807	old-verse-20	Old Verse 20
+1808	mysterious-shard-s	Mysterious Shard S
+1809	mysterious-shard-l	Mysterious Shard L
+1810	digger-drill	Digger Drill
+1811	kanto-slate	Kanto Slate
+1812	johto-slate	Johto Slate
+1813	soul-slate	Soul Slate
+1814	rainbow-slate	Rainbow Slate
+1815	squall-slate	Squall Slate
+1816	oceanic-slate	Oceanic Slate
+1817	tectonic-slate	Tectonic Slate
+1818	stratospheric-slate	Stratospheric Slate
+1819	genome-slate	Genome Slate
+1820	discovery-slate	Discovery Slate
+1821	distortion-slate	Distortion Slate
+1822	ds-sounds	DS Sounds
+1828	legend-plate	Legend Plate
+1829	rotom-phone	Rotom Phone
+1830	sandwich	Sandwich
+1831	koraidons-poke-ball	Koraidon’s Poké Ball
+1832	miraidons-poke-ball	Miraidon’s Poké Ball
+1833	tera-orb	Tera Orb
+1834	scarlet-book	Scarlet Book
+1835	violet-book	Violet Book
+1836	kofus-wallet	Kofu’s Wallet
+1842	tiny-bamboo-shoot	Tiny Bamboo Shoot
+1843	big-bamboo-shoot	Big Bamboo Shoot
+1857	scroll-of-darkness	Scroll of Darkness
+1858	scroll-of-waters	Scroll of Waters
+1861	malicious-armor	Malicious Armor
+1862	normal-tera-shard	Normal Tera Shard
+1863	fire-tera-shard	Fire Tera Shard
+1864	water-tera-shard	Water Tera Shard
+1865	electric-tera-shard	Electric Tera Shard
+1866	grass-tera-shard	Grass Tera Shard
+1867	ice-tera-shard	Ice Tera Shard
+1868	fighting-tera-shard	Fighting Tera Shard
+1869	poison-tera-shard	Poison Tera Shard
+1870	ground-tera-shard	Ground Tera Shard
+1871	flying-tera-shard	Flying Tera Shard
+1872	psychic-tera-shard	Psychic Tera Shard
+1873	bug-tera-shard	Bug Tera Shard
+1874	rock-tera-shard	Rock Tera Shard
+1875	ghost-tera-shard	Ghost Tera Shard
+1876	dragon-tera-shard	Dragon Tera Shard
+1877	dark-tera-shard	Dark Tera Shard
+1878	steel-tera-shard	Steel Tera Shard
+1879	fairy-tera-shard	Fairy Tera Shard
+1880	booster-energy	Booster Energy
+1881	ability-shield	Ability Shield
+1882	clear-amulet	Clear Amulet
+1883	mirror-herb	Mirror Herb
+1884	punching-glove	Punching Glove
+1885	covert-cloak	Covert Cloak
+1886	loaded-dice	Loaded Dice
+1888	baguette	Baguette
+1889	mayonnaise	Mayonnaise
+1890	ketchup	Ketchup
+1891	mustard	Mustard
+1892	butter	Butter
+1893	peanut-butter	Peanut Butter
+1894	chili-sauce	Chili Sauce
+1895	salt	Salt
+1896	pepper	Pepper
+1897	yogurt	Yogurt
+1898	whipped-cream	Whipped Cream
+1899	cream-cheese	Cream Cheese
+1900	jam	Jam
+1901	marmalade	Marmalade
+1902	olive-oil	Olive Oil
+1903	vinegar	Vinegar
+1904	sweet-herba-mystica	Sweet Herba Mystica
+1905	salty-herba-mystica	Salty Herba Mystica
+1906	sour-herba-mystica	Sour Herba Mystica
+1907	bitter-herba-mystica	Bitter Herba Mystica
+1908	spicy-herba-mystica	Spicy Herba Mystica
+1909	lettuce	Lettuce
+1910	tomato	Tomato
+1911	cherry-tomatoes	Cherry Tomatoes
+1912	cucumber	Cucumber
+1913	pickle	Pickle
+1914	onion	Onion
+1915	red-onion	Red Onion
+1916	green-bell-pepper	Green Bell Pepper
+1917	red-bell-pepper	Red Bell Pepper
+1918	yellow-bell-pepper	Yellow Bell Pepper
+1919	avocado	Avocado
+1920	bacon	Bacon
+1921	ham	Ham
+1922	prosciutto	Prosciutto
+1923	chorizo	Chorizo
+1924	herbed-sausage	Herbed Sausage
+1925	hamburger	Hamburger
+1926	klawf-stick	Klawf Stick
+1927	smoked-fillet	Smoked Fillet
+1928	fried-fillet	Fried Fillet
+1929	egg	Egg
+1930	potato-tortilla	Potato Tortilla
+1931	tofu	Tofu
+1932	rice	Rice
+1933	noodles	Noodles
+1934	potato-salad	Potato Salad
+1935	cheese	Cheese
+1936	banana	Banana
+1937	strawberry	Strawberry
+1938	apple	Apple
+1939	kiwi	Kiwi
+1940	pineapple	Pineapple
+1941	jalapeno	Jalapeño
+1942	horseradish	Horseradish
+1943	curry-powder	Curry Powder
+1944	wasabi	Wasabi
+1945	watercress	Watercress
+1946	basil	Basil
+1956	venonat-fang	Venonat Fang
+1957	diglett-dirt	Diglett Dirt
+1958	meowth-fur	Meowth Fur
+1959	psyduck-down	Psyduck Down
+1960	mankey-fur	Mankey Fur
+1961	growlithe-fur	Growlithe Fur
+1962	slowpoke-claw	Slowpoke Claw
+1963	magnemite-screw	Magnemite Screw
+1964	grimer-toxin	Grimer Toxin
+1965	shellder-pearl	Shellder Pearl
+1966	gastly-gas	Gastly Gas
+1967	drowzee-fur	Drowzee Fur
+1968	voltorb-sparks	Voltorb Sparks
+1969	scyther-claw	Scyther Claw
+1970	tauros-hair	Tauros Hair
+1971	magikarp-scales	Magikarp Scales
+1972	ditto-goo	Ditto Goo
+1973	eevee-fur	Eevee Fur
+1974	dratini-scales	Dratini Scales
+1975	pichu-fur	Pichu Fur
+1976	igglybuff-fluff	Igglybuff Fluff
+1977	mareep-wool	Mareep Wool
+1978	hoppip-leaf	Hoppip Leaf
+1979	sunkern-leaf	Sunkern Leaf
+1980	murkrow-bauble	Murkrow Bauble
+1981	misdreavus-tears	Misdreavus Tears
+1982	girafarig-fur	Girafarig Fur
+1983	pineco-husk	Pineco Husk
+1984	dunsparce-scales	Dunsparce Scales
+1985	qwilfish-spines	Qwilfish Spines
+1986	heracross-claw	Heracross Claw
+1987	sneasel-claw	Sneasel Claw
+1988	teddiursa-claw	Teddiursa Claw
+1989	delibird-parcel	Delibird Parcel
+1990	houndour-fang	Houndour Fang
+1991	phanpy-nail	Phanpy Nail
+1992	stantler-hair	Stantler Hair
+1993	larvitar-claw	Larvitar Claw
+1994	wingull-feather	Wingull Feather
+1995	ralts-dust	Ralts Dust
+1996	surskit-syrup	Surskit Syrup
+1997	shroomish-spores	Shroomish Spores
+1998	slakoth-fur	Slakoth Fur
+1999	makuhita-sweat	Makuhita Sweat
+2000	azurill-fur	Azurill Fur
+2001	sableye-gem	Sableye Gem
+2002	meditite-sweat	Meditite Sweat
+2003	gulpin-mucus	Gulpin Mucus
+2004	numel-lava	Numel Lava
+2005	torkoal-coal	Torkoal Coal
+2006	spoink-pearl	Spoink Pearl
+2007	cacnea-needle	Cacnea Needle
+2008	swablu-fluff	Swablu Fluff
+2009	zangoose-claw	Zangoose Claw
+2010	seviper-fang	Seviper Fang
+2011	barboach-slime	Barboach Slime
+2012	shuppet-scrap	Shuppet Scrap
+2013	tropius-leaf	Tropius Leaf
+2014	snorunt-fur	Snorunt Fur
+2015	luvdisc-scales	Luvdisc Scales
+2016	bagon-scales	Bagon Scales
+2017	starly-feather	Starly Feather
+2018	kricketot-shell	Kricketot Shell
+2019	shinx-fang	Shinx Fang
+2020	combee-honey	Combee Honey
+2021	pachirisu-fur	Pachirisu Fur
+2022	buizel-fur	Buizel Fur
+2023	shellos-mucus	Shellos Mucus
+2024	drifloon-gas	Drifloon Gas
+2025	stunky-fur	Stunky Fur
+2026	bronzor-fragment	Bronzor Fragment
+2027	bonsly-tears	Bonsly Tears
+2028	happiny-dust	Happiny Dust
+2029	spiritomb-fragment	Spiritomb Fragment
+2030	gible-scales	Gible Scales
+2031	riolu-fur	Riolu Fur
+2032	hippopotas-sand	Hippopotas Sand
+2033	croagunk-poison	Croagunk Poison
+2034	finneon-scales	Finneon Scales
+2035	snover-berries	Snover Berries
+2036	rotom-sparks	Rotom Sparks
+2037	petilil-leaf	Petilil Leaf
+2038	basculin-fang	Basculin Fang
+2039	sandile-claw	Sandile Claw
+2040	zorua-fur	Zorua Fur
+2041	gothita-eyelash	Gothita Eyelash
+2042	deerling-hair	Deerling Hair
+2043	foongus-spores	Foongus Spores
+2044	alomomola-mucus	Alomomola Mucus
+2045	tynamo-slime	Tynamo Slime
+2046	axew-scales	Axew Scales
+2047	cubchoo-fur	Cubchoo Fur
+2048	cryogonal-ice	Cryogonal Ice
+2049	pawniard-blade	Pawniard Blade
+2050	rufflet-feather	Rufflet Feather
+2051	deino-scales	Deino Scales
+2052	larvesta-fuzz	Larvesta Fuzz
+2053	fletchling-feather	Fletchling Feather
+2054	scatterbug-powder	Scatterbug Powder
+2055	litleo-tuft	Litleo Tuft
+2056	flabebe-pollen	Flabébé Pollen
+2057	skiddo-leaf	Skiddo Leaf
+2058	skrelp-kelp	Skrelp Kelp
+2059	clauncher-claw	Clauncher Claw
+2060	hawlucha-down	Hawlucha Down
+2061	dedenne-fur	Dedenne Fur
+2062	goomy-goo	Goomy Goo
+2063	klefki-key	Klefki Key
+2064	bergmite-ice	Bergmite Ice
+2065	noibat-fur	Noibat Fur
+2066	yungoos-fur	Yungoos Fur
+2067	crabrawler-shell	Crabrawler Shell
+2068	oricorio-feather	Oricorio Feather
+2069	rockruff-rock	Rockruff Rock
+2070	mareanie-spike	Mareanie Spike
+2071	mudbray-mud	Mudbray Mud
+2072	fomantis-leaf	Fomantis Leaf
+2073	salandit-gas	Salandit Gas
+2074	bounsweet-sweat	Bounsweet Sweat
+2075	oranguru-fur	Oranguru Fur
+2076	passimian-fur	Passimian Fur
+2077	sandygast-sand	Sandygast Sand
+2078	komala-claw	Komala Claw
+2079	mimikyu-scrap	Mimikyu Scrap
+2080	bruxish-tooth	Bruxish Tooth
+2081	chewtle-claw	Chewtle Claw
+2082	skwovet-fur	Skwovet Fur
+2083	arrokuda-scales	Arrokuda Scales
+2084	rookidee-feather	Rookidee Feather
+2085	toxel-sparks	Toxel Sparks
+2086	falinks-sweat	Falinks Sweat
+2087	cufant-tarnish	Cufant Tarnish
+2088	rolycoly-coal	Rolycoly Coal
+2089	silicobra-sand	Silicobra Sand
+2090	indeedee-fur	Indeedee Fur
+2091	pincurchin-spines	Pincurchin Spines
+2092	snom-thread	Snom Thread
+2093	impidimp-hair	Impidimp Hair
+2094	applin-juice	Applin Juice
+2095	sinistea-chip	Sinistea Chip
+2096	hatenna-dust	Hatenna Dust
+2097	stonjourner-stone	Stonjourner Stone
+2098	eiscue-down	Eiscue Down
+2099	dreepy-powder	Dreepy Powder
+2103	lechonk-hair	Lechonk Hair
+2104	tarountula-thread	Tarountula Thread
+2105	nymble-claw	Nymble Claw
+2106	rellor-mud	Rellor Mud
+2107	greavard-wax	Greavard Wax
+2108	flittle-down	Flittle Down
+2109	wiglett-sand	Wiglett Sand
+2110	dondozo-whisker	Dondozo Whisker
+2111	veluza-fillet	Veluza Fillet
+2112	finizen-mucus	Finizen Mucus
+2113	smoliv-oil	Smoliv Oil
+2114	capsakid-seed	Capsakid Seed
+2115	tadbulb-mucus	Tadbulb Mucus
+2116	varoom-fume	Varoom Fume
+2117	orthworm-tarnish	Orthworm Tarnish
+2118	tandemaus-fur	Tandemaus Fur
+2119	cetoddle-grease	Cetoddle Grease
+2120	frigibax-scales	Frigibax Scales
+2121	tatsugiri-scales	Tatsugiri Scales
+2122	cyclizar-scales	Cyclizar Scales
+2123	pawmi-fur	Pawmi Fur
+2126	wattrel-feather	Wattrel Feather
+2127	bombirdier-feather	Bombirdier Feather
+2128	squawkabilly-feather	Squawkabilly Feather
+2129	flamigo-down	Flamigo Down
+2130	klawf-claw	Klawf Claw
+2131	nacli-salt	Nacli Salt
+2132	glimmet-crystal	Glimmet Crystal
+2133	shroodle-ink	Shroodle Ink
+2134	fidough-fur	Fidough Fur
+2135	maschiff-fang	Maschiff Fang
+2136	bramblin-twig	Bramblin Twig
+2137	gimmighoul-coin	Gimmighoul Coin
+2156	tinkatink-hair	Tinkatink Hair
+2157	charcadet-soot	Charcadet Soot
+2158	toedscool-flaps	Toedscool Flaps
+2159	wooper-slime	Wooper Slime
+2160	tm-normal	TM100
+2161	tm-normal	TM101
+2162	tm-normal	TM102
+2163	tm-normal	TM103
+2164	tm-normal	TM104
+2165	tm-normal	TM105
+2166	tm-normal	TM106
+2167	tm-normal	TM107
+2168	tm-normal	TM108
+2169	tm-normal	TM109
+2170	tm-normal	TM110
+2171	tm-normal	TM111
+2172	tm-normal	TM112
+2173	tm-normal	TM113
+2174	tm-normal	TM114
+2175	tm-normal	TM115
+2176	tm-normal	TM116
+2177	tm-normal	TM117
+2178	tm-normal	TM118
+2179	tm-normal	TM119
+2180	tm-normal	TM120
+2181	tm-normal	TM121
+2182	tm-normal	TM122
+2183	tm-normal	TM123
+2184	tm-normal	TM124
+2185	tm-normal	TM125
+2186	tm-normal	TM126
+2187	tm-normal	TM127
+2188	tm-normal	TM128
+2189	tm-normal	TM129
+2190	tm-normal	TM130
+2191	tm-normal	TM131
+2192	tm-normal	TM132
+2193	tm-normal	TM133
+2194	tm-normal	TM134
+2195	tm-normal	TM135
+2196	tm-normal	TM136
+2197	tm-normal	TM137
+2198	tm-normal	TM138
+2199	tm-normal	TM139
+2200	tm-normal	TM140
+2201	tm-normal	TM141
+2202	tm-normal	TM142
+2203	tm-normal	TM143
+2204	tm-normal	TM144
+2205	tm-normal	TM145
+2206	tm-normal	TM146
+2207	tm-normal	TM147
+2208	tm-normal	TM148
+2209	tm-normal	TM149
+2210	tm-normal	TM150
+2211	tm-normal	TM151
+2212	tm-normal	TM152
+2213	tm-normal	TM153
+2214	tm-normal	TM154
+2215	tm-normal	TM155
+2216	tm-normal	TM156
+2217	tm-normal	TM157
+2218	tm-normal	TM158
+2219	tm-normal	TM159
+2220	tm-normal	TM160
+2221	tm-normal	TM161
+2222	tm-normal	TM162
+2223	tm-normal	TM163
+2224	tm-normal	TM164
+2225	tm-normal	TM165
+2226	tm-normal	TM166
+2227	tm-normal	TM167
+2228	tm-normal	TM168
+2229	tm-normal	TM169
+2230	tm-normal	TM170
+2231	tm-normal	TM171
+2232	tm-normal	TM172
+2233	tm-normal	TM173
+2234	tm-normal	TM174
+2235	tm-normal	TM175
+2236	tm-normal	TM176
+2237	tm-normal	TM177
+2238	tm-normal	TM178
+2239	tm-normal	TM179
+2240	tm-normal	TM180
+2241	tm-normal	TM181
+2242	tm-normal	TM182
+2243	tm-normal	TM183
+2244	tm-normal	TM184
+2245	tm-normal	TM185
+2246	tm-normal	TM186
+2247	tm-normal	TM187
+2248	tm-normal	TM188
+2249	tm-normal	TM189
+2250	tm-normal	TM190
+2251	tm-normal	TM191
+2252	tm-normal	TM192
+2253	tm-normal	TM193
+2254	tm-normal	TM194
+2255	tm-normal	TM195
+2256	tm-normal	TM196
+2257	tm-normal	TM197
+2258	tm-normal	TM198
+2259	tm-normal	TM199
+2260	tm-normal	TM200
+2261	tm-normal	TM201
+2262	tm-normal	TM202
+2263	tm-normal	TM203
+2264	tm-normal	TM204
+2265	tm-normal	TM205
+2266	tm-normal	TM206
+2267	tm-normal	TM207
+2268	tm-normal	TM208
+2269	tm-normal	TM209
+2270	tm-normal	TM210
+2271	tm-normal	TM211
+2272	tm-normal	TM212
+2273	tm-normal	TM213
+2274	tm-normal	TM214
+2275	tm-normal	TM215
+2276	tm-normal	TM216
+2277	tm-normal	TM217
+2278	tm-normal	TM218
+2279	tm-normal	TM219
+2280	tm-normal	TM220
+2281	tm-normal	TM221
+2282	tm-normal	TM222
+2283	tm-normal	TM223
+2284	tm-normal	TM224
+2285	tm-normal	TM225
+2286	tm-normal	TM226
+2287	tm-normal	TM227
+2288	tm-normal	TM228
+2289	tm-normal	TM229
+2311	picnic-set	Picnic Set
+2313	academy-bottle	Academy Bottle
+2314	academy-bottle	Academy Bottle
+2315	polka-dot-bottle	Polka-Dot Bottle
+2316	striped-bottle	Striped Bottle
+2317	diamond-bottle	Diamond Bottle
+2318	academy-cup	Academy Cup
+2319	academy-cup	Academy Cup
+2320	striped-cup	Striped Cup
+2321	polka-dot-cup	Polka-Dot Cup
+2322	flower-pattern-cup	Flower Pattern Cup
+2323	academy-tablecloth	Academy Tablecloth
+2324	academy-tablecloth	Academy Tablecloth
+2325	whimsical-tablecloth	Whimsical Tablecloth
+2326	leafy-tablecloth	Leafy Tablecloth
+2327	spooky-tablecloth	Spooky Tablecloth
+2329	academy-ball	Academy Ball
+2330	academy-ball	Academy Ball
+2331	marill-ball	Marill Ball
+2332	yarn-ball	Yarn Ball
+2333	cyber-ball	Cyber Ball
+2334	gold-pick	Gold Pick
+2335	silver-pick	Silver Pick
+2336	red-flag-pick	Red-Flag Pick
+2337	blue-flag-pick	Blue-Flag Pick
+2338	pika-pika-pick	Pika-Pika Pick
+2339	winking-pika-pick	Winking Pika Pick
+2340	vee-vee-pick	Vee-Vee Pick
+2341	smiling-vee-pick	Smiling Vee Pick
+2342	blue-poke-ball-pick	Blue Poké Ball Pick
+2344	auspicious-armor	Auspicious Armor
+2345	leaders-crest	Leader’s Crest
+2348	pink-bottle	Pink Bottle
+2349	blue-bottle	Blue Bottle
+2350	yellow-bottle	Yellow Bottle
+2351	steel-bottle	Steel Bottle
+2352	steel-bottle	Steel Bottle
+2353	steel-bottle	Steel Bottle
+2354	silver-bottle	Silver Bottle
+2355	barred-cup	Barred Cup
+2356	diamond-pattern-cup	Diamond Pattern Cup
+2357	fire-pattern-cup	Fire Pattern Cup
+2358	pink-cup	Pink Cup
+2359	blue-cup	Blue Cup
+2360	yellow-cup	Yellow Cup
+2361	pikachu-cup	Pikachu Cup
+2362	eevee-cup	Eevee Cup
+2363	slowpoke-cup	Slowpoke Cup
+2364	silver-cup	Silver Cup
+2365	exercise-ball	Exercise Ball
+2366	plaid-tablecloth	Plaid Tablecloth
+2367	plaid-tablecloth	Plaid Tablecloth
+2368	plaid-tablecloth	Plaid Tablecloth
+2369	b-w-grass-tablecloth	B&W Grass Tablecloth
+2370	battle-tablecloth	Battle Tablecloth
+2371	monstrous-tablecloth	Monstrous Tablecloth
+2372	striped-tablecloth	Striped Tablecloth
+2373	diamond-tablecloth	Diamond Tablecloth
+2374	polka-dot-tablecloth	Polka-Dot Tablecloth
+2375	lilac-tablecloth	Lilac Tablecloth
+2376	mint-tablecloth	Mint Tablecloth
+2377	peach-tablecloth	Peach Tablecloth
+2378	yellow-tablecloth	Yellow Tablecloth
+2379	blue-tablecloth	Blue Tablecloth
+2380	pink-tablecloth	Pink Tablecloth
+2381	gold-bottle	Gold Bottle
+2382	bronze-bottle	Bronze Bottle
+2383	gold-cup	Gold Cup
+2384	bronze-cup	Bronze Cup
+2385	green-poke-ball-pick	Green Poké Ball Pick
+2386	red-poke-ball-pick	Red Poké Ball Pick
+2387	party-sparkler-pick	Party Sparkler Pick
+2388	heroic-sword-pick	Heroic Sword Pick
+2389	magical-star-pick	Magical Star Pick
+2390	magical-heart-pick	Magical Heart Pick
+2391	parasol-pick	Parasol Pick
+2392	blue-sky-flower-pick	Blue-Sky Flower Pick
+2393	sunset-flower-pick	Sunset Flower Pick
+2394	sunrise-flower-pick	Sunrise Flower Pick
+2395	blue-dish	Blue Dish
+2396	green-dish	Green Dish
+2397	orange-dish	Orange Dish
+2398	red-dish	Red Dish
+2399	white-dish	White Dish
+2400	yellow-dish	Yellow Dish
+2401	fairy-feather	Fairy Feather
+2402	syrupy-apple	Syrupy Apple
+2403	unremarkable-teacup	Unremarkable Teacup
+2404	masterpiece-teacup	Masterpiece Teacup
+2405	teal-mask	Teal Mask
+2406	cornerstone-mask	Cornerstone Mask
+2407	wellspring-mask	Wellspring Mask
+2408	hearthflame-mask	Hearthflame Mask
+2409	teal-style-card	Teal Style Card
+2410	crystal-cluster	Crystal Cluster
+2411	health-mochi	Health Mochi
+2412	muscle-mochi	Muscle Mochi
+2413	resist-mochi	Resist Mochi
+2414	genius-mochi	Genius Mochi
+2415	clever-mochi	Clever Mochi
+2416	swift-mochi	Swift Mochi
+2417	simple-chairs	Simple Chairs
+2418	academy-chairs	Academy Chairs
+2419	academy-chairs	Academy Chairs
+2420	whimsical-chairs	Whimsical Chairs
+2421	leafy-chairs	Leafy Chairs
+2422	spooky-chairs	Spooky Chairs
+2423	plaid-chairs	Plaid Chairs
+2424	plaid-chairs	Plaid Chairs
+2425	plaid-chairs	Plaid Chairs
+2426	b-w-grass-chairs	B&W Grass Chairs
+2427	battle-chairs	Battle Chairs
+2428	monstrous-chairs	Monstrous Chairs
+2429	striped-chairs	Striped Chairs
+2430	diamond-chairs	Diamond Chairs
+2431	polka-dot-chairs	Polka-Dot Chairs
+2432	lilac-chairs	Lilac Chairs
+2433	mint-chairs	Mint Chairs
+2434	peach-chairs	Peach Chairs
+2435	yellow-chairs	Yellow Chairs
+2436	blue-chairs	Blue Chairs
+2437	pink-chairs	Pink Chairs
+2438	ekans-fang	Ekans Fang
+2439	sandshrew-claw	Sandshrew Claw
+2440	cleffa-fur	Cleffa Fur
+2441	vulpix-fur	Vulpix Fur
+2442	poliwag-slime	Poliwag Slime
+2443	bellsprout-vine	Bellsprout Vine
+2444	geodude-fragment	Geodude Fragment
+2445	koffing-gas	Koffing Gas
+2446	munchlax-fang	Munchlax Fang
+2447	sentret-fur	Sentret Fur
+2448	hoothoot-feather	Hoothoot Feather
+2449	spinarak-thread	Spinarak Thread
+2450	aipom-hair	Aipom Hair
+2451	yanma-spike	Yanma Spike
+2452	gligar-fang	Gligar Fang
+2453	slugma-lava	Slugma Lava
+2454	swinub-hair	Swinub Hair
+2455	poochyena-fang	Poochyena Fang
+2456	lotad-leaf	Lotad Leaf
+2457	seedot-stem	Seedot Stem
+2458	nosepass-fragment	Nosepass Fragment
+2459	volbeat-fluid	Volbeat Fluid
+2460	illumise-fluid	Illumise Fluid
+2461	corphish-shell	Corphish Shell
+2462	feebas-scales	Feebas Scales
+2463	duskull-fragment	Duskull Fragment
+2464	chingling-fragment	Chingling Fragment
+2465	timburr-sweat	Timburr Sweat
+2466	sewaddle-leaf	Sewaddle Leaf
+2467	ducklett-feather	Ducklett Feather
+2468	litwick-soot	Litwick Soot
+2469	mienfoo-claw	Mienfoo Claw
+2470	vullaby-feather	Vullaby Feather
+2471	carbink-jewel	Carbink Jewel
+2472	phantump-twig	Phantump Twig
+2473	grubbin-thread	Grubbin Thread
+2474	cutiefly-powder	Cutiefly Powder
+2475	jangmo-o-scales	Jangmo-o Scales
+2476	cramorant-down	Cramorant Down
+2477	morpeko-snack	Morpeko Snack
+2478	poltchageist-powder	Poltchageist Powder
+2479	fresh-start-mochi	Fresh-Start Mochi
+2480	roto-stick	Roto-Stick
+2481	glimmering-charm	Glimmering Charm
+2482	metal-alloy	Metal Alloy
+2483	indigo-style-card	Indigo Style Card
+2484	oddish-leaf	Oddish Leaf
+2485	tentacool-stinger	Tentacool Stinger
+2486	doduo-down	Doduo Down
+2487	seel-fur	Seel Fur
+2488	exeggcute-shell	Exeggcute Shell
+2489	tyrogue-sweat	Tyrogue Sweat
+2490	rhyhorn-fang	Rhyhorn Fang
+2491	horsea-ink	Horsea Ink
+2492	elekid-fur	Elekid Fur
+2493	magby-hair	Magby Hair
+2494	lapras-teardrop	Lapras Teardrop
+2495	porygon-fragment	Porygon Fragment
+2496	chinchou-sparks	Chinchou Sparks
+2497	snubbull-hair	Snubbull Hair
+2498	skarmory-feather	Skarmory Feather
+2499	smeargle-paint	Smeargle Paint
+2500	plusle-fur	Plusle Fur
+2501	minun-fur	Minun Fur
+2502	trapinch-shell	Trapinch Shell
+2503	beldum-claw	Beldum Claw
+2504	cranidos-spike	Cranidos Spike
+2505	shieldon-claw	Shieldon Claw
+2506	blitzle-mane-hair	Blitzle Mane Hair
+2507	drilbur-claw	Drilbur Claw
+2508	cottonee-fluff	Cottonee Fluff
+2509	scraggy-sweat	Scraggy Sweat
+2510	minccino-fur	Minccino Fur
+2511	solosis-gel	Solosis Gel
+2512	joltik-thread	Joltik Thread
+2513	golett-shard	Golett Shard
+2514	espurr-fur	Espurr Fur
+2515	inkay-ink	Inkay Ink
+2516	pikipek-feather	Pikipek Feather
+2517	dewpider-thread	Dewpider Thread
+2518	comfey-flower	Comfey Flower
+2519	minior-shell	Minior Shell
+2520	milcery-cream	Milcery Cream
+2521	duraludon-tarnish	Duraludon Tarnish
+2522	articuno-treat	Articuno Treat
+2523	zapdos-treat	Zapdos Treat
+2524	moltres-treat	Moltres Treat
+2525	raikou-treat	Raikou Treat
+2526	entei-treat	Entei Treat
+2527	suicune-treat	Suicune Treat
+2528	lugia-treat	Lugia Treat
+2529	ho-oh-treat	Ho-Oh Treat
+2530	latias-treat	Latias Treat
+2531	latios-treat	Latios Treat
+2532	kyogre-treat	Kyogre Treat
+2533	groudon-treat	Groudon Treat
+2534	rayquaza-treat	Rayquaza Treat
+2535	cobalion-treat	Cobalion Treat
+2536	terrakion-treat	Terrakion Treat
+2537	virizion-treat	Virizion Treat
+2538	reshiram-treat	Reshiram Treat
+2539	zekrom-treat	Zekrom Treat
+2540	kyurem-treat	Kyurem Treat
+2541	solgaleo-treat	Solgaleo Treat
+2542	lunala-treat	Lunala Treat
+2543	necrozma-treat	Necrozma Treat
+2544	kubfu-treat	Kubfu Treat
+2545	glastrier-treat	Glastrier Treat
+2546	spectrier-treat	Spectrier Treat
+2547	indigo-disk	Indigo Disk
+2548	fiery-pick	Fiery Pick
+2549	stellar-tera-shard	Stellar Tera Shard
+2550	mythical-pecha-berry	Mythical Pecha Berry
+2551	blueberry-tablecloth	Blueberry Tablecloth
+2552	blueberry-chairs	Blueberry Chairs
+2553	synchro-machine	Synchro Machine
+2554	meteorite	Meteorite
+2555	scarlet-book	Scarlet Book
+2556	violet-book	Violet Book
+2557	briars-book	Briar’s Book
+2558	seed-of-mastery	Seed of Mastery
+2559	clefablite	Clefablite
+2560	victreebelite	Victreebelite
+2561	starminite	Starminite
+2562	dragoninite	Dragoninite
+2563	meganiumite	Meganiumite
+2564	feraligite	Feraligite
+2565	skarmorite	Skarmorite
+2566	froslassite	Froslassite
+2567	heatranite	Heatranite
+2568	darkranite	Darkranite
+2569	emboarite	Emboarite
+2570	excadrite	Excadrite
+2571	scolipite	Scolipite
+2572	scraftinite	Scraftinite
+2573	eelektrossite	Eelektrossite
+2574	chandelurite	Chandelurite
+2575	chesnaughtite	Chesnaughtite
+2576	delphoxite	Delphoxite
+2577	greninjite	Greninjite
+2578	pyroarite	Pyroarite
+2579	floettite	Floettite
+2580	malamarite	Malamarite
+2581	barbaracite	Barbaracite
+2582	dragalgite	Dragalgite
+2583	hawluchanite	Hawluchanite
+2584	zygardite	Zygardite
+2585	drampanite	Drampanite
+2586	zeraorite	Zeraorite
+2587	falinksite	Falinksite
+2588	key-to-room-202	Key to Room 202
+2589	super-lumiose-galette	Super Lumiose Galette
+2590	lab-key-card-a	Lab Key Card A
+2591	lab-key-card-b	Lab Key Card B
+2592	lab-key-card-c	Lab Key Card C
+2595	pebble	Pebble
+2596	cherished-ring	Cherished Ring
+2597	autographed-plush	Autographed Plush
+2598	tasty-trash	Tasty Trash
+2599	revitalizing-twig	Revitalizing Twig
+2600	lidas-things	Lida’s Things
+2601	lumiosian-butter	Lumiosian Butter
+2602	nice-butter	Nice Butter
+2603	great-butter	Great Butter
+2604	amazing-butter	Amazing Butter
+2605	supreme-butter	Supreme Butter
+2606	hyperspace-butter	Hyperspace Butter
+2607	hoennian-salt	Hoennian Salt
+2608	epice-noire	Épice Noire
+2609	arboliva-oil	Arboliva Oil
+2610	popping-candy	Popping Candy
+2611	important-letter	Important Letter
+2612	cherished-ring	Cherished Ring
+2613	dirty-scarf	Dirty Scarf
+2618	mega-shard	Mega Shard
+2619	colorful-screw	Colorful Screw
+2620	red-canari-plush	Red Canari Plush
+2621	red-canari-plush	Red Canari Plush
+2622	red-canari-plush	Red Canari Plush
+2623	gold-canari-plush	Gold Canari Plush
+2624	gold-canari-plush	Gold Canari Plush
+2625	gold-canari-plush	Gold Canari Plush
+2626	pink-canari-plush	Pink Canari Plush
+2627	pink-canari-plush	Pink Canari Plush
+2628	pink-canari-plush	Pink Canari Plush
+2629	green-canari-plush	Green Canari Plush
+2630	green-canari-plush	Green Canari Plush
+2631	green-canari-plush	Green Canari Plush
+2632	blue-canari-plush	Blue Canari Plush
+2633	blue-canari-plush	Blue Canari Plush
+2634	blue-canari-plush	Blue Canari Plush
+2635	raichunite-x	Raichunite X
+2636	raichunite-y	Raichunite Y
+2637	chimechite	Chimechite
+2638	absolite-z	Absolite Z
+2639	staraptite	Staraptite
+2640	garchompite-z	Garchompite Z
+2641	lucarionite-z	Lucarionite Z
+2642	golurkite	Golurkite
+2643	meowsticite	Meowsticite
+2644	crabominite	Crabominite
+2645	golisopite	Golisopite
+2646	magearnite	Magearnite
+2647	scovillainite	Scovillainite
+2648	baxcalibrite	Baxcalibrite
+2649	tatsugirinite	Tatsugirinite
+2650	glimmoranite	Glimmoranite
+2651	hyper-cheri-berry	Hyper Cheri Berry
+2652	hyper-chesto-berry	Hyper Chesto Berry
+2653	hyper-pecha-berry	Hyper Pecha Berry
+2654	hyper-rawst-berry	Hyper Rawst Berry
+2655	hyper-aspear-berry	Hyper Aspear Berry
+2656	hyper-oran-berry	Hyper Oran Berry
+2657	hyper-persim-berry	Hyper Persim Berry
+2658	hyper-lum-berry	Hyper Lum Berry
+2659	hyper-sitrus-berry	Hyper Sitrus Berry
+2660	hyper-pomeg-berry	Hyper Pomeg Berry
+2661	hyper-kelpsy-berry	Hyper Kelpsy Berry
+2662	hyper-qualot-berry	Hyper Qualot Berry
+2663	hyper-hondew-berry	Hyper Hondew Berry
+2664	hyper-grepa-berry	Hyper Grepa Berry
+2665	hyper-tamato-berry	Hyper Tamato Berry
+2666	hyper-occa-berry	Hyper Occa Berry
+2667	hyper-passho-berry	Hyper Passho Berry
+2668	hyper-wacan-berry	Hyper Wacan Berry
+2669	hyper-rindo-berry	Hyper Rindo Berry
+2670	hyper-yache-berry	Hyper Yache Berry
+2671	hyper-chople-berry	Hyper Chople Berry
+2672	hyper-kebia-berry	Hyper Kebia Berry
+2673	hyper-shuca-berry	Hyper Shuca Berry
+2674	hyper-coba-berry	Hyper Coba Berry
+2675	hyper-payapa-berry	Hyper Payapa Berry
+2676	hyper-tanga-berry	Hyper Tanga Berry
+2677	hyper-charti-berry	Hyper Charti Berry
+2678	hyper-kasib-berry	Hyper Kasib Berry
+2679	hyper-haban-berry	Hyper Haban Berry
+2680	hyper-colbur-berry	Hyper Colbur Berry
+2681	hyper-babiri-berry	Hyper Babiri Berry
+2682	hyper-chilan-berry	Hyper Chilan Berry
+2683	hyper-roseli-berry	Hyper Roseli Berry
+2684	canari-bread	Canari Bread
