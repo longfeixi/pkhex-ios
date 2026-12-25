@@ -33,17 +33,23 @@ public static class Names
 	// mapping is built per save: the TM pouch's legal item list is in
 	// machine order, and PKHeX.Core's MachineMoves tables give the move
 	// taught at each position. Cached per (save type, version).
-	private static readonly Dictionary<string, Dictionary<int, string>> TmNameCache = new();
+	private static readonly Dictionary<string, (Dictionary<int, string> Names, Dictionary<int, ushort> Moves)> TmNameCache = new();
 
 	public static string ItemDisplayName(SaveFile? sav, int item)
 	{
 		if (sav is null || item <= 0)
 			return Item(item);
-		var map = TmNames(sav);
+		var map = TmNames(sav).Names;
 		return map.TryGetValue(item, out var name) ? name : Item(item);
 	}
 
-	private static Dictionary<int, string> TmNames(SaveFile sav)
+	/// <summary>Move a TM/HM/TR item teaches in this save's game, or 0
+	/// if the item is not a machine. Used by the held-item picker to
+	/// list only machines whose move the current Pokémon can learn.</summary>
+	public static ushort TmMove(SaveFile? sav, int item)
+		=> sav is not null && item > 0 && TmNames(sav).Moves.TryGetValue(item, out var move) ? move : (ushort)0;
+
+	private static (Dictionary<int, string> Names, Dictionary<int, ushort> Moves) TmNames(SaveFile sav)
 	{
 		string key = $"{sav.GetType().Name}|{sav.Version}";
 		lock (TmNameCache)
@@ -52,6 +58,7 @@ public static class Names
 				return cached;
 		}
 		var map = new Dictionary<int, string>();
+		var moveMap = new Dictionary<int, ushort>();
 		try
 		{
 			var moves = MachineMovesFor(sav);
@@ -59,9 +66,15 @@ public static class Names
 			{
 				// Gen1 has no TM pouch list; map by item id ranges.
 				for (int id = 201; id <= 250; id++)
+				{
+					moveMap[id] = moves[id - 201];
 					map[id] = $"{Move(moves[id - 201])} · 招式学习器{id - 200:00}";
+				}
 				for (int id = 196; id <= 200; id++)
+				{
+					moveMap[id] = moves[50 + id - 196];
 					map[id] = $"{Move(moves[50 + id - 196])} · 秘传学习器{id - 195:00}";
+				}
 			}
 			else if (moves.Length > 0)
 			{
@@ -73,14 +86,17 @@ public static class Names
 						continue;
 					var (move, label) = MachineEntry(sav, moves, i, id);
 					if (move != 0)
+					{
+						moveMap[id] = move;
 						map[id] = $"{Move(move)} · {label}";
+					}
 				}
 			}
 		}
 		catch { /* no TM pouch (PLA) or blank template: plain names */ }
 		lock (TmNameCache)
-			TmNameCache[key] = map;
-		return map;
+			TmNameCache[key] = (map, moveMap);
+		return (map, moveMap);
 	}
 
 	// (move, label) for the i-th legal TM/HM/TR item. Z-A/SV/SwSh do

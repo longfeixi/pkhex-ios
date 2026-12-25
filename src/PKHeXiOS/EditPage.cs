@@ -611,17 +611,42 @@ public sealed class EditPage : ContentPage
 	/// Cache key includes save type + version: category mapping depends
 	/// on the game, not just MaxItemID, so switching saves must not
 	/// reuse another game's categories.
+	///
+	/// holdableOnly (held-item picker, v0.3.21): per-item filter,
+	/// not per-pouch — only items this Pokémon can legally hold
+	/// (ItemRestrictions.IsHeldItemAllowed, the same check legality
+	/// uses). A pouch/category (重要道具 included) appears only if
+	/// it contains at least one such item, and then lists just
+	/// those. Machines (TM/HM/TR) that pass the held table (SV)
+	/// are further limited to moves this Pokémon can learn.
+	/// Contexts with no held items (Gen1/LGPE/PLA) list only （无）.
+	/// The memory-argument item picker keeps the full list.
 	/// </summary>
-	private (List<PickerItem> Items, List<string> Categories) ItemItemsCategorized(bool includeNone = true)
+	private (List<PickerItem> Items, List<string> Categories) ItemItemsCategorized(bool includeNone = true, bool holdableOnly = false)
 	{
 		var sav = SaveSession.EnsureLoaded();
 		int max = Math.Min(sav.MaxItemID, Names.Zh.itemlist.Length - 1);
-		string cacheKey = $"{sav.GetType().Name}|{sav.Version}|{max}|{(includeNone ? 1 : 0)}";
+		string cacheKey = $"{sav.GetType().Name}|{sav.Version}|{max}|{(includeNone ? 1 : 0)}|{(holdableOnly ? $"{_pk.Context}|{_pk.Species}|{_pk.Form}" : "all")}";
 		if (ItemItemsCache.TryGetValue(cacheKey, out var cached))
 			return cached;
 
 		bool Named(int i) => i >= 1 && i <= max
 			&& !string.IsNullOrEmpty(Names.Zh.itemlist[i]) && Names.Zh.itemlist[i] != "---";
+
+		bool[]? learnable = null;
+		bool Holdable(int i)
+		{
+			if (!holdableOnly)
+				return true;
+			if (!ItemRestrictions.IsHeldItemAllowed(i, _pk.Context))
+				return false;
+			// Machines: only if this Pokémon can learn the move.
+			ushort move = Names.TmMove(sav, i);
+			if (move == 0)
+				return true;
+			learnable ??= Names.LearnableMoves(_pk, sav);
+			return Names.CanLearn(learnable, move);
+		}
 
 		// First-wins category assignment in bag pouch order.
 		var categoryOf = new Dictionary<int, int>();
@@ -639,7 +664,7 @@ public sealed class EditPage : ContentPage
 				{
 					foreach (var id in bag.Info.GetItems(pouch.Type))
 					{
-						if (Named(id) && !categoryOf.ContainsKey(id))
+						if (Named(id) && Holdable(id) && !categoryOf.ContainsKey(id))
 						{
 							categoryOf[id] = category;
 							any = true;
@@ -666,7 +691,7 @@ public sealed class EditPage : ContentPage
 		bool hasOther = false;
 		for (int i = 1; i <= max; i++)
 		{
-			if (Named(i) && !categoryOf.ContainsKey(i))
+			if (Named(i) && Holdable(i) && !categoryOf.ContainsKey(i))
 			{
 				hasOther = true;
 				break;
@@ -682,7 +707,7 @@ public sealed class EditPage : ContentPage
 			items.Add(new PickerItem(0, "（无）"));
 		for (int i = 1; i <= max; i++)
 		{
-			if (Named(i))
+			if (Named(i) && Holdable(i))
 				items.Add(new PickerItem(i, Names.ItemDisplayName(sav, i), $"#{i}", ItemId: i,
 					Category: categoryOf.GetValueOrDefault(i, otherCategory)));
 		}
@@ -784,7 +809,7 @@ public sealed class EditPage : ContentPage
 
 		_content.Add(Ui.ValueRow("携带道具", Names.Item(_pk.HeldItem), async () =>
 		{
-			var (items, categories) = ItemItemsCategorized();
+			var (items, categories) = ItemItemsCategorized(holdableOnly: true);
 			await PickAsync("选择携带道具", items, id => _pk.HeldItem = id, categories: categories);
 		},
 			leading: _pk.HeldItem > 0 ? Ui.ItemSprite(_pk.HeldItem, 32) : null));
