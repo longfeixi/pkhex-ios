@@ -294,14 +294,21 @@ public sealed class SpeciesPickerPage : ContentPage
 				continue;
 			shown++;
 
-			var row = new HorizontalStackLayout { Spacing = 12 };
-			row.Add(Ui.PokemonSprite(i, false, 48));
+			var row = new Grid
+			{
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Auto),
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Auto),
+				},
+				ColumnSpacing = 12,
+			};
+			row.Add(Ui.PokemonSprite(i, false, 48), 0, 0);
 			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
 			texts.Add(Ui.Label(name, 16));
 			texts.Add(Ui.Label($"#{i:0000} · 第{Names.GenerationOfSpecies(i)}世代", 13, color: Ui.Sub));
-			row.Add(texts);
-			var spacer = new BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand };
-			row.Add(spacer);
+			row.Add(texts, 1, 0);
 			var create = Ui.Button("新建", primary: true, small: true);
 			create.VerticalOptions = LayoutOptions.Center;
 			ushort species = i;
@@ -310,7 +317,7 @@ public sealed class SpeciesPickerPage : ContentPage
 				await Navigation.PopAsync();
 				await _onPick(species);
 			};
-			row.Add(create);
+			row.Add(create, 2, 0);
 			_list.Add(Ui.CardView(row, 10));
 		}
 		if (shown == 0)
@@ -840,8 +847,10 @@ public sealed class DbFilterPage : ContentPage
 /// every quantity edit — opening lagged, and editing a count froze
 /// (RefreshList clearing the list re-fired Entry.Unfocused, which
 /// re-entered SetCount/RefreshList). Now: construction is deferred to
-/// Loaded, rows render in lazy batches of <see cref="PageSize"/> with a
-/// 加载更多 footer, search is debounced, sprites share in-flight loads
+/// Loaded, rows render in lazy batches of <see cref="PageSize"/> that
+/// auto-append on scroll (no 加载更多 button; next batch prefetches
+/// well before the bottom so scrolling never waits), search is
+/// debounced, sprites share in-flight loads
 /// (Ui cache), and quantity edits update the row in place.
 ///
 /// Persistence (root cause of "quantity edits / 一键添加 don't stick"):
@@ -878,9 +887,10 @@ public sealed class BagView : ContentView
 	private bool _initialized;
 	private List<int> _filteredSlots = [];
 	private int _shownCount;
-	private View? _footer;
-	private Button? _footerButton;
 	private Label? _listHeader;
+	private ScrollView? _scroll;
+	private bool _appending;
+	private bool _pendingScrollTop;
 	private readonly List<BagRow> _rowPool = new();
 	private readonly Dictionary<InventoryType, Button> _chipPool = new();
 	private Button? _donutChip;
@@ -890,7 +900,7 @@ public sealed class BagView : ContentView
 	private sealed class BagRow
 	{
 		public required Border Card;
-		public required HorizontalStackLayout Layout;
+		public required Grid Layout;
 		public required Image Sprite;
 		public required Label Name;
 		public required Entry CountEntry;
@@ -975,7 +985,11 @@ public sealed class BagView : ContentView
 		_list.Add(Ui.Label("加载中…", 14, color: Ui.Sub));
 		layout.Add(_list);
 		layout.Add(Ui.Label("点数量可直接输入（超上限自动钳制）· 双击删除单个道具", 13, color: Ui.Sub));
-		Content = new ScrollView { Content = layout };
+		_scroll = new ScrollView { Content = layout };
+		// Auto-load: append the next batch as the user approaches the
+		// bottom — all items reachable by scrolling, no 加载更多 tap.
+		_scroll.Scrolled += (_, _) => MaybeAppendMore();
+		Content = _scroll;
 
 		// Defer pouch parsing + row building until the tab is on screen,
 		// so switching to 背包 paints the header immediately. Loaded
@@ -1031,6 +1045,7 @@ public sealed class BagView : ContentView
 	/// </summary>
 	private void RefreshFromSave()
 	{
+		_pendingScrollTop = true;
 		FlushPendingEdit();
 		InvalidateBag();
 		_initialized = true;
@@ -1066,7 +1081,10 @@ public sealed class BagView : ContentView
 				MainThread.BeginInvokeOnMainThread(() =>
 				{
 					if (!cts.IsCancellationRequested)
+					{
+						_pendingScrollTop = true;
 						RefreshList();
+					}
 				});
 			}
 			catch (TaskCanceledException) { }
@@ -1100,6 +1118,7 @@ public sealed class BagView : ContentView
 					Ui.Haptic();
 					_showDonuts = false;
 					_pouch = type;
+					_pendingScrollTop = true;
 					RefreshPouches();
 					RefreshList();
 				};
@@ -1161,7 +1180,6 @@ public sealed class BagView : ContentView
 			// pooled item rows stay in the tree and are reused.
 			var keep = new HashSet<View>(_rowPool.Select(r => (View)r.Card));
 			if (_listHeader is not null) keep.Add(_listHeader);
-			if (_footerButton is not null) keep.Add(_footerButton);
 			foreach (var child in _list.Children.ToList())
 			{
 				if (!keep.Contains(child))
@@ -1169,8 +1187,6 @@ public sealed class BagView : ContentView
 			}
 		}
 		finally { _suppressEntryCommit = false; }
-		_footer = null;
-		if (_footerButton is not null) _footerButton.IsVisible = false;
 
 		if (_showDonuts && SaveSession.Save is SAV9ZA za)
 		{
@@ -1216,6 +1232,44 @@ public sealed class BagView : ContentView
 			: $"本口袋共 {_filteredSlots.Count} 种道具");
 		_shownCount = 0;
 		AppendRows(pouch);
+		if (_pendingScrollTop)
+		{
+			_pendingScrollTop = false;
+			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), async () =>
+			{
+				try { if (_scroll is not null) await _scroll.ScrollToAsync(0, 0, false); }
+				catch { }
+				MaybeAppendMore();
+			});
+		}
+		else
+		{
+			// Tall screen / short first batch: keep filling until the
+			// content is scrollable or every item is shown.
+			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(50), MaybeAppendMore);
+		}
+	}
+
+	/// <summary>
+	/// Scroll auto-load (virtualized batches): when less than ~2
+	/// screens of content remain below, append the next pooled batch
+	/// ahead of the user reaching the bottom, so all items show by
+	/// scrolling with no 加载更多 button and no waiting. One batch
+	/// per frame at most; re-checks after layout settles.
+	/// </summary>
+	private void MaybeAppendMore()
+	{
+		if (_appending || _showDonuts || _scroll is null || _footerPouch is null
+			|| _shownCount >= _filteredSlots.Count)
+			return;
+		double remaining = _scroll.ContentSize.Height - (_scroll.ScrollY + _scroll.Height);
+		if (remaining > 1800)
+			return;
+		_appending = true;
+		try { AppendRows(_footerPouch); }
+		finally { _appending = false; }
+		if (_shownCount < _filteredSlots.Count)
+			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(16), MaybeAppendMore);
 	}
 
 	private void ShowHeader(string text)
@@ -1246,7 +1300,7 @@ public sealed class BagView : ContentView
 		finally { _suppressEntryCommit = false; }
 	}
 
-	/// <summary>Render next batch reusing pooled rows; footer 加载更多.</summary>
+	/// <summary>Render next batch reusing pooled rows (scroll auto-load).</summary>
 	private void AppendRows(InventoryPouch pouch)
 	{
 		_footerPouch = pouch;
@@ -1265,48 +1319,58 @@ public sealed class BagView : ContentView
 		}
 		finally { _suppressEntryCommit = false; }
 		_shownCount = target;
-
-		if (_shownCount < _filteredSlots.Count)
-		{
-			if (_footerButton is null)
-			{
-				_footerButton = Ui.Button("", small: true);
-				_footerButton.Clicked += (_, _) =>
-				{
-					if (_footerPouch is not null)
-						AppendRows(_footerPouch);
-				};
-			}
-			_footerButton.Text = $"加载更多（已显示 {_shownCount} / {_filteredSlots.Count}）";
-			_footerButton.IsVisible = true;
-			_footer = _footerButton;
-			if (_list.Children.Contains(_footerButton))
-				_list.Children.Remove(_footerButton);
-			_list.Add(_footerButton);
-		}
-		else if (_footerButton is not null)
-		{
-			_footerButton.IsVisible = false;
-		}
 	}
 
 	private BagRow CreateRow()
 	{
-		var sprite = Ui.SpriteImage(null, 40);
-		var name = Ui.Label("", 16);
+		// Grid, not HorizontalStackLayout: a stack measures the name at
+		// its full single-line width, so long names (真空波 · 招式学习器
+		// 150) pushed −/count/＋ off the right edge of the card. Here
+		// the name takes only the Star column (wrapping to a second
+		// line when needed) and the quantity controls keep fixed,
+		// fully visible sizes on every screen width.
+		var sprite = Ui.SpriteImage(null, 36);
+		sprite.VerticalOptions = LayoutOptions.Center;
+		var name = Ui.Label("", 15);
 		name.VerticalTextAlignment = TextAlignment.Center;
+		name.VerticalOptions = LayoutOptions.Center;
+		name.LineBreakMode = LineBreakMode.WordWrap;
+		name.MaxLines = 2;
 		var minus = Ui.Button("−", small: true);
+		minus.WidthRequest = 40;
+		minus.HeightRequest = 40;
+		minus.Padding = 0;
+		minus.FontSize = 18;
+		minus.VerticalOptions = LayoutOptions.Center;
 		var countEntry = Ui.Entry("", "", Keyboard.Numeric);
-		countEntry.WidthRequest = 76;
+		countEntry.WidthRequest = 60;
+		countEntry.HeightRequest = 40;
+		countEntry.FontSize = 15;
 		countEntry.HorizontalTextAlignment = TextAlignment.Center;
+		countEntry.VerticalOptions = LayoutOptions.Center;
 		var plus = Ui.Button("＋", small: true);
-		var layout = new HorizontalStackLayout { Spacing = 12 };
-		layout.Add(sprite);
-		layout.Add(name);
-		layout.Add(new BoxView { WidthRequest = 1, Color = Colors.Transparent, HorizontalOptions = LayoutOptions.FillAndExpand });
-		layout.Add(minus);
-		layout.Add(countEntry);
-		layout.Add(plus);
+		plus.WidthRequest = 40;
+		plus.HeightRequest = 40;
+		plus.Padding = 0;
+		plus.FontSize = 18;
+		plus.VerticalOptions = LayoutOptions.Center;
+		var layout = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Auto),
+			},
+			ColumnSpacing = 8,
+		};
+		layout.Add(sprite, 0, 0);
+		layout.Add(name, 1, 0);
+		layout.Add(minus, 2, 0);
+		layout.Add(countEntry, 3, 0);
+		layout.Add(plus, 4, 0);
 		var card = Ui.CardView(layout, 10);
 		var row = new BagRow { Card = card, Layout = layout, Sprite = sprite, Name = name, CountEntry = countEntry };
 		row.Commit = () =>
@@ -1364,10 +1428,12 @@ public sealed class BagView : ContentView
 		if (row.ItemId != item.Index)
 		{
 			row.ItemId = item.Index;
-			var sprite = Ui.ItemSprite(item.Index, 40);
+			var sprite = Ui.ItemSprite(item.Index, 36);
+			sprite.VerticalOptions = LayoutOptions.Center;
 			int index = row.Layout.Children.IndexOf(row.Sprite);
 			row.Layout.Children.RemoveAt(index);
 			row.Layout.Children.Insert(index, sprite);
+			Grid.SetColumn(sprite, 0);
 			row.Sprite = sprite;
 		}
 	}
