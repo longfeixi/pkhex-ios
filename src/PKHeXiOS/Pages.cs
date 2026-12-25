@@ -2402,6 +2402,8 @@ public sealed class DonutRadarDrawable : IDrawable
 public sealed class PokedexEditorPage : ContentPage
 {
 	private readonly VerticalStackLayout _header = Ui.PageLayout();
+	private readonly VerticalStackLayout _tools = new() { Spacing = 8 };
+	private bool _toolsExpanded;
 	private readonly CollectionView _list;
 	private readonly Entry _search;
 	private readonly HashSet<(ushort Species, byte Form)> _selected = [];
@@ -2454,9 +2456,16 @@ public sealed class PokedexEditorPage : ContentPage
 		};
 		_header.HorizontalOptions = LayoutOptions.Fill;
 		_header.VerticalOptions = LayoutOptions.Start;
+		_header.Padding = new Thickness(16, 12, 16, 8);
+		_header.Spacing = 8;
 		_list = new CollectionView
 		{
 			SelectionMode = SelectionMode.None,
+			// Fixed row height (DexCell card) + no item spacing:
+			// iOS never re-measures rows mid-scroll/switch, which
+			// was part of the flicker.
+			ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical)
+				{ ItemSpacing = 0 },
 			ItemTemplate = new DataTemplate(() =>
 			{
 				var cell = new DexCell(this);
@@ -2464,15 +2473,28 @@ public sealed class PokedexEditorPage : ContentPage
 				return cell.View;
 			}),
 		};
-		Content = _list;
-		// Build the header controls BEFORE attaching them as the
-		// CollectionView header. Attaching the still-empty layout
-		// first made iOS size the supplementary header view at
-		// ~zero height; the rows then started at the very top and
-		// overlapped / hid every header control (tabs, counts,
-		// search, bulk buttons) on device.
+		// Stable layout: header is a FIXED sibling above the list,
+		// never a CollectionView supplementary header. The
+		// supplementary header kept breaking on device across
+		// three builds: sized ~0 so rows overlapped it, then
+		// section-tab switches scrolled past it entirely (header
+		// gone, rows at the very top) despite native offset
+		// resets, because MAUI/iOS restores the first visible
+		// item after an ItemsSource swap. With the header outside
+		// the list it cannot be overlapped, scrolled past, or
+		// flicker on tab switches; only the rows scroll.
+		var root = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition(GridLength.Auto),
+				new RowDefinition(GridLength.Star),
+			},
+		};
+		root.Add(_header, 0, 0);
+		root.Add(_list, 0, 1);
+		Content = root;
 		Refresh();
-		_list.Header = _header;
 		// Warm shiny-lock cache + neighbouring sections' sprites off
 		// the UI thread; refresh visible rows once locks are known so
 		// 锁闪 闪 buttons disable without any tap-time search.
@@ -2483,38 +2505,6 @@ public sealed class PokedexEditorPage : ContentPage
 	}
 
 	private SaveFile Sav => SaveSession.EnsureLoaded();
-
-	private double _headerMeasuredWidth;
-	private double _headerMeasuredHeight;
-
-	/// <summary>
-	/// Pin the CollectionView header to its real measured height
-	/// at the actual page width. The header holds wrapping labels
-	/// and a horizontal tab scroller, so a width-less measure in
-	/// the constructor underestimates its height and iOS then
-	/// lays the first rows over the header controls. Re-measure
-	/// only when the width actually changes (rotation / split
-	/// view), and re-attach the header so the native
-	/// supplementary view resizes instead of keeping the stale
-	/// height. The header scrolls away with the list as before;
-	/// rows can never overlap it because its height is explicit.
-	/// </summary>
-	protected override void OnSizeAllocated(double width, double height)
-	{
-		base.OnSizeAllocated(width, height);
-		if (width <= 0 || Math.Abs(width - _headerMeasuredWidth) < 1)
-			return;
-		_headerMeasuredWidth = width;
-		_header.HeightRequest = -1;
-		var desired = _header.Measure(width, double.PositiveInfinity);
-		if (desired.Height <= 0
-			|| Math.Abs(desired.Height - _headerMeasuredHeight) < 1)
-			return;
-		_headerMeasuredHeight = desired.Height;
-		_header.HeightRequest = desired.Height;
-		_list.Header = null;
-		_list.Header = _header;
-	}
 
 	private List<Names.DexSection> Sections
 	{
@@ -2540,12 +2530,12 @@ public sealed class PokedexEditorPage : ContentPage
 			var items = new List<(ushort, bool, byte)>();
 			for (int i = 0; i < Sections.Count; i++)
 			{
-				int take = i == _sectionIndex ? 36 : 18;
+				int take = i == _sectionIndex ? 48 : 36;
 				foreach (var entry in Sections[i].Entries.Take(take))
 					items.Add((entry.Species,
 						Names.GetDexState(Sav, entry.Species, entry.Form).ShinySeen, entry.Form));
 			}
-			Ui.PreloadPokemonSprites(items, delayMs: 500);
+			Ui.PreloadPokemonSprites(items, delayMs: 150);
 		}
 		catch { /* preload only */ }
 	}
@@ -2561,11 +2551,36 @@ public sealed class PokedexEditorPage : ContentPage
 	private void Refresh()
 	{
 		_header.Children.Clear();
+		_tools.Children.Clear();
 		_sectionChips.Clear();
 		_filterChips.Clear();
 		_chipSectionApplied = -1;
 		var sav = Sav;
-		_header.Add(Ui.Label("图鉴编辑", 24, bold: true));
+		var titleRow = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(GridLength.Auto),
+			},
+			ColumnSpacing = 8,
+		};
+		var title = Ui.Label("图鉴编辑", 24, bold: true);
+		title.VerticalOptions = LayoutOptions.Center;
+		titleRow.Add(title, 0, 0);
+		// 一键/批量 controls live in a collapsible panel so the
+		// fixed header stays compact and the list keeps most of
+		// the screen; expanding only pushes the list down.
+		var toolsToggle = Ui.Button(
+			_toolsExpanded ? "一键 / 批量 ▾" : "一键 / 批量 ▸", small: true);
+		toolsToggle.Clicked += (_, _) =>
+		{
+			_toolsExpanded = !_toolsExpanded;
+			_tools.IsVisible = _toolsExpanded;
+			toolsToggle.Text = _toolsExpanded ? "一键 / 批量 ▾" : "一键 / 批量 ▸";
+		};
+		titleRow.Add(toolsToggle, 1, 0);
+		_header.Add(titleRow);
 		if (!sav.HasPokeDex)
 		{
 			_header.Add(Ui.Label("此版本没有图鉴数据。", 15, color: Ui.Sub));
@@ -2575,7 +2590,7 @@ public sealed class PokedexEditorPage : ContentPage
 		_countsLabel = WrapLabel("", 14, color: Ui.Sub);
 		// Reserve two lines: count text must never grow the
 		// header after it has been measured (overlap guard).
-		_countsLabel.MinimumHeightRequest = 40;
+		_countsLabel.MinimumHeightRequest = 20;
 		_header.Add(_countsLabel);
 
 		// Regional / DLC dex tabs (horizontal scroll, no scrollbar):
@@ -2606,16 +2621,16 @@ public sealed class PokedexEditorPage : ContentPage
 		// Counts wrap to a second line instead of truncating
 		// （闪光见过 10… was unreadable).
 		_sectionLabel = WrapLabel("", 14, bold: true);
-		_sectionLabel.MinimumHeightRequest = 40;
+		_sectionLabel.MinimumHeightRequest = 20;
 		_header.Add(_sectionLabel);
-		_header.Add(WrapLabel(
+		_tools.Add(WrapLabel(
 			Names.GetDexState(sav, CurrentSection.Entries.FirstOrDefault()?.Species ?? 1).Note,
 			12, color: Ui.Sub));
 		RefreshCounts();
 
 		var shinySwitch = new Switch { IsToggled = _completeShiny, OnColor = Ui.Accent };
 		shinySwitch.Toggled += (_, e) => _completeShiny = e.Value;
-		_header.Add(Ui.Row("一键完成时包含闪光见过（锁闪除外）", shinySwitch));
+		_tools.Add(Ui.Row("一键完成时包含闪光见过（锁闪除外）", shinySwitch));
 
 		// 2x2: left = this dex complete/clear, right = all complete/clear.
 		var bulk = new Grid
@@ -2710,7 +2725,7 @@ public sealed class PokedexEditorPage : ContentPage
 			};
 			bulk.Add(clearSection, 0, 1);
 		}
-		_header.Add(bulk);
+		_tools.Add(bulk);
 
 		_header.Add(_search);
 		var filterRow = new HorizontalStackLayout { Spacing = 8 };
@@ -2759,7 +2774,7 @@ public sealed class PokedexEditorPage : ContentPage
 			UpdateCountsLabels();
 		};
 		selectRow.Add(selectNone, 1, 0);
-		_header.Add(selectRow);
+		_tools.Add(selectRow);
 
 		var batchRow = new Grid
 		{
@@ -2801,7 +2816,7 @@ public sealed class PokedexEditorPage : ContentPage
 		AddBatch(1, "设为捕获", true, true, null);
 		AddBatch(2, "闪光见过", true, null, true);
 		AddBatch(3, "清除选中", false, false, false);
-		_header.Add(batchRow);
+		_tools.Add(batchRow);
 		if (sav is SAV8LA or SAV9ZA)
 		{
 			var alphaRow = new Grid
@@ -2839,12 +2854,14 @@ public sealed class PokedexEditorPage : ContentPage
 			}
 			AddAlphaBatch(0, "头目见过", true);
 			AddAlphaBatch(1, "清除头目", false);
-			_header.Add(alphaRow);
+			_tools.Add(alphaRow);
 		}
 
 		_listLabel = WrapLabel("", 13, color: Ui.Sub);
 		_listLabel.MinimumHeightRequest = 36;
-		_header.Add(_listLabel);
+		_tools.Add(_listLabel);
+		_tools.IsVisible = _toolsExpanded;
+		_header.Add(_tools);
 		RefreshList(scrollTop: false);
 	}
 
@@ -3038,18 +3055,21 @@ public sealed class PokedexEditorPage : ContentPage
 		// created/rebound, however long the section is.
 		_list.ItemsSource = _filtered;
 		if (scrollTop)
-			Dispatcher.Dispatch(ScrollToHeaderTop);
+		{
+			ScrollListToTop();
+			// Again after layout: an ItemsSource swap can restore
+			// the old offset during the native layout pass.
+			Dispatcher.Dispatch(ScrollListToTop);
+		}
 	}
 
 	/// <summary>
-	/// Scroll back to the very top INCLUDING the header. The old
-	/// ScrollTo(0, Start) put row 0 at the top and skipped the
-	/// whole header, so tapping a section/filter chip made the
-	/// page jump straight into the rows (按钮跳转 bug, all games:
-	/// the header is a CollectionView supplementary view in every
-	/// version). iOS: reset the native content offset instead.
+	/// Scroll the ROW list (only) back to its first row. The header
+	/// is fixed above the list, so offset 0 is exactly the first
+	/// row under the header — a section/filter switch can never
+	/// scroll past or hide the header again.
 	/// </summary>
-	private void ScrollToHeaderTop()
+	private void ScrollListToTop()
 	{
 		try
 		{
@@ -3109,6 +3129,7 @@ public sealed class PokedexEditorPage : ContentPage
 			_sprite = Ui.PokemonSprite(25, false, 44);
 			_grid.Add(_sprite, 0, 0);
 			_title = Ui.Label("", 15);
+			_title.LineBreakMode = LineBreakMode.TailTruncation;
 			_title.VerticalOptions = LayoutOptions.Center;
 			_title.VerticalTextAlignment = TextAlignment.Center;
 			_grid.Add(_title, 1, 0);
@@ -3128,6 +3149,9 @@ public sealed class PokedexEditorPage : ContentPage
 			_grid.Add(_buttons, 2, 0);
 			_card = Ui.CardView(_grid, 10);
 			_card.Margin = new Thickness(16, 4);
+			// Fixed height: recycled rows never change size on
+			// bind/scroll, so the list cannot jump or flicker.
+			_card.HeightRequest = 66;
 			// Constant thickness, color only on select/deselect:
 			// changing StrokeThickness relayouts the list (flicker).
 			_card.StrokeThickness = 2;

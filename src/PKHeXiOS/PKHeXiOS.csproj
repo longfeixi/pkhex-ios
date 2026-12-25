@@ -17,8 +17,8 @@
 		<ApplicationId>com.xkl.pkhexios</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>0.3.25</ApplicationDisplayVersion>
-		<ApplicationVersion>35</ApplicationVersion>
+		<ApplicationDisplayVersion>0.3.26</ApplicationDisplayVersion>
+		<ApplicationVersion>36</ApplicationVersion>
 
 		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">24.0</SupportedOSPlatformVersion>
