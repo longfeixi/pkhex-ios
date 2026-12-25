@@ -608,13 +608,18 @@ public static class Names
 	{
 		["upgrade"] = "up-grade",
 		["leek"] = "stick",
-		["health-feather"] = "hp-up",
-		["muscle-feather"] = "protein",
-		["resist-feather"] = "iron",
-		["genius-feather"] = "calcium",
-		["clever-feather"] = "zinc",
-		["swift-feather"] = "carbos",
+		// Feathers map to their exact wing sprites, not the vitamins
+		// (one-to-one icons; v0.3.18 audit).
+		["health-feather"] = "health-wing",
+		["muscle-feather"] = "muscle-wing",
+		["resist-feather"] = "resist-wing",
+		["genius-feather"] = "genius-wing",
+		["clever-feather"] = "clever-wing",
+		["swift-feather"] = "swift-wing",
 		["pretty-feather"] = "pretty-wing",
+		["lunar-feather"] = "lunar-wing",
+		["silver-feather"] = "silver-wing",
+		["rainbow-feather"] = "rainbow-wing",
 		["bike"] = "mach-bike",
 	};
 
@@ -649,7 +654,9 @@ public static class Names
 		if (SlugExceptions.TryGetValue(slug, out var mapped))
 			return mapped;
 		// Z-Crystals are stored as "{name}-z--held" in PokeAPI sprites.
-		if (slug.EndsWith("-z", StringComparison.Ordinal))
+		// Only *-ium Z crystals: mega stones like Absolite Z keep their
+		// plain slug (v0.3.18 audit; absolite-z.png is the HD sprite).
+		if (slug.EndsWith("ium-z", StringComparison.Ordinal))
 			return slug + "--held";
 		// TMs/HMs have per-type icons we can't derive from the name alone.
 		if (slug.Length > 2 && (slug.StartsWith("tm", StringComparison.Ordinal) || slug.StartsWith("hm", StringComparison.Ordinal)) && char.IsDigit(slug[2]))
