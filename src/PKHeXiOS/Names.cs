@@ -25,6 +25,113 @@ public static class Names
 	public static string NatureName(int nature) => Safe(Zh.natures, nature, $"性格#{nature}");
 	public static IReadOnlyList<string> Natures => Zh.natures.Take(25).ToList();
 	public static string Item(int item) => item == 0 ? "（无）" : Safe(Zh.itemlist, item, $"道具#{item}");
+
+	// TM/HM/TR display names (v0.3.19): the bag/picker used to show only
+	// the machine number (招式学习器０１), so users could not tell which
+	// move a TM teaches. The move depends on the save's game, not the
+	// item id alone (TM001 is 头锤 in Z-A, 百万吨重拳 in SV/SwSh), so the
+	// mapping is built per save: the TM pouch's legal item list is in
+	// machine order, and PKHeX.Core's MachineMoves tables give the move
+	// taught at each position. Cached per (save type, version).
+	private static readonly Dictionary<string, Dictionary<int, string>> TmNameCache = new();
+
+	public static string ItemDisplayName(SaveFile? sav, int item)
+	{
+		if (sav is null || item <= 0)
+			return Item(item);
+		var map = TmNames(sav);
+		return map.TryGetValue(item, out var name) ? name : Item(item);
+	}
+
+	private static Dictionary<int, string> TmNames(SaveFile sav)
+	{
+		string key = $"{sav.GetType().Name}|{sav.Version}";
+		lock (TmNameCache)
+		{
+			if (TmNameCache.TryGetValue(key, out var cached))
+				return cached;
+		}
+		var map = new Dictionary<int, string>();
+		try
+		{
+			var moves = MachineMovesFor(sav);
+			if (moves.Length > 0)
+			{
+				var legal = sav.Inventory.Info.GetItems(InventoryType.TMHMs);
+				int n = Math.Min(legal.Length, moves.Length);
+				for (int i = 0; i < n; i++)
+				{
+					int id = legal[i];
+					if (id <= 0 || map.ContainsKey(id))
+						continue;
+					map[id] = $"{Move(moves[i])} · {MachineLabel(sav, i, id)}";
+				}
+			}
+		}
+		catch { /* no TM pouch (PLA) or blank template: plain names */ }
+		lock (TmNameCache)
+			TmNameCache[key] = map;
+		return map;
+	}
+
+	private static string MachineLabel(SaveFile sav, int index, int itemId)
+	{
+		// Z-A/SV number machines 001.. with three digits; SwSh TRs are
+		// 招式记录00..99 after TM01..100. Older games: TM01.. then
+		// HM01.. after the TM count. Labels are built from the index
+		// because the generic item list names old-generation machine
+		// ids after unrelated newer items.
+		if (sav.Context is EntityContext.Gen9a or EntityContext.Gen9)
+			return $"招式学习器{index + 1:000}";
+		if (sav.Context is EntityContext.Gen8 && index >= 100)
+			return $"招式记录{index - 100:00}";
+		int tmCount = sav.Context switch
+		{
+			EntityContext.Gen8b or EntityContext.Gen4 => 92,
+			EntityContext.Gen5 => 95,
+			EntityContext.Gen3 or EntityContext.Gen2 => 50,
+			_ => int.MaxValue,
+		};
+		return index < tmCount
+			? $"招式学习器{index + 1:00}"
+			: $"秘传学习器{index - tmCount + 1:00}";
+	}
+
+	private static ushort[] MachineMovesFor(SaveFile sav)
+	{
+		static ushort[] Cat(ReadOnlySpan<ushort> a, ReadOnlySpan<ushort> b)
+		{
+			var r = new ushort[a.Length + b.Length];
+			a.CopyTo(r);
+			b.CopyTo(r.AsSpan(a.Length));
+			return r;
+		}
+		static ushort[] FromBytes(ReadOnlySpan<byte> a)
+		{
+			var r = new ushort[a.Length];
+			for (int i = 0; i < a.Length; i++)
+				r[i] = a[i];
+			return r;
+		}
+		return sav.Context switch
+		{
+			EntityContext.Gen9a => PersonalInfo9ZA.MachineMoves.ToArray(),
+			EntityContext.Gen9 => PersonalInfo9SV.MachineMoves.ToArray(),
+			EntityContext.Gen8 => Cat(PersonalInfo8SWSH.MachineMovesTechnical, PersonalInfo8SWSH.MachineMovesRecord),
+			EntityContext.Gen8b => PersonalInfo8BDSP.MachineMoves.ToArray(),
+			EntityContext.Gen7b => LearnSource7GG.MachineMoves.ToArray(),
+			EntityContext.Gen7 => PersonalInfo7.MachineMoves.ToArray(),
+			EntityContext.Gen6 => (sav.Version is GameVersion.OR or GameVersion.AS
+				? LearnSource6AO.MachineMoves : LearnSource6XY.MachineMoves).ToArray(),
+			EntityContext.Gen5 => PersonalInfo5BW.MachineMoves.ToArray(),
+			EntityContext.Gen4 => Cat(PersonalInfo4.MachineMovesTechnical,
+				sav.Version is GameVersion.HG or GameVersion.SS
+					? PersonalInfo4.MachineMovesHiddenHGSS : PersonalInfo4.MachineMovesHiddenDPPt),
+			EntityContext.Gen3 => Cat(PersonalInfo3.MachineMovesTechnical, PersonalInfo3.MachineMovesHidden),
+			EntityContext.Gen2 => FromBytes(PersonalInfo2.MachineMoves),
+			_ => [],
+		};
+	}
 	public static string Ball(int ball) => Safe(Zh.balllist, ball, $"球#{ball}");
 	public static string TypeName(int type) => Safe(Zh.types, type, $"属性#{type}");
 	public static string VersionName(GameVersion version)
@@ -645,6 +752,10 @@ public static class Names
 		var name = En.itemlist[itemId];
 		if (string.IsNullOrWhiteSpace(name) || name is "???" or "---")
 			return null;
+		// SwSh curry star ingredients (★And458 etc.) share the star
+		// sprite; without this they showed the candy placeholder.
+		if (name.StartsWith('★'))
+			return "star-piece";
 		int cut = name.IndexOfAny(['(', '[']);
 		if (cut > 0)
 			name = name[..cut].Trim();
