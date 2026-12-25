@@ -1525,9 +1525,10 @@ Console.WriteLine("  v0.3.19 TM checks done");
         var st = Names.GetDexState(za2, 25);
         Check(st.ShinySeen && st.Seen && !st.Caught && !st.AlphaSeen,
             "ZA shiny implies seen only");
-        Names.SetDexFlags(za2, 25, false, null, null); // seen off while shiny on
+        Names.SetDexFlags(za2, 25, false, null, null); // cancel seen
         st = Names.GetDexState(za2, 25);
-        Check(st.Seen && st.ShinySeen, "ZA shiny implies seen (seen stays)");
+        Check(!st.Seen && !st.ShinySeen && !st.Caught && !st.AlphaSeen,
+            "ZA cancel seen clears shiny/caught/alpha");
         Names.SetDexFlags(za2, 25, false, false, false, form: 0, alpha: false);
         Names.SetDexFlags(za2, 25, null, true, null); // caught on only
         st = Names.GetDexState(za2, 25);
@@ -1552,9 +1553,11 @@ Console.WriteLine("  v0.3.19 TM checks done");
         var sst = Names.GetDexState(sv2, 25);
         Check(sst.ShinySeen && sst.Seen && !sst.Caught,
             "SV shiny implies seen only");
-        Names.SetDexFlags(sv2, 25, false, null, null);
+        Names.SetDexFlags(sv2, 25, null, true, null);
+        Names.SetDexFlags(sv2, 25, false, null, null); // cancel seen
         sst = Names.GetDexState(sv2, 25);
-        Check(sst.Seen && sst.ShinySeen, "SV shiny implies seen (seen stays)");
+        Check(!sst.Seen && !sst.ShinySeen && !sst.Caught,
+            "SV cancel seen clears caught/shiny");
     }
     Console.WriteLine("  v0.3.22 dex shiny-lock/clear checks done");
 }
@@ -1596,6 +1599,10 @@ Console.WriteLine("  v0.3.19 TM checks done");
     var rowletAfter = Names.GetDexState(pla3, 722, rowlet.Form);
     Check(!rowletAfter.ShinySeen && rowletAfter.Seen && rowletAfter.Caught,
         "PLA shiny toggle off works, seen/caught kept");
+    Names.SetDexFlags(pla3, 722, false, null, null, rowlet.Form); // cancel seen
+    var rowletCleared = Names.GetDexState(pla3, 722, rowlet.Form);
+    Check(!rowletCleared.Seen && !rowletCleared.Caught && !rowletCleared.AlphaSeen,
+        "PLA cancel seen clears caught/alpha");
     Names.SetDexBatch(pla3, pla3Sections[0].Entries.ToList(), false, false, false, alpha: false);
     var hisuiCleared = Names.DexSectionCompletion(pla3, pla3Sections[0]);
     Check(hisuiCleared.Seen == 0 && hisuiCleared.Caught == 0 && hisuiCleared.Shiny == 0,

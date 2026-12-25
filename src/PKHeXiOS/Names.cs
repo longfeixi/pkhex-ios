@@ -2664,7 +2664,7 @@ public static class Names
 	/// <summary>
 	/// Set seen/caught/shiny-seen/alpha for one species. Invariant:
 	/// 捕/闪/头 each imply 见 (caught/shiny/alpha without seen is an
-	/// impossible state), so seen stays on while any of them is on;
+	/// impossible state); cancelling 见 clears 捕/闪/头 with it;
 	/// otherwise toggles are independent (闪 does not imply 捕/头,
 	/// 头 does not imply 捕/闪). Clearing all four clears the whole
 	/// species entry (every form), never just the row's form.
@@ -2685,6 +2685,14 @@ public static class Names
 		bool shinyLocked = sav.Generation >= 5 && !DexShinyAvailable(sav, species);
 		if (shinyLocked)
 			wantShiny = false;
+		// 取消见过连带取消捕/闪/头 (they cannot exist unseen),
+		// unless explicitly set in the same call.
+		if (seen == false)
+		{
+			if (caught != true) wantCaught = false;
+			if (shinySeen != true) wantShiny = false;
+			if (alpha != true) wantAlpha = false;
+		}
 		if (wantCaught || wantShiny || wantAlpha)
 			wantSeen = true; // 捕/闪/头 => 见
 		try
