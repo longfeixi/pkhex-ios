@@ -2382,10 +2382,11 @@ public sealed class PokedexEditorPage : ContentPage
 				catch (TaskCanceledException) { }
 			});
 		};
+		_header.HorizontalOptions = LayoutOptions.Fill;
+		_header.VerticalOptions = LayoutOptions.Start;
 		_list = new CollectionView
 		{
 			SelectionMode = SelectionMode.None,
-			Header = _header,
 			ItemTemplate = new DataTemplate(() =>
 			{
 				var cell = new DexCell(this);
@@ -2394,7 +2395,14 @@ public sealed class PokedexEditorPage : ContentPage
 			}),
 		};
 		Content = _list;
+		// Build the header controls BEFORE attaching them as the
+		// CollectionView header. Attaching the still-empty layout
+		// first made iOS size the supplementary header view at
+		// ~zero height; the rows then started at the very top and
+		// overlapped / hid every header control (tabs, counts,
+		// search, bulk buttons) on device.
 		Refresh();
+		_list.Header = _header;
 		// Warm shiny-lock cache + neighbouring sections' sprites off
 		// the UI thread; refresh visible rows once locks are known so
 		// 锁闪 闪 buttons disable without any tap-time search.
@@ -2405,6 +2413,38 @@ public sealed class PokedexEditorPage : ContentPage
 	}
 
 	private SaveFile Sav => SaveSession.EnsureLoaded();
+
+	private double _headerMeasuredWidth;
+	private double _headerMeasuredHeight;
+
+	/// <summary>
+	/// Pin the CollectionView header to its real measured height
+	/// at the actual page width. The header holds wrapping labels
+	/// and a horizontal tab scroller, so a width-less measure in
+	/// the constructor underestimates its height and iOS then
+	/// lays the first rows over the header controls. Re-measure
+	/// only when the width actually changes (rotation / split
+	/// view), and re-attach the header so the native
+	/// supplementary view resizes instead of keeping the stale
+	/// height. The header scrolls away with the list as before;
+	/// rows can never overlap it because its height is explicit.
+	/// </summary>
+	protected override void OnSizeAllocated(double width, double height)
+	{
+		base.OnSizeAllocated(width, height);
+		if (width <= 0 || Math.Abs(width - _headerMeasuredWidth) < 1)
+			return;
+		_headerMeasuredWidth = width;
+		_header.HeightRequest = -1;
+		var desired = _header.Measure(width, double.PositiveInfinity);
+		if (desired.Height <= 0
+			|| Math.Abs(desired.Height - _headerMeasuredHeight) < 1)
+			return;
+		_headerMeasuredHeight = desired.Height;
+		_header.HeightRequest = desired.Height;
+		_list.Header = null;
+		_list.Header = _header;
+	}
 
 	private List<Names.DexSection> Sections
 	{
@@ -2463,6 +2503,9 @@ public sealed class PokedexEditorPage : ContentPage
 			return;
 		}
 		_countsLabel = WrapLabel("", 14, color: Ui.Sub);
+		// Reserve two lines: count text must never grow the
+		// header after it has been measured (overlap guard).
+		_countsLabel.MinimumHeightRequest = 40;
 		_header.Add(_countsLabel);
 
 		// Regional / DLC dex tabs (horizontal scroll, no scrollbar):
@@ -2493,6 +2536,7 @@ public sealed class PokedexEditorPage : ContentPage
 		// Counts wrap to a second line instead of truncating
 		// （闪光见过 10… was unreadable).
 		_sectionLabel = WrapLabel("", 14, bold: true);
+		_sectionLabel.MinimumHeightRequest = 40;
 		_header.Add(_sectionLabel);
 		_header.Add(WrapLabel(
 			Names.GetDexState(sav, CurrentSection.Entries.FirstOrDefault()?.Species ?? 1).Note,
@@ -2728,6 +2772,7 @@ public sealed class PokedexEditorPage : ContentPage
 		}
 
 		_listLabel = WrapLabel("", 13, color: Ui.Sub);
+		_listLabel.MinimumHeightRequest = 36;
 		_header.Add(_listLabel);
 		RefreshList(scrollTop: false);
 	}
