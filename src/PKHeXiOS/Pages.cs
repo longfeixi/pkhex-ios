@@ -1,4 +1,8 @@
 using Microsoft.Maui.ApplicationModel.DataTransfer;
+#if IOS
+using CoreGraphics;
+using UIKit;
+#endif
 using Microsoft.Maui.Graphics;
 using PKHeX.Core;
 
@@ -886,6 +890,7 @@ public sealed class BagView : ContentView
 	private readonly Button _addAllButton;
 	private readonly Button _addCategoryButton;
 	private readonly Button _deleteAllButton;
+	private readonly Button _deleteCategoryButton;
 	private InventoryType _pouch = InventoryType.Items;
 	private bool _showDonuts;
 	private int _donutIndex;
@@ -985,10 +990,15 @@ public sealed class BagView : ContentView
 		_addAllButton = Ui.Button("一键添加所有道具", small: true);
 		_addAllButton.Clicked += async (_, _) => await AddAllItemsAsync();
 		bulkButtons.Add(_addAllButton, 1, 0);
-		layout.Add(bulkButtons);
+		// 2x2: left = this category add/delete, right = all add/delete.
+		_deleteCategoryButton = Ui.Button("一键删除本类", small: true);
+		_deleteCategoryButton.Clicked += async (_, _) => await DeleteCategoryItemsAsync();
+		bulkButtons.Add(_deleteCategoryButton, 0, 1);
 		_deleteAllButton = Ui.Button("一键删除道具", small: true);
 		_deleteAllButton.Clicked += async (_, _) => await DeleteAllItemsAsync();
-		layout.Add(_deleteAllButton);
+		bulkButtons.Add(_deleteAllButton, 1, 1);
+		bulkButtons.RowSpacing = 8;
+		layout.Add(bulkButtons);
 
 		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _pouchChips });
 		layout.Add(_search);
@@ -1160,6 +1170,9 @@ public sealed class BagView : ContentView
 		_addCategoryButton.Text = _showDonuts
 			? "一键添加本类"
 			: $"一键添加「{PouchNames.GetValueOrDefault(_pouch, _pouch.ToString())}」";
+		_deleteCategoryButton.Text = _showDonuts
+			? "一键删除本类"
+			: $"一键删除「{PouchNames.GetValueOrDefault(_pouch, _pouch.ToString())}」";
 		foreach (var (type, chip) in _chipPool)
 			Ui.SetChipSelected(chip, !_showDonuts && type == _pouch);
 		if (_donutChip is not null)
@@ -1621,6 +1634,7 @@ public sealed class BagView : ContentView
 		_addAllButton.IsEnabled = false;
 		_addCategoryButton.IsEnabled = false;
 		_deleteAllButton.IsEnabled = false;
+			_deleteCategoryButton.IsEnabled = false;
 		var busyButton = onlyPouch is null ? _addAllButton : _addCategoryButton;
 		var busyText = busyButton.Text;
 		busyButton.Text = "添加中…";
@@ -1661,7 +1675,61 @@ public sealed class BagView : ContentView
 			_addAllButton.IsEnabled = true;
 			_addCategoryButton.IsEnabled = true;
 			_deleteAllButton.IsEnabled = true;
+			_deleteCategoryButton.IsEnabled = true;
 			busyButton.Text = busyText;
+			RefreshPouches();
+			_list.IsEnabled = true;
+		}
+	}
+
+	private async Task DeleteCategoryItemsAsync()
+	{
+		EnsureInitialized();
+		Ui.Haptic();
+		if (_showDonuts)
+		{
+			await _page.DisplayAlert("一键删除本类",
+				"甜甜圈不是道具分类，请先切换到精灵球/道具/树果等分类再一键删除（甜甜圈在下方编辑器里清空）。", "好");
+			return;
+		}
+		var category = PouchNames.GetValueOrDefault(_pouch, _pouch.ToString());
+		bool go = await _page.DisplayAlert($"一键删除「{category}」",
+			$"删除「{category}」口袋的全部道具，其他口袋不动。此操作无法撤销，继续吗？",
+			"删除本类", "取消");
+		if (!go)
+			return;
+		_addAllButton.IsEnabled = false;
+		_addCategoryButton.IsEnabled = false;
+		_deleteAllButton.IsEnabled = false;
+		_deleteCategoryButton.IsEnabled = false;
+		var busyText = _deleteCategoryButton.Text;
+		_deleteCategoryButton.Text = "删除中…";
+		_list.IsEnabled = false;
+		try
+		{
+			FlushPendingEdit();
+			var pouch = Bag.Pouches.FirstOrDefault(x => x.Type == _pouch);
+			int removed = pouch?.Count ?? 0;
+			pouch?.RemoveAll();
+			Persist();
+			ClearSearch();
+			InvalidateBag();
+			RefreshPouches();
+			RefreshList();
+			await _page.DisplayAlert($"一键删除「{category}」",
+				$"完成：已删除「{category}」{removed} 种道具。", "好");
+		}
+		catch (Exception ex)
+		{
+			await _page.DisplayAlert("删除失败", ex.Message, "好");
+		}
+		finally
+		{
+			_addAllButton.IsEnabled = true;
+			_addCategoryButton.IsEnabled = true;
+			_deleteAllButton.IsEnabled = true;
+			_deleteCategoryButton.IsEnabled = true;
+			_deleteCategoryButton.Text = busyText;
 			RefreshPouches();
 			_list.IsEnabled = true;
 		}
@@ -1680,6 +1748,7 @@ public sealed class BagView : ContentView
 		_addAllButton.IsEnabled = false;
 		_addCategoryButton.IsEnabled = false;
 		_deleteAllButton.IsEnabled = false;
+			_deleteCategoryButton.IsEnabled = false;
 		_deleteAllButton.Text = "删除中…";
 		_list.IsEnabled = false;
 		try
@@ -1718,6 +1787,7 @@ public sealed class BagView : ContentView
 			_addAllButton.IsEnabled = true;
 			_addCategoryButton.IsEnabled = true;
 			_deleteAllButton.IsEnabled = true;
+			_deleteCategoryButton.IsEnabled = true;
 			_deleteAllButton.Text = "一键删除道具";
 			_list.IsEnabled = true;
 		}
@@ -2547,15 +2617,16 @@ public sealed class PokedexEditorPage : ContentPage
 		shinySwitch.Toggled += (_, e) => _completeShiny = e.Value;
 		_header.Add(Ui.Row("一键完成时包含闪光见过（锁闪除外）", shinySwitch));
 
+		// 2x2: left = this dex complete/clear, right = all complete/clear.
 		var bulk = new Grid
 		{
 			ColumnDefinitions =
 			{
 				new ColumnDefinition(GridLength.Star),
 				new ColumnDefinition(GridLength.Star),
-				new ColumnDefinition(GridLength.Star),
 			},
 			ColumnSpacing = 8,
+			RowSpacing = 8,
 		};
 		var completeSection = Ui.Button("完成本图鉴", primary: true, small: true);
 		completeSection.Clicked += async (_, _) =>
@@ -2614,8 +2685,7 @@ public sealed class PokedexEditorPage : ContentPage
 			RefreshRowsAfterBulk();
 			await DisplayAlert("清空全部图鉴", message, "好");
 		};
-		bulk.Add(clear, 2, 0);
-		_header.Add(bulk);
+		bulk.Add(clear, 1, 1);
 		// 清空本图鉴 only when the game has several dex sections
 		// (single-dex games like LGPE don't need it).
 		if (Sections.Count > 1)
@@ -2638,8 +2708,9 @@ public sealed class PokedexEditorPage : ContentPage
 				RefreshRowsAfterBulk();
 				await DisplayAlert($"清空{section.Name}图鉴", message, "好");
 			};
-			_header.Add(clearSection);
+			bulk.Add(clearSection, 0, 1);
 		}
+		_header.Add(bulk);
 
 		_header.Add(_search);
 		var filterRow = new HorizontalStackLayout { Spacing = 8 };
@@ -2966,12 +3037,34 @@ public sealed class PokedexEditorPage : ContentPage
 		// Native recycling: only the visible window of cells is
 		// created/rebound, however long the section is.
 		_list.ItemsSource = _filtered;
-		if (scrollTop && _filtered.Count > 0)
-			Dispatcher.Dispatch(() =>
+		if (scrollTop)
+			Dispatcher.Dispatch(ScrollToHeaderTop);
+	}
+
+	/// <summary>
+	/// Scroll back to the very top INCLUDING the header. The old
+	/// ScrollTo(0, Start) put row 0 at the top and skipped the
+	/// whole header, so tapping a section/filter chip made the
+	/// page jump straight into the rows (按钮跳转 bug, all games:
+	/// the header is a CollectionView supplementary view in every
+	/// version). iOS: reset the native content offset instead.
+	/// </summary>
+	private void ScrollToHeaderTop()
+	{
+		try
+		{
+#if IOS
+			if (_list.Handler?.PlatformView is UICollectionView cv)
 			{
-				try { _list.ScrollTo(0, position: ScrollToPosition.Start, animate: false); }
-				catch { /* list not laid out yet */ }
-			});
+				cv.SetContentOffset(
+					new CGPoint(-cv.ContentInset.Left, -cv.ContentInset.Top), false);
+				return;
+			}
+#endif
+			if (_filtered.Count > 0)
+				_list.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+		}
+		catch { /* list not laid out yet */ }
 	}
 
 	/// <summary>
