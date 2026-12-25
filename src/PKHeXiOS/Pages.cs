@@ -913,7 +913,7 @@ public sealed class BagView : ContentView
 	// leaving the tab (Unloaded) flushes it even if Unfocused never fires.
 	private Action? _pendingFlush;
 
-	private static readonly Dictionary<InventoryType, string> PouchNames = new()
+	internal static readonly Dictionary<InventoryType, string> PouchNames = new()
 	{
 		[InventoryType.Items] = "道具",
 		[InventoryType.Balls] = "精灵球",
@@ -1197,7 +1197,7 @@ public sealed class BagView : ContentView
 			if (item.Index == 0 || item.Count <= 0)
 				continue;
 			if (query.Length > 0
-				&& !Names.Item(item.Index).Contains(query, StringComparison.OrdinalIgnoreCase))
+				&& !Names.ItemDisplayName(_bagSave, item.Index).Contains(query, StringComparison.OrdinalIgnoreCase))
 				continue;
 			_filteredSlots.Add(i);
 		}
@@ -1343,7 +1343,7 @@ public sealed class BagView : ContentView
 		doubleTap.Tapped += async (_, _) =>
 		{
 			if (row.Item is null) return;
-			bool delete = await _page.DisplayAlert("删除道具", $"删除 {Names.Item(row.Item.Index)} ×{row.Item.Count}？", "删除", "取消");
+			bool delete = await _page.DisplayAlert("删除道具", $"删除 {Names.ItemDisplayName(_bagSave, row.Item.Index)} ×{row.Item.Count}？", "删除", "取消");
 			if (delete)
 				SetCount(row, 0);
 		};
@@ -1359,7 +1359,7 @@ public sealed class BagView : ContentView
 		row.Item = item;
 		row.BagRef = _bag;
 		row.Card.IsVisible = true;
-		row.Name.Text = Names.Item(item.Index);
+		row.Name.Text = Names.ItemDisplayName(_bagSave, item.Index);
 		row.CountEntry.Text = item.Count.ToString();
 		if (row.ItemId != item.Index)
 		{
@@ -1431,7 +1431,7 @@ public sealed class BagView : ContentView
 		var legalIds = Bag.Info.GetItems(_pouch).ToArray();
 		var items = legalIds
 			.Where(id => id > 0 && id < Names.Zh.itemlist.Length && !string.IsNullOrEmpty(Names.Zh.itemlist[id]))
-			.Select(id => new PickerItem(id, Names.Item(id), $"#{id}", ItemId: id))
+			.Select(id => new PickerItem(id, Names.ItemDisplayName(_bagSave, id), $"#{id}", ItemId: id))
 			.ToList();
 		if (items.Count == 0)
 		{
