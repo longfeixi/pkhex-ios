@@ -233,6 +233,10 @@ public sealed class SpeciesPickerPage : ContentPage
 	private readonly Entry _search;
 	private int _generation; // 0 = all
 	private CancellationTokenSource? _searchCts;
+	private bool _picking;
+	private readonly List<Button> _chipButtons = new();
+	private readonly List<(Border Card, Image Sprite, Label Name, Label Sub, ushort Species)> _rows = new();
+	private readonly Label _footer = Ui.Label("", 13, color: Ui.Sub);
 
 	public SpeciesPickerPage(Func<ushort, Task> onPick)
 	{
@@ -265,6 +269,7 @@ public sealed class SpeciesPickerPage : ContentPage
 		layout.Add(_search);
 		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _chips });
 		layout.Add(_list);
+		layout.Add(_footer);
 		layout.Add(Ui.Label("也可以从相遇数据库 / 配信数据库生成合法来源的宝可梦。", 13, color: Ui.Sub));
 		Content = new ScrollView { Content = layout };
 		RefreshChips();
@@ -273,24 +278,31 @@ public sealed class SpeciesPickerPage : ContentPage
 
 	private void RefreshChips()
 	{
-		_chips.Children.Clear();
-		for (int gen = 0; gen <= 9; gen++)
+		if (_chipButtons.Count == 0)
 		{
-			int captured = gen;
-			var chip = Ui.Chip(gen == 0 ? "全部" : $"{gen}代", gen == _generation);
-			chip.Clicked += (_, _) =>
+			for (int gen = 0; gen <= 9; gen++)
 			{
-				_generation = captured;
-				RefreshChips();
-				Refresh();
-			};
-			_chips.Add(chip);
+				int captured = gen;
+				var chip = Ui.Chip(gen == 0 ? "全部" : $"{gen}代", gen == _generation);
+				chip.Clicked += (_, _) =>
+				{
+					_generation = captured;
+					RefreshChips();
+					Refresh();
+				};
+				_chipButtons.Add(chip);
+				_chips.Add(chip);
+			}
+			return;
 		}
+		for (int gen = 0; gen < _chipButtons.Count; gen++)
+			Ui.SetChipSelected(_chipButtons[gen], gen == _generation);
 	}
-
 	private void Refresh()
 	{
-		_list.Children.Clear();
+		// Pooled rows updated in place (HD sprite control reused):
+		// clearing/rebuilding up to 150 rows per keystroke/chip tap
+		// flashed blank and re-decoded every sprite.
 		var sav = SaveSession.EnsureLoaded();
 		int max = Math.Min((int)sav.MaxSpeciesID, Names.Zh.specieslist.Length - 1);
 		var query = (_search.Text ?? "").Trim();
@@ -302,38 +314,55 @@ public sealed class SpeciesPickerPage : ContentPage
 			var name = Names.Species(i);
 			if (query.Length > 0 && !name.Contains(query, StringComparison.OrdinalIgnoreCase) && i.ToString() != query)
 				continue;
-			shown++;
-
-			var row = new Grid
+			if (shown >= _rows.Count)
 			{
-				ColumnDefinitions =
+				var sprite = Ui.PokemonSprite(i, false, 48);
+				var nameLabel = Ui.Label(name, 16);
+				var subLabel = Ui.Label("", 13, color: Ui.Sub);
+				var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+				texts.Add(nameLabel);
+				texts.Add(subLabel);
+				var create = Ui.Button("新建", primary: true, small: true);
+				create.VerticalOptions = LayoutOptions.Center;
+				int rowIndex = _rows.Count;
+				create.Clicked += async (_, _) =>
 				{
-					new ColumnDefinition(GridLength.Auto),
-					new ColumnDefinition(GridLength.Star),
-					new ColumnDefinition(GridLength.Auto),
-				},
-				ColumnSpacing = 12,
-			};
-			row.Add(Ui.PokemonSprite(i, false, 48), 0, 0);
-			var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
-			texts.Add(Ui.Label(name, 16));
-			texts.Add(Ui.Label($"#{i:0000} · 第{Names.GenerationOfSpecies(i)}世代", 13, color: Ui.Sub));
-			row.Add(texts, 1, 0);
-			var create = Ui.Button("新建", primary: true, small: true);
-			create.VerticalOptions = LayoutOptions.Center;
-			ushort species = i;
-			create.Clicked += async (_, _) =>
-			{
-				await Navigation.PopAsync();
-				await _onPick(species);
-			};
-			row.Add(create, 2, 0);
-			_list.Add(Ui.CardView(row, 10));
+					if (_picking) return;
+					_picking = true;
+					_search.Unfocus();
+					await Navigation.PopAsync();
+					await _onPick(_rows[rowIndex].Species);
+				};
+				var row = new Grid
+				{
+					ColumnDefinitions =
+					{
+						new ColumnDefinition(GridLength.Auto),
+						new ColumnDefinition(GridLength.Star),
+						new ColumnDefinition(GridLength.Auto),
+					},
+					ColumnSpacing = 12,
+				};
+				row.Add(sprite, 0, 0);
+				row.Add(texts, 1, 0);
+				row.Add(create, 2, 0);
+				var card = Ui.CardView(row, 10);
+				_rows.Add((card, sprite, nameLabel, subLabel, i));
+				_list.Add(card);
+			}
+			var entry = _rows[shown];
+			_rows[shown] = (entry.Card, entry.Sprite, entry.Name, entry.Sub, i);
+			entry.Card.IsVisible = true;
+			entry.Name.Text = name;
+			entry.Sub.Text = $"#{i:0000} · 第{Names.GenerationOfSpecies(i)}世代";
+			Ui.SetPokemonSprite(entry.Sprite, i, false);
+			shown++;
 		}
-		if (shown == 0)
-			_list.Add(Ui.Label("没有匹配的种类。", 14, color: Ui.Sub));
-		else if (shown >= 150)
-			_list.Add(Ui.Label("只显示前 150 条，请输入关键词缩小范围。", 13, color: Ui.Sub));
+		for (int i = shown; i < _rows.Count; i++)
+			_rows[i].Card.IsVisible = false;
+		_footer.Text = shown == 0 ? "没有匹配的种类。"
+			: shown >= 150 ? "只显示前 150 条，请输入关键词缩小范围。" : "";
+		_footer.IsVisible = _footer.Text.Length > 0;
 	}
 }
 
@@ -455,7 +484,7 @@ public sealed class DatabaseView : ContentView
 		_resetting = true;
 		_search.Text = "";
 		_resetting = false;
-		_suggestions.Children.Clear();
+		foreach (var r in _suggestionRows) r.Card.IsVisible = false;
 		RefreshTabs();
 		RefreshFilterButton();
 		ShowHint();
@@ -464,24 +493,32 @@ public sealed class DatabaseView : ContentView
 	private void RefreshFilterButton()
 		=> _filterButton.Text = $"⚙ 查询条件：{_filters.Describe()} ›";
 
+	private readonly List<Button> _tabButtons = new();
 	private void RefreshTabs()
 	{
-		_tabs.Children.Clear();
-		for (int i = 0; i < 2; i++)
+		if (_tabButtons.Count == 0)
 		{
-			int index = i;
-			var chip = Ui.Chip(i == 0 ? "相遇数据库" : "配信数据库", i == _tab);
-			chip.Clicked += async (_, _) =>
+			for (int i = 0; i < 2; i++)
 			{
-				_tab = index;
-				RefreshTabs();
-				if ((_search.Text ?? "").Trim().Length > 0 || !_filters.IsDefault)
-					await SearchAsync();
-				else
-					ShowHint();
-			};
-			_tabs.Add(chip);
+				int index = i;
+				var chip = Ui.Chip(i == 0 ? "相遇数据库" : "配信数据库", i == _tab);
+				chip.Clicked += async (_, _) =>
+				{
+					if (_tab == index) return;
+					_tab = index;
+					RefreshTabs();
+					if ((_search.Text ?? "").Trim().Length > 0 || !_filters.IsDefault)
+						await SearchAsync();
+					else
+						ShowHint();
+				};
+				_tabButtons.Add(chip);
+				_tabs.Add(chip);
+			}
+			return;
 		}
+		for (int i = 0; i < _tabButtons.Count; i++)
+			Ui.SetChipSelected(_tabButtons[i], i == _tab);
 	}
 
 	private void ShowHint()
@@ -492,33 +529,43 @@ public sealed class DatabaseView : ContentView
 			: "输入宝可梦名字或活动名搜索全部配信，点生成带配信信息进入编辑页，再选择写入位置。", 14, color: Ui.Sub));
 	}
 
+	private readonly List<(Border Card, Image Sprite, Label Label, ushort Species)> _suggestionRows = new();
 	private void RefreshSuggestions()
 	{
-		_suggestions.Children.Clear();
 		var query = (_search.Text ?? "").Trim();
-		if (query.Length == 0)
-			return;
-		foreach (var species in Names.SpeciesSuggestions(query, 8))
+		var species = query.Length == 0 ? new List<ushort>() : Names.SpeciesSuggestions(query, 8);
+		for (int i = 0; i < species.Count; i++)
 		{
-			var row = new HorizontalStackLayout { Spacing = 10 };
-			row.Add(Ui.PokemonSprite(species, false, 36));
-			var label = Ui.Label($"{Names.Species(species)}  #{species:0000}", 15);
-			label.VerticalTextAlignment = TextAlignment.Center;
-			row.Add(label);
-			var card = Ui.CardView(row, 8);
-			var tap = new TapGestureRecognizer();
-			var captured = species;
-			tap.Tapped += async (_, _) =>
+			if (i >= _suggestionRows.Count)
 			{
-				_search.Text = Names.Species(captured);
-				_suggestions.Children.Clear();
-				await SearchAsync();
-			};
-			card.GestureRecognizers.Add(tap);
-			_suggestions.Add(card);
+				var sprite = Ui.PokemonSprite(species[i], false, 36);
+				var label = Ui.Label("", 15);
+				label.VerticalTextAlignment = TextAlignment.Center;
+				var row = new HorizontalStackLayout { Spacing = 10 };
+				row.Add(sprite);
+				row.Add(label);
+				var card = Ui.CardView(row, 8);
+				int rowIndex = _suggestionRows.Count;
+				var tap = new TapGestureRecognizer();
+				tap.Tapped += async (_, _) =>
+				{
+					_search.Text = Names.Species(_suggestionRows[rowIndex].Species);
+					foreach (var r in _suggestionRows) r.Card.IsVisible = false;
+					await SearchAsync();
+				};
+				card.GestureRecognizers.Add(tap);
+				_suggestionRows.Add((card, sprite, label, species[i]));
+				_suggestions.Add(card);
+			}
+			var entry = _suggestionRows[i];
+			_suggestionRows[i] = (entry.Card, entry.Sprite, entry.Label, species[i]);
+			entry.Card.IsVisible = true;
+			entry.Label.Text = $"{Names.Species(species[i])}  #{species[i]:0000}";
+			Ui.SetPokemonSprite(entry.Sprite, species[i], false);
 		}
+		for (int i = species.Count; i < _suggestionRows.Count; i++)
+			_suggestionRows[i].Card.IsVisible = false;
 	}
-
 	private void DebounceSearch()
 	{
 		_debounce?.Cancel();
@@ -545,8 +592,10 @@ public sealed class DatabaseView : ContentView
 			return;
 		}
 		int generation = ++_searchGeneration;
-		_list.Children.Clear();
-		_list.Add(Ui.Label("搜索中…", 14, color: Ui.Sub));
+		// Keep previous results visible while searching: clearing to
+		// a lone 搜索中… blanked the page (reads as black/flicker).
+		if (_list.Children.Count == 0)
+			_list.Add(Ui.Label("搜索中…", 14, color: Ui.Sub));
 		try
 		{
 			if (_tab == 0)
@@ -693,6 +742,13 @@ public sealed class DbFilterPage : ContentPage
 	private readonly Names.DbFilters _filters;
 	private readonly Func<Names.DbFilters, Task> _onApply;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
+	private bool _built;
+	private Label? _speciesValue;
+	private readonly Label?[] _moveValues = new Label?[4];
+	private Label? _versionValue;
+	private readonly Dictionary<string, List<Button>> _triChips = new();
+	private Switch? _eggSwitch;
+	private Switch? _giftSwitch;
 
 	// Species/move picker items are identical every time the filter
 	// page opens; build the ~1000-row lists once, not on every tap.
@@ -735,59 +791,54 @@ public sealed class DbFilterPage : ContentPage
 		Refresh();
 	}
 
+	// Built once, updated in place: returning from the species/move
+	// picker used to clear+rebuild the whole page during the pop
+	// transition, which left a black/blank screen on device.
 	private void Refresh()
 	{
-		_layout.Children.Clear();
+		if (_built) { UpdateValues(); return; }
+		_built = true;
 		_layout.Add(Ui.Label(_encounter ? "相遇数据库" : "配信数据库", 22, bold: true));
-
-		_layout.Add(TriStateRow("闪光", _filters.ShinyOnly, v => { _filters.ShinyOnly = v; Refresh(); }));
-		_layout.Add(TriStateRow("蛋", _filters.EggOnly, v => { _filters.EggOnly = v; Refresh(); }));
-
-		_layout.Add(Ui.ValueRow("宝可梦",
-			_filters.Species == 0 ? "任意" : Names.Species(_filters.Species), async () =>
+		_layout.Add(TriStateRow("闪光", () => _filters.ShinyOnly, v => _filters.ShinyOnly = v));
+		_layout.Add(TriStateRow("蛋", () => _filters.EggOnly, v => _filters.EggOnly = v));
+		_layout.Add(ValueRow("宝可梦", out _speciesValue, async () =>
 		{
 			await Navigation.PushAsync(new PickerPage("选择宝可梦", SpeciesItems(), item =>
 			{
 				_filters.Species = (ushort)item.Id;
-				Refresh();
+				UpdateValues();
 				return Task.CompletedTask;
 			}));
 		}));
-
 		for (int i = 0; i < 4; i++)
 		{
 			int index = i;
-			_layout.Add(Ui.ValueRow($"招式{index + 1}",
-				_filters.Moves[index] == 0 ? "任意" : Names.Move(_filters.Moves[index]), async () =>
+			_layout.Add(ValueRow($"招式{index + 1}", out _moveValues[index], async () =>
 			{
 				await Navigation.PushAsync(new PickerPage($"选择招式{index + 1}", MoveItems(), item =>
 				{
 					_filters.Moves[index] = (ushort)item.Id;
-					Refresh();
+					UpdateValues();
 					return Task.CompletedTask;
 				}));
 			}));
 		}
-
-		_layout.Add(Ui.ValueRow("来源版本",
-			_filters.Version is { } v ? Names.VersionName(v) : "任意", async () =>
+		_layout.Add(ValueRow("来源版本", out _versionValue, async () =>
 		{
 			var items = new List<PickerItem> { new(-1, "任意") };
 			items.AddRange(Names.TemplateVersions.Select(t => new PickerItem((int)t.Version, t.Label)));
 			await Navigation.PushAsync(new PickerPage("选择来源版本", items, item =>
 			{
 				_filters.Version = item.Id < 0 ? null : (GameVersion)item.Id;
-				Refresh();
+				UpdateValues();
 				return Task.CompletedTask;
 			}));
 		}));
-
 		if (_encounter)
 		{
-			_layout.Add(SwitchRow("宝可梦的蛋", _filters.IncludeEgg, v => _filters.IncludeEgg = v));
-			_layout.Add(SwitchRow("宝可梦的配信", _filters.IncludeGift, v => _filters.IncludeGift = v));
+			_layout.Add(SwitchRow("宝可梦的蛋", _filters.IncludeEgg, v => _filters.IncludeEgg = v, out _eggSwitch));
+			_layout.Add(SwitchRow("宝可梦的配信", _filters.IncludeGift, v => _filters.IncludeGift = v, out _giftSwitch));
 		}
-
 		var buttons = new Grid
 		{
 			ColumnDefinitions =
@@ -815,7 +866,7 @@ public sealed class DbFilterPage : ContentPage
 			_filters.Version = fresh.Version;
 			_filters.IncludeEgg = fresh.IncludeEgg;
 			_filters.IncludeGift = fresh.IncludeGift;
-			Refresh();
+			UpdateValues();
 		};
 		var cancel = Ui.Button("取消");
 		cancel.Clicked += async (_, _) => await Navigation.PopAsync();
@@ -823,15 +874,60 @@ public sealed class DbFilterPage : ContentPage
 		buttons.Add(reset, 1, 0);
 		buttons.Add(cancel, 2, 0);
 		_layout.Add(buttons);
+		UpdateValues();
 	}
 
-	private Border TriStateRow(string label, bool? value, Action<bool?> set)
+	private Border ValueRow(string label, out Label valueLabel, Func<Task> onTap)
+	{
+		valueLabel = Ui.Label("任意", 15);
+		valueLabel.VerticalTextAlignment = TextAlignment.Center;
+		var right = new HorizontalStackLayout { Spacing = 6 };
+		right.Add(valueLabel);
+		var chevron = Ui.Label("›", 18, color: Ui.Sub);
+		chevron.VerticalTextAlignment = TextAlignment.Center;
+		right.Add(chevron);
+		var row = Ui.Row(label, right);
+		var tap = new TapGestureRecognizer();
+		tap.Tapped += async (_, _) => await onTap();
+		row.GestureRecognizers.Add(tap);
+		return row;
+	}
+
+	private void UpdateValues()
+	{
+		if (_speciesValue is not null)
+			_speciesValue.Text = _filters.Species == 0 ? "任意" : Names.Species(_filters.Species);
+		for (int i = 0; i < 4; i++)
+			if (_moveValues[i] is not null)
+				_moveValues[i]!.Text = _filters.Moves[i] == 0 ? "任意" : Names.Move(_filters.Moves[i]);
+		if (_versionValue is not null)
+			_versionValue.Text = _filters.Version is { } v ? Names.VersionName(v) : "任意";
+		RecolorTri("闪光", _filters.ShinyOnly);
+		RecolorTri("蛋", _filters.EggOnly);
+		if (_eggSwitch is not null && _eggSwitch.IsToggled != _filters.IncludeEgg)
+			_eggSwitch.IsToggled = _filters.IncludeEgg;
+		if (_giftSwitch is not null && _giftSwitch.IsToggled != _filters.IncludeGift)
+			_giftSwitch.IsToggled = _filters.IncludeGift;
+	}
+
+	private void RecolorTri(string label, bool? value)
+	{
+		if (!_triChips.TryGetValue(label, out var chips)) return;
+		bool?[] values = { null, true, false };
+		for (int i = 0; i < chips.Count; i++)
+			Ui.SetChipSelected(chips[i], value == values[i]);
+	}
+
+	private Border TriStateRow(string label, Func<bool?> get, Action<bool?> set)
 	{
 		var row = new HorizontalStackLayout { Spacing = 8 };
+		var chips = new List<Button>();
+		_triChips[label] = chips;
 		void AddChip(string text, bool? chipValue)
 		{
-			var chip = Ui.Chip(text, value == chipValue);
-			chip.Clicked += (_, _) => set(chipValue);
+			var chip = Ui.Chip(text, get() == chipValue);
+			chip.Clicked += (_, _) => { set(chipValue); RecolorTri(label, get()); };
+			chips.Add(chip);
 			row.Add(chip);
 		}
 		AddChip("任意", null);
@@ -840,9 +936,9 @@ public sealed class DbFilterPage : ContentPage
 		return Ui.Row(label, row);
 	}
 
-	private Border SwitchRow(string label, bool value, Action<bool> set)
+	private Border SwitchRow(string label, bool value, Action<bool> set, out Switch sw)
 	{
-		var sw = new Switch { IsToggled = value, OnColor = Ui.Accent };
+		sw = new Switch { IsToggled = value, OnColor = Ui.Accent };
 		sw.Toggled += (_, e) => set(e.Value);
 		return Ui.Row(label, sw);
 	}

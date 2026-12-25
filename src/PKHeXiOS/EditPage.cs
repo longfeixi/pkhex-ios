@@ -576,7 +576,9 @@ public sealed class EditPage : ContentPage
 		{
 			set(item.Id);
 			RefreshHeader();
-			Rebuild();
+			// Defer tab rebuild until pop transition settles:
+			// clearing+rebuilding mid-transition left black page.
+			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(320), Rebuild);
 			return Task.CompletedTask;
 		}, hint, categories));
 	}

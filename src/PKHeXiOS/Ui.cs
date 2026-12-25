@@ -561,6 +561,20 @@ public static class Ui
 		_ = LoadSpriteAsync(image, path, fallback, generation);
 	}
 
+	/// <summary>Point an EXISTING Image at a package sprite path, reusing
+	/// the control (cache hits synchronous, previous image stays on miss).</summary>
+	public static void SetSpritePath(Image image, string? path)
+	{
+		int generation = NextSpriteGeneration(image);
+		if (path is null) { image.Source = null; return; }
+		if (TryGetCachedSource(path, out var cached) && cached is not null)
+		{
+			if (!ReferenceEquals(image.Source, cached)) image.Source = cached;
+			return;
+		}
+		_ = LoadSpriteAsync(image, path, null, generation);
+	}
+
 	private static async Task LoadSpriteAsync(Image image, string path, string? fallbackPath = null,
 		int generation = 0)
 	{
@@ -1256,7 +1270,7 @@ public sealed record PickerItem(int Id, string Title, string? Subtitle = null, s
 /// Searchable list picker page (species / moves / items / locations...).
 /// Performance: rows are pooled and reused (never rebuilt per keystroke),
 /// search is debounced, matching uses precomputed search text, rows
-/// render in batches of 24 with small pixel sprites and auto-append
+/// render in batches of 24 with HD sprites (row controls reused,\n/// cache hits synchronous, first rows preloaded) and auto-append
 /// on scroll (prefetched before the bottom), so every result is
 /// reachable by scrolling — no "只显示前 24 条" cutoff — while
 /// tapping 宝可梦/招式 in database filters still reacts at once.
@@ -1279,6 +1293,7 @@ public sealed class PickerPage : ContentPage
 	private List<int> _filtered = [];
 	private int _shown;
 	private bool _appending;
+	private bool _picking;
 
 	private sealed class Row
 	{
@@ -1301,6 +1316,12 @@ public sealed class PickerPage : ContentPage
 		_searchText = _items.Select(i => $"{i.Title}\n{i.Id}\n{i.Subtitle}").ToArray();
 		_onPick = onPick;
 		Ui.ApplyPageTheme(this);
+		// HD picker sprites without the old pixel tradeoff: warm the
+		// first rows' HD artwork in the background while the page
+		// pushes, so opening/searching hits the synchronous cache.
+		Ui.PreloadPokemonSprites(_items.Where(i => i.Species > 0).Take(72)
+			.Select(i => (i.Species, i.Shiny, (byte)0)), delayMs: 0);
+		Ui.PreloadItemSprites(_items.Where(i => i.ItemId > 0).Take(72).Select(i => i.ItemId));
 
 		_search = Ui.Entry("", searchHint);
 		_search.TextChanged += (_, _) => DebounceRefresh();
@@ -1421,10 +1442,23 @@ public sealed class PickerPage : ContentPage
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += async (_, _) =>
 		{
-			if (row.Item is not { } item)
+			// Guard double-taps: a second tap during the pop used to
+			// pop the page underneath too, leaving a black screen.
+			if (_picking || row.Item is not { } item)
 				return;
-			await Navigation.PopAsync();
-			await _onPick(item);
+			_picking = true;
+			_search.Unfocus();
+			try
+			{
+				await Navigation.PopAsync();
+				await _onPick(item);
+			}
+			catch (Exception ex)
+			{
+				var host = Application.Current?.Windows.FirstOrDefault()?.Page;
+				if (host is not null)
+					await host.DisplayAlert("选择失败", ex.Message, "好");
+			}
 		};
 		card.GestureRecognizers.Add(tap);
 		_rows.Add(row);
@@ -1454,20 +1488,16 @@ public sealed class PickerPage : ContentPage
 		row.SpriteKey = key;
 		if (key.Length == 0)
 			return;
-		// Picker rows use the small pixel sprite (trimmed/upscaled,
-		// fast to decode) instead of 256px HD artwork: 24 HD decodes
-		// on open was the database picker lag. Box/editor keep HD.
-		var sprite = item.Species > 0
-			? Ui.SpriteImage($"sprites/{item.Species}{(item.Shiny ? "s" : "")}.png", 44,
-				$"sprites_hd/{item.Species}{(item.Shiny ? "s" : "")}.png")
-			: item.ItemId > 0
-				? Ui.ItemSprite(item.ItemId, 40)
-				: Ui.SpriteImage(item.SpritePath, 40);
-		int index = row.Layout.Children.IndexOf(row.Sprite);
-		row.Layout.Children.RemoveAt(index);
-		row.Layout.Children.Insert(index, sprite);
-		Grid.SetColumn(sprite, 0);
-		row.Sprite = sprite;
+		// HD artwork (user: database picker must not be pixel style),
+		// reusing the row's existing Image: replacing the control per
+		// row re-decoded and flashed; SetPokemonSprite applies cache
+		// hits synchronously and keeps the old sprite on a miss.
+		if (item.Species > 0)
+			Ui.SetPokemonSprite(row.Sprite, item.Species, item.Shiny);
+		else if (item.ItemId > 0)
+			Ui.SetItemSprite(row.Sprite, item.ItemId);
+		else
+			Ui.SetSpritePath(row.Sprite, item.SpritePath);
 	}
 
 	private void Refresh()
@@ -1556,6 +1586,7 @@ public sealed class SlotPickerPage : ContentPage
 	private readonly string _hint;
 	private readonly VerticalStackLayout _layout = Ui.PageLayout();
 	private int _box;
+	private bool _picking;
 
 	public SlotPickerPage(string title, int startBox, Func<SlotRef, Task> onPick,
 		Func<PKM?, bool>? slotEnabled = null, bool confirmOverwrite = true,
@@ -1704,6 +1735,7 @@ public sealed class SlotPickerPage : ContentPage
 		var tap = new TapGestureRecognizer();
 		tap.Tapped += async (_, _) =>
 		{
+			if (_picking) return;
 			var occupant = SaveSession.SafeGetSlot(slotRef);
 			if (_confirmOverwrite && occupant is not null)
 			{
@@ -1713,6 +1745,7 @@ public sealed class SlotPickerPage : ContentPage
 				if (!overwrite)
 					return;
 			}
+			_picking = true;
 			Ui.Haptic();
 			await Navigation.PopAsync();
 			try
