@@ -1155,7 +1155,7 @@ public sealed class ValueBar : ContentView
 }
 
 /// <summary>One selectable row in a picker.</summary>
-public sealed record PickerItem(int Id, string Title, string? Subtitle = null, string? SpritePath = null, ushort Species = 0, bool Shiny = false, int ItemId = 0, bool Highlight = false);
+public sealed record PickerItem(int Id, string Title, string? Subtitle = null, string? SpritePath = null, ushort Species = 0, bool Shiny = false, int ItemId = 0, bool Highlight = false, int Category = -1);
 
 /// <summary>
 /// retrigger v0.3.16 #2 (runner capacity)
@@ -1175,6 +1175,7 @@ public sealed class PickerPage : ContentPage
 	private readonly Label _footer = Ui.Label("", 13, color: Ui.Sub);
 	private readonly List<Row> _rows = new();
 	private bool _onlyHighlight;
+	private int _category; // 0 = 全部, else PickerItem.Category
 	private bool _filled;
 	private CancellationTokenSource? _debounce;
 	private const int MaxRows = 24;
@@ -1190,7 +1191,7 @@ public sealed class PickerPage : ContentPage
 		public string SpriteKey = "";
 	}
 
-	public PickerPage(string title, IReadOnlyList<PickerItem> items, Func<PickerItem, Task> onPick, string searchHint = "搜索名称 / 编号")
+	public PickerPage(string title, IReadOnlyList<PickerItem> items, Func<PickerItem, Task> onPick, string searchHint = "搜索名称 / 编号", IReadOnlyList<string>? categories = null)
 	{
 		Title = title;
 		// Highlight-first once (only when needed); search text once.
@@ -1206,6 +1207,38 @@ public sealed class PickerPage : ContentPage
 
 		var layout = Ui.PageLayout();
 		layout.Add(_search);
+		if (categories is { Count: > 1 })
+		{
+			// Bag-like category tabs (v0.3.19, held-item picker): same
+			// horizontal chip row as the bag pouches, no scrollbar,
+			// chips recolored in place so switching is instant.
+			// Index 0 is 全部; item Category values match chip indexes.
+			// Id 0 （无） stays visible in every category (see Refresh).
+			var chips = new HorizontalStackLayout { Spacing = 8, Padding = new Thickness(0, 4) };
+			var buttons = new List<Button>();
+			for (int i = 0; i < categories.Count; i++)
+			{
+				int index = i;
+				var chip = Ui.Chip(categories[i], i == 0);
+				chip.Clicked += (_, _) =>
+				{
+					if (_category == index)
+						return;
+					_category = index;
+					for (int j = 0; j < buttons.Count; j++)
+						Ui.SetChipSelected(buttons[j], j == index);
+					Refresh();
+				};
+				buttons.Add(chip);
+				chips.Add(chip);
+			}
+			layout.Add(new ScrollView
+			{
+				Orientation = ScrollOrientation.Horizontal,
+				HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
+				Content = chips,
+			});
+		}
 		if (_items.Any(i => i.Highlight))
 		{
 			var filterRow = new HorizontalStackLayout { Spacing = 8 };
@@ -1334,6 +1367,8 @@ public sealed class PickerPage : ContentPage
 		{
 			var item = _items[i];
 			if (_onlyHighlight && !item.Highlight && item.Id != 0)
+				continue;
+			if (_category > 0 && item.Category != _category && item.Id != 0)
 				continue;
 			if (query.Length > 0
 				&& !_searchText[i].Contains(query, StringComparison.OrdinalIgnoreCase))
