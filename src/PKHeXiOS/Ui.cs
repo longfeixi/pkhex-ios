@@ -1161,9 +1161,11 @@ public sealed record PickerItem(int Id, string Title, string? Subtitle = null, s
 /// retrigger v0.3.16 #2 (runner capacity)
 /// Searchable list picker page (species / moves / items / locations...).
 /// Performance: rows are pooled and reused (never rebuilt per keystroke),
-/// search is debounced, matching uses precomputed search text, only
-/// 24 rows render with small pixel sprites, so tapping 宝可梦/招式
-/// in database filters reacts at once.
+/// search is debounced, matching uses precomputed search text, rows
+/// render in batches of 24 with small pixel sprites and auto-append
+/// on scroll (prefetched before the bottom), so every result is
+/// reachable by scrolling — no "只显示前 24 条" cutoff — while
+/// tapping 宝可梦/招式 in database filters still reacts at once.
 /// </summary>
 public sealed class PickerPage : ContentPage
 {
@@ -1179,11 +1181,15 @@ public sealed class PickerPage : ContentPage
 	private bool _filled;
 	private CancellationTokenSource? _debounce;
 	private const int MaxRows = 24;
+	private ScrollView? _scroll;
+	private List<int> _filtered = [];
+	private int _shown;
+	private bool _appending;
 
 	private sealed class Row
 	{
 		public required Border Card;
-		public required HorizontalStackLayout Layout;
+		public required Grid Layout;
 		public required Image Sprite;
 		public required Label Title;
 		public required Label Subtitle;
@@ -1263,7 +1269,9 @@ public sealed class PickerPage : ContentPage
 		layout.Add(_list);
 		_footer.IsVisible = false;
 		layout.Add(_footer);
-		Content = new ScrollView { Content = layout };
+		_scroll = new ScrollView { Content = layout };
+		_scroll.Scrolled += (_, _) => MaybeAppendMore();
+		Content = _scroll;
 	}
 
 	protected override void OnAppearing()
@@ -1301,9 +1309,19 @@ public sealed class PickerPage : ContentPage
 		var texts = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
 		texts.Add(title);
 		texts.Add(subtitle);
-		var layout = new HorizontalStackLayout { Spacing = 12 };
-		layout.Add(sprite);
-		layout.Add(texts);
+		// Grid so long titles (TM names) truncate inside the Star
+		// column instead of overflowing the card (same fix as bag rows).
+		var layout = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(GridLength.Auto),
+				new ColumnDefinition(GridLength.Star),
+			},
+			ColumnSpacing = 12,
+		};
+		layout.Add(sprite, 0, 0);
+		layout.Add(texts, 1, 0);
 		var card = Ui.CardView(layout, 10);
 		var row = new Row { Card = card, Layout = layout, Sprite = sprite, Title = title, Subtitle = subtitle };
 		var tap = new TapGestureRecognizer();
@@ -1354,6 +1372,7 @@ public sealed class PickerPage : ContentPage
 		int index = row.Layout.Children.IndexOf(row.Sprite);
 		row.Layout.Children.RemoveAt(index);
 		row.Layout.Children.Insert(index, sprite);
+		Grid.SetColumn(sprite, 0);
 		row.Sprite = sprite;
 	}
 
@@ -1361,8 +1380,7 @@ public sealed class PickerPage : ContentPage
 	{
 		_debounce?.Cancel();
 		var query = (_search.Text ?? "").Trim();
-		int shown = 0;
-		bool hasMore = false;
+		_filtered = [];
 		for (int i = 0; i < _items.Length; i++)
 		{
 			var item = _items[i];
@@ -1373,25 +1391,57 @@ public sealed class PickerPage : ContentPage
 			if (query.Length > 0
 				&& !_searchText[i].Contains(query, StringComparison.OrdinalIgnoreCase))
 				continue;
-			if (shown >= MaxRows)
-			{
-				hasMore = true;
-				break;
-			}
-			var row = shown < _rows.Count ? _rows[shown] : CreateRow();
-			UpdateRow(row, item);
-			shown++;
+			_filtered.Add(i);
 		}
-		for (int i = shown; i < _rows.Count; i++)
+		_shown = 0;
+		AppendBatch();
+		_footer.IsVisible = _filtered.Count == 0;
+		_footer.Text = "没有匹配的结果。";
+		// New search/category starts at the top; then fill tall screens.
+		Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), async () =>
+		{
+			try { if (_scroll is not null) await _scroll.ScrollToAsync(0, 0, false); }
+			catch { }
+			MaybeAppendMore();
+		});
+	}
+
+	/// <summary>Render the next batch of filtered rows, reusing pooled rows.</summary>
+	private void AppendBatch()
+	{
+		int target = Math.Min(_shown + MaxRows, _filtered.Count);
+		for (int i = _shown; i < target; i++)
+		{
+			var row = i < _rows.Count ? _rows[i] : CreateRow();
+			UpdateRow(row, _items[_filtered[i]]);
+		}
+		for (int i = target; i < _rows.Count; i++)
 		{
 			_rows[i].Item = null;
 			_rows[i].Card.IsVisible = false;
 		}
-		_footer.IsVisible = hasMore || shown == 0;
-		_footer.Text = hasMore
-			? $"只显示前 {MaxRows} 条，请输入关键词缩小范围。"
-			: "没有匹配的结果。";
+		_shown = target;
 	}
+
+	/// <summary>
+	/// Scroll auto-load: append the next batch well before the user
+	/// reaches the bottom, one batch per frame at most, so the full
+	/// list scrolls with no cutoff and no waiting.
+	/// </summary>
+	private void MaybeAppendMore()
+	{
+		if (_appending || _scroll is null || _shown >= _filtered.Count)
+			return;
+		double remaining = _scroll.ContentSize.Height - (_scroll.ScrollY + _scroll.Height);
+		if (remaining > 1800)
+			return;
+		_appending = true;
+		try { AppendBatch(); }
+		finally { _appending = false; }
+		if (_shown < _filtered.Count)
+			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(16), MaybeAppendMore);
+	}
+
 }
 
 
