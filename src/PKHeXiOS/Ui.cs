@@ -513,10 +513,34 @@ public static class Ui
 		ImageSource? source = null;
 		try
 		{
-			using var stream = await FileSystem.OpenAppPackageFileAsync(path);
-			using var ms = new MemoryStream();
-			await stream.CopyToAsync(ms);
-			var bytes = ms.ToArray();
+			// HD item icons first (v0.3.18): PokeAPI items/ mixes tiny
+			// 30px pixel sprites (old mega stones, balls, berries...)
+			// with 160px Z-A/SV art. DownloadHdItems.py fetches HD bag
+			// sprites into items_hd/{slug}.png at build time; preferring
+			// them here covers every surface that asks for items/... —
+			// bag, held-item badge, detail card, editor header/pickers,
+			// donut berries — with the old sprite as fallback.
+			byte[]? bytes = null;
+			if (path.StartsWith("items/", StringComparison.Ordinal))
+			{
+				try
+				{
+					using var hd = await FileSystem.OpenAppPackageFileAsync(
+						"items_hd/" + path["items/".Length..]);
+					using var hdMs = new MemoryStream();
+					await hd.CopyToAsync(hdMs);
+					if (hdMs.Length > 0)
+						bytes = hdMs.ToArray();
+				}
+				catch { /* no HD icon: fall through to items/ */ }
+			}
+			if (bytes is null)
+			{
+				using var stream = await FileSystem.OpenAppPackageFileAsync(path);
+				using var ms = new MemoryStream();
+				await stream.CopyToAsync(ms);
+				bytes = ms.ToArray();
+			}
 			// Pokémon and item sprites: trim transparent padding
 			// and integer-upscale so the artwork fills the fixed
 			// display box like the circled normal Arceus. Item sprites
