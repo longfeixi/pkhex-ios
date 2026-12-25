@@ -750,12 +750,15 @@ public static class Names
 	/// counted, never thrown.
 	/// </summary>
 	public static (int Pouches, int FilledSlots, int Errors) AddAllItems(PlayerBag bag,
-		GameVersion version = GameVersion.Any, byte gender = 0)
+		GameVersion version = GameVersion.Any, byte gender = 0,
+		InventoryType? onlyPouch = null, int quantity = 995)
 	{
 		int pouches = 0, filled = 0, errors = 0;
 		foreach (var pouch in bag.Pouches)
 		{
 			if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)
+				continue;
+			if (onlyPouch is { } only && pouch.Type != only)
 				continue;
 			try
 			{
@@ -768,11 +771,21 @@ public static class Names
 				}
 				foreach (var id in legal)
 					pouch.GiveItem(bag, id);
-				// Make sure pre-existing over-max counts are clamped.
+				// Set exactly the requested quantity, clamped per
+				// item max (key items/TMs/mega stones stay 1); an
+				// item whose max is 0 can never be held, clear it.
 				foreach (var item in pouch.Items)
 				{
-					if (item.Index != 0 && item.Count > 0)
-						item.Count = bag.Clamp(pouch.Type, item.Index, item.Count);
+					if (item.Index == 0 || item.Count <= 0)
+						continue;
+					int max;
+					try { max = bag.GetMaxCount(pouch.Type, item.Index); }
+					catch { max = bag.Clamp(pouch.Type, item.Index, quantity); }
+					int target = Math.Min(Math.Max(quantity, 1), max);
+					if (target <= 0)
+						item.Clear();
+					else
+						item.Count = target;
 				}
 				pouches++;
 				filled += pouch.Items.Count(it => it.Index != 0 && it.Count > 0);
@@ -1923,6 +1936,106 @@ public static class Names
 			shinySupport, detailSupport, note);
 	}
 
+	// ---- 锁闪判定 (shiny availability) ----
+
+	private static readonly Dictionary<(EntityContext, ushort), bool> ShinyAvailableCache = new();
+
+	private static int DexContextRank(EntityContext context) => context switch
+	{
+		EntityContext.Gen1 => 10,
+		EntityContext.Gen2 => 20,
+		EntityContext.Gen3 => 30,
+		EntityContext.Gen4 => 40,
+		EntityContext.Gen5 => 50,
+		EntityContext.Gen6 => 60,
+		EntityContext.Gen7 => 70,
+		EntityContext.Gen7b => 75,
+		EntityContext.Gen8 => 80,
+		EntityContext.Gen8b => 81,
+		EntityContext.Gen8a => 82,
+		EntityContext.Gen9 => 90,
+		EntityContext.Gen9a => 95,
+		_ => 0,
+	};
+
+	/// <summary>
+	/// True when a shiny of this species has legitimately existed in
+	/// this game or an earlier one (wild/static/egg encounter, mystery
+	/// gift, or a shiny pre-evolution that evolves into it) — i.e. it
+	/// could be seen in this dex directly or via transfer. Species
+	/// shiny-locked everywhere up to this game (e.g. SV 厄诡椪/桃歹郎/
+	/// 太乐巴戈斯/够赞狗, Z-A 胡帕/玛机雅娜/玛夏多) return false:
+	/// one-click complete must not grant their shiny-seen flag and
+	/// the manual 闪 toggle is disabled for them. Derived from the
+	/// encounter/gift database, cached per context+species; the first
+	/// call for a context also warms the gift database.
+	/// </summary>
+	public static bool DexShinyAvailable(SaveFile sav, ushort species)
+	{
+		var key = (sav.Context, species);
+		lock (ShinyAvailableCache)
+		{
+			if (ShinyAvailableCache.TryGetValue(key, out bool cached))
+				return cached;
+		}
+		bool available = ComputeDexShinyAvailable(sav, species);
+		lock (ShinyAvailableCache)
+			ShinyAvailableCache[key] = available;
+		return available;
+	}
+
+	private static bool ComputeDexShinyAvailable(SaveFile sav, ushort species)
+	{
+		var candidates = new HashSet<ushort> { species };
+		try
+		{
+			foreach (var (pre, _) in EvolutionTree.GetEvolutionTree(sav.Context)
+				.Reverse.GetPreEvolutions(species, 0))
+				candidates.Add(pre);
+		}
+		catch { /* no evolution tree for this context: species only */ }
+		int rank = DexContextRank(sav.Context);
+		foreach (ushort candidate in candidates)
+		{
+			try
+			{
+				var encounters = SearchEncounters([candidate],
+					new DbFilters { IncludeGift = true, IncludeEgg = true }, 10000);
+				if (encounters.Any(e => e.Shiny != Shiny.Never
+					&& DexContextRank(e.Context) <= rank))
+					return true;
+			}
+			catch { /* keep checking other candidates */ }
+		}
+		return false;
+	}
+
+	/// <summary>Cache-only shiny-availability probe for UI binds:
+	/// false return = not computed yet (never blocks on a search).</summary>
+	public static bool TryDexShinyAvailable(SaveFile sav, ushort species, out bool available)
+	{
+		lock (ShinyAvailableCache)
+			return ShinyAvailableCache.TryGetValue((sav.Context, species), out available);
+	}
+
+	/// <summary>
+	/// Warm the shiny-availability cache for every dex species off
+	/// the UI thread (dex page open), so manual 闪 toggles and
+	/// one-click complete never wait on encounter searches.
+	/// </summary>
+	public static Task PreloadDexShinyAvailability(SaveFile sav)
+	{
+		return Task.Run(() =>
+		{
+			try
+			{
+				foreach (ushort sp in DexSpecies(sav))
+					DexShinyAvailable(sav, sp);
+			}
+			catch { /* cache warm-up only */ }
+		});
+	}
+
 	/// <summary>
 	/// Dispatch to the concrete dex block's bulk/entry APIs. Every branch
 	/// writes into the save's own dex bytes (export SAV to persist).
@@ -2304,15 +2417,22 @@ public static class Names
 			foreach (var entry in section.Entries)
 			{
 				ushort sp = entry.Species;
+				// 锁闪 species never gain shiny-seen from one-click,
+				// and a pre-existing (impossible) shiny flag is stripped.
+				bool shinyHere = shinyToo && DexShinyAvailable(sav, sp);
 				if (sav is SAV8LA la)
-					SetDexFlagsLA(la, sp, true, true, shinyToo);
+					SetDexFlagsLA(la, sp, true, true, shinyHere);
 				else if (sav.Generation <= 3)
 				{
 					sav.SetSeen(sp, true);
 					sav.SetCaught(sp, true);
 				}
 				else
-					DexApply(sav, ops => ops.EntryAll(sp, shinyToo));
+				{
+					DexApply(sav, ops => ops.EntryAll(sp, shinyHere));
+					if (shinyToo && !shinyHere)
+						ClearDexShinyOnly(sav, sp);
+				}
 			}
 		}
 		catch (Exception ex)
@@ -2320,8 +2440,11 @@ public static class Names
 			return $"完成{section.Name}图鉴失败：{ex.Message}";
 		}
 		var (seen, caught, shiny, total) = DexSectionCompletion(sav, section);
+		int locked = shinyToo
+			? section.Entries.Count(e => !DexShinyAvailable(sav, e.Species)) : 0;
 		return $"{section.Name}图鉴完成：见过 {seen}/{total} · 捕获 {caught}/{total}"
 			+ (shinyToo ? $" · 闪光见过 {shiny}/{total}" : "")
+			+ (locked > 0 ? $"（{locked} 种锁闪未给闪光）" : "")
 			+ "（已写入存档，导出 SAV 生效）";
 	}
 
@@ -2339,6 +2462,12 @@ public static class Names
 		bool wantSeen = seen ?? current.Seen;
 		bool wantCaught = caught ?? current.Caught;
 		bool wantShiny = shinySeen ?? current.ShinySeen;
+		// 锁闪 species cannot be manually marked shiny-seen either:
+		// an explicit shiny-on request is dropped, and a pre-existing
+		// impossible shiny flag is stripped by the write below.
+		bool shinyLocked = sav.Generation >= 5 && !DexShinyAvailable(sav, species);
+		if (shinyLocked)
+			wantShiny = false;
 		if (wantCaught || wantShiny)
 			wantSeen = true;
 		if (!wantSeen)
@@ -2369,7 +2498,7 @@ public static class Names
 				DexApply(sav, ops => ops.EntryAll(species, wantShiny));
 				if (!wantCaught)
 					ClearDexCaughtOnly(sav, species);
-				if (!wantShiny && current.ShinySeen)
+				if ((!wantShiny && current.ShinySeen) || shinyLocked)
 					ClearDexShinyOnly(sav, species);
 			}
 			else
@@ -2505,28 +2634,31 @@ public static class Names
 			return "此版本没有图鉴数据。";
 		try
 		{
-			if (sav is SAV8LA la)
+			// Per-species (not the generation bulk CompleteDex) so
+			// 锁闪 species are excluded from shiny-seen and species
+			// outside every regional dex （其他/HOME) are completed too.
+			foreach (var sp in DexSpecies(sav))
 			{
-				foreach (var sp in DexSpecies(sav))
-					SetDexFlagsLA(la, sp, true, true, shinyToo);
-			}
-			else if (sav.Generation <= 3)
-			{
-				foreach (var sp in DexSpecies(sav))
+				bool shinyHere = shinyToo && DexShinyAvailable(sav, sp);
+				if (sav is SAV8LA la)
+					SetDexFlagsLA(la, sp, true, true, shinyHere);
+				else if (sav.Generation <= 3)
 				{
 					sav.SetSeen(sp, true);
 					sav.SetCaught(sp, true);
 				}
-				// National dex unlock where the save exposes it.
-				if (sav is SAV3 s3)
-					try { s3.NationalDex = true; } catch { }
+				else
+				{
+					DexApply(sav, ops => ops.EntryAll(sp, shinyHere));
+					if (shinyToo && !shinyHere)
+						ClearDexShinyOnly(sav, sp);
+				}
 			}
-			else
-			{
-				DexApply(sav, ops => ops.Complete(shinyToo));
-				if (sav is SAV4 s4)
-					try { s4.NationalDex = true; } catch { }
-			}
+			// National dex unlock where the save exposes it.
+			if (sav is SAV3 s3)
+				try { s3.NationalDex = true; } catch { }
+			if (sav is SAV4 s4)
+				try { s4.NationalDex = true; } catch { }
 		}
 		catch (Exception ex)
 		{
@@ -2541,42 +2673,72 @@ public static class Names
 			if (st.Caught) caught++;
 			if (st.ShinySeen) shiny++;
 		}
+		int locked = shinyToo ? all.Count(sp => !DexShinyAvailable(sav, sp)) : 0;
 		return $"获得全部图鉴完成：见过 {seen}/{all.Count} · 捕获 {caught}/{all.Count}"
 			+ (shinyToo ? $" · 闪光见过 {shiny}/{all.Count}" : "")
+			+ (locked > 0 ? $"（{locked} 种锁闪未给闪光）" : "")
 			+ "（已写入存档，导出 SAV 生效）";
 	}
 
-	/// <summary>Clear the whole dex (seen+caught+shiny) where supported.</summary>
+	/// <summary>
+	/// Clear the whole dex: seen + caught + shiny-seen + gender/form/
+	/// language/display flags, every species. A shiny-seen flag left
+	/// behind without seen/caught is an impossible state (the game
+	/// only registers shiny-seen together with seen), so clearing
+	/// must remove it too — the previous version left shiny behind
+	/// on SV because Zukan9.ClearDexEntryAll only clears the active
+	/// dex block (Paldea or Kitakami/Blueberry storage), while the
+	/// shiny read ORs both blocks. Both blocks are cleared here,
+	/// plus the granular shiny/caught strippers as a belt-and-braces
+	/// pass for every generation. Clearing is safe in-game: the dex
+	/// simply shows nothing seen/caught, like a fresh save; owned
+	/// Pokémon are untouched and re-register when next obtained.
+	/// </summary>
 	public static string ClearDex(SaveFile sav)
 	{
 		if (!sav.HasPokeDex)
 			return "此版本没有图鉴数据。";
 		try
 		{
-			if (sav is SAV8LA la)
+			foreach (var sp in DexSpecies(sav))
 			{
-				foreach (var sp in DexSpecies(sav))
+				if (sav is SAV8LA la)
 					SetDexFlagsLA(la, sp, false, false, false);
-			}
-			else if (sav.Generation <= 3)
-			{
-				foreach (var sp in DexSpecies(sav))
+				else if (sav.Generation <= 3)
 				{
 					sav.SetSeen(sp, false);
 					sav.SetCaught(sp, false);
 				}
-			}
-			else
-			{
-				foreach (var sp in DexSpecies(sav))
-					DexApply(sav, ops => ops.ClearEntry(sp));
+				else
+				{
+					if (sav is SAV9SV sv)
+					{
+						sv.Zukan.DexPaldea.ClearDexEntryAll(sp);
+						sv.Zukan.DexKitakami.ClearDexEntryAll(sp);
+					}
+					else
+						DexApply(sav, ops => ops.ClearEntry(sp));
+					ClearDexShinyOnly(sav, sp);
+					ClearDexCaughtOnly(sav, sp);
+				}
 			}
 		}
 		catch (Exception ex)
 		{
 			return $"清空图鉴失败：{ex.Message}";
 		}
-		return "图鉴已清空（已写入存档，导出 SAV 生效）。";
+		int seen = 0, caught = 0, shiny = 0;
+		var all = DexSpecies(sav);
+		foreach (var sp in all)
+		{
+			var st = GetDexState(sav, sp);
+			if (st.Seen) seen++;
+			if (st.Caught) caught++;
+			if (st.ShinySeen) shiny++;
+		}
+		return $"图鉴已清空：见过 {seen}/{all.Count} · 捕获 {caught}/{all.Count}"
+			+ (sav.Generation >= 5 ? $" · 闪光见过 {shiny}/{all.Count}" : "")
+			+ "（已写入存档，导出 SAV 生效）";
 	}
 
 	// ---- 数据库生成合法化 (encounter/gift generation fixups) ----

@@ -480,6 +480,30 @@ public static class SaveSession
 
 	public static byte[] ExportBytes() => EnsureLoaded().Write().ToArray();
 
+	/// <summary>
+	/// Export file name: Switch saves (LGPE onward) are the single
+	/// extensionless "main" file — never a .zip/archive and never the
+	/// imported archive name. Older saves keep their original file
+	/// name (a trailing .zip is stripped).
+	/// </summary>
+	public static string ExportFileName
+	{
+		get
+		{
+			var sav = EnsureLoaded();
+			bool switchSave = sav.Generation >= 8
+				|| sav.Version is GameVersion.GP or GameVersion.GE;
+			if (switchSave)
+				return "main";
+			var name = Path.GetFileName(FileName ?? "");
+			if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+				name = name[..^4];
+			foreach (var c in Path.GetInvalidFileNameChars())
+				name = name.Replace(c, '_');
+			return string.IsNullOrWhiteSpace(name) ? "main" : name;
+		}
+	}
+
 	public static byte[] ExportPkBytes(PKM pk)
 	{
 		var clone = pk.Clone();

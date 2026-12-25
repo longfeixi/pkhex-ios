@@ -118,12 +118,18 @@ public static class Flows
 		try
 		{
 			var bytes = SaveSession.ExportBytes();
-			var path = Path.Combine(FileSystem.CacheDirectory, SaveSession.FileName);
+			// Single main file only, never a zip: dedicated folder so a
+			// stale archive from an older export can't be shared instead.
+			var dir = Path.Combine(FileSystem.CacheDirectory, "export-save");
+			Directory.CreateDirectory(dir);
+			foreach (var stale in Directory.GetFiles(dir))
+				try { File.Delete(stale); } catch { }
+			var path = Path.Combine(dir, SaveSession.ExportFileName);
 			await File.WriteAllBytesAsync(path, bytes);
 			await Share.Default.RequestAsync(new ShareFileRequest
 			{
 				Title = "导出存档",
-				File = new ShareFile(path),
+				File = new ShareFile(path, "application/octet-stream"),
 			});
 			SaveSession.Edited = false;
 		}
@@ -878,6 +884,7 @@ public sealed class BagView : ContentView
 	private readonly HorizontalStackLayout _pouchChips = new() { Spacing = 8, Padding = new Thickness(0, 4) };
 	private readonly Entry _search;
 	private readonly Button _addAllButton;
+	private readonly Button _addCategoryButton;
 	private readonly Button _deleteAllButton;
 	private InventoryType _pouch = InventoryType.Items;
 	private bool _showDonuts;
@@ -972,13 +979,16 @@ public sealed class BagView : ContentView
 			},
 			ColumnSpacing = 8,
 		};
+		_addCategoryButton = Ui.Button("一键添加本类", small: true);
+		_addCategoryButton.Clicked += async (_, _) => await AddCategoryItemsAsync();
+		bulkButtons.Add(_addCategoryButton, 0, 0);
 		_addAllButton = Ui.Button("一键添加所有道具", small: true);
 		_addAllButton.Clicked += async (_, _) => await AddAllItemsAsync();
-		bulkButtons.Add(_addAllButton, 0, 0);
+		bulkButtons.Add(_addAllButton, 1, 0);
+		layout.Add(bulkButtons);
 		_deleteAllButton = Ui.Button("一键删除道具", small: true);
 		_deleteAllButton.Clicked += async (_, _) => await DeleteAllItemsAsync();
-		bulkButtons.Add(_deleteAllButton, 1, 0);
-		layout.Add(bulkButtons);
+		layout.Add(_deleteAllButton);
 
 		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _pouchChips });
 		layout.Add(_search);
@@ -1147,6 +1157,9 @@ public sealed class BagView : ContentView
 			}
 			catch { }
 		}
+		_addCategoryButton.Text = _showDonuts
+			? "一键添加本类"
+			: $"一键添加「{PouchNames.GetValueOrDefault(_pouch, _pouch.ToString())}」";
 		foreach (var (type, chip) in _chipPool)
 			Ui.SetChipSelected(chip, !_showDonuts && type == _pouch);
 		if (_donutChip is not null)
@@ -1551,70 +1564,92 @@ public sealed class BagView : ContentView
 		}));
 	}
 
+	/// <summary>Ask the one-click quantity (default 995); null = cancelled.</summary>
+	private async Task<int?> PromptAddQuantityAsync(string title)
+	{
+		var input = await _page.DisplayPromptAsync(title,
+			"每种道具添加的数量（上限不足的按上限，如重要道具/招式学习器/超级石为 1）：",
+			"添加", "取消", initialValue: AddAllQuantity.ToString(),
+			maxLength: 6, keyboard: Keyboard.Numeric);
+		if (input is null)
+			return null;
+		if (!int.TryParse(input.Trim(), out var qty) || qty <= 0)
+		{
+			await _page.DisplayAlert(title, "数量请输入大于 0 的整数。", "好");
+			return null;
+		}
+		return Math.Clamp(qty, 1, 999999);
+	}
+
+	private async Task AddCategoryItemsAsync()
+	{
+		EnsureInitialized();
+		Ui.Haptic();
+		if (_showDonuts)
+		{
+			await _page.DisplayAlert("一键添加本类",
+				"甜甜圈不是道具分类，请先切换到精灵球/道具/树果等分类再一键添加。", "好");
+			return;
+		}
+		var category = PouchNames.GetValueOrDefault(_pouch, _pouch.ToString());
+		var quantity = await PromptAddQuantityAsync($"一键添加「{category}」");
+		if (quantity is null)
+			return;
+		await AddItemsCoreAsync(_pouch, quantity.Value,
+			$"一键添加「{category}」");
+	}
+
 	private async Task AddAllItemsAsync()
 	{
 		EnsureInitialized();
 		Ui.Haptic();
-		bool go = await _page.DisplayAlert("一键添加所有道具",
-			$"将所有口袋填入当前版本可合法获得的全部道具（同名变体只保留该版本的一种），数量 {AddAllQuantity}（上限不足 {AddAllQuantity} 的按上限，如重要道具/招式学习器/超级石为 1）。口袋装不下时只填能装下的部分。继续吗？",
-			"添加", "取消");
-		if (!go)
+		var quantity = await PromptAddQuantityAsync("一键添加所有道具");
+		if (quantity is null)
 			return;
+		await AddItemsCoreAsync(null, quantity.Value, "一键添加所有道具");
+	}
 
+	/// <summary>
+	/// One-click add: a single category (pouch) when
+	/// <paramref name="onlyPouch"/> is set, otherwise every pouch.
+	/// Only items legally obtainable in this version, variant-deduped,
+	/// at the user-chosen quantity clamped per item max.
+	/// </summary>
+	private async Task AddItemsCoreAsync(InventoryType? onlyPouch,
+		int quantity, string title)
+	{
 		_addAllButton.IsEnabled = false;
+		_addCategoryButton.IsEnabled = false;
 		_deleteAllButton.IsEnabled = false;
-		_addAllButton.Text = "添加中…";
+		var busyButton = onlyPouch is null ? _addAllButton : _addCategoryButton;
+		var busyText = busyButton.Text;
+		busyButton.Text = "添加中…";
 		_list.IsEnabled = false;
 		try
 		{
 			FlushPendingEdit();
-			// Mutate the cached instance and Persist() that same
-			// instance. (Old bug: Persist copied a FRESH sav.Inventory
-			// over the save, discarding everything added here.)
 			var bag = Bag;
 			var (pouches, _, errors) = await Task.Run(() =>
-			{
-				// Names.AddAllItems fills only items obtainable in
-				// this exact version (variant-deduped) at each item's
-				// max count; normalize afterwards to exactly
-				// min(995, GetMaxCount) per item.
-				var result = Names.AddAllItems(bag,
-					_bagSave?.Version ?? GameVersion.Any, (byte)(_bagSave?.Gender ?? 0));
-				foreach (var pouch in bag.Pouches)
-				{
-					if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)
-						continue;
-					foreach (var item in pouch.Items)
-					{
-						if (item.Index == 0 || item.Count <= 0)
-							continue;
-						int max;
-						try { max = bag.GetMaxCount(pouch.Type, item.Index); }
-						catch { continue; }
-						int target = Math.Min(AddAllQuantity, max);
-						if (target <= 0)
-							item.Clear(); // e.g. Z-A Cherished Ring: max 0, never held
-						else
-							item.Count = target;
-					}
-				}
-				return result;
-			});
+				Names.AddAllItems(bag,
+					_bagSave?.Version ?? GameVersion.Any,
+					(byte)(_bagSave?.Gender ?? 0), onlyPouch, quantity));
 			Persist();
 
-			// Show the result: leave the donut section, clear any
-			// search filter that would hide items, keep the current
-			// pouch selected, and rebuild from a fresh read of the
-			// save so the list (and the count below) is the truth.
 			_showDonuts = false;
 			ClearSearch();
 			InvalidateBag();
 			RefreshPouches();
 			RefreshList();
 			int total = 0;
-			try { total = Bag.Pouches.Sum(p => p.Count); } catch { }
-			await _page.DisplayAlert("一键添加所有道具",
-				$"完成：{pouches} 个口袋共 {total} 种道具，数量 {AddAllQuantity}（上限不足的按上限）。{(errors > 0 ? $"（{errors} 个口袋处理失败，已跳过）" : "")}",
+			try
+			{
+				total = onlyPouch is { } only
+					? Bag.GetPouch(only).Count
+					: Bag.Pouches.Sum(p => p.Count);
+			}
+			catch { }
+			await _page.DisplayAlert(title,
+				$"完成：{(onlyPouch is null ? $"{pouches} 个口袋共 " : "本类共 ")}{total} 种道具，数量 {quantity}（上限不足的按上限）。{(errors > 0 ? $"（{errors} 个口袋处理失败，已跳过）" : "")}",
 				"好");
 		}
 		catch (Exception ex)
@@ -1624,8 +1659,10 @@ public sealed class BagView : ContentView
 		finally
 		{
 			_addAllButton.IsEnabled = true;
+			_addCategoryButton.IsEnabled = true;
 			_deleteAllButton.IsEnabled = true;
-			_addAllButton.Text = "一键添加所有道具";
+			busyButton.Text = busyText;
+			RefreshPouches();
 			_list.IsEnabled = true;
 		}
 	}
@@ -1641,6 +1678,7 @@ public sealed class BagView : ContentView
 			return;
 
 		_addAllButton.IsEnabled = false;
+		_addCategoryButton.IsEnabled = false;
 		_deleteAllButton.IsEnabled = false;
 		_deleteAllButton.Text = "删除中…";
 		_list.IsEnabled = false;
@@ -1678,6 +1716,7 @@ public sealed class BagView : ContentView
 		finally
 		{
 			_addAllButton.IsEnabled = true;
+			_addCategoryButton.IsEnabled = true;
 			_deleteAllButton.IsEnabled = true;
 			_deleteAllButton.Text = "一键删除道具";
 			_list.IsEnabled = true;
@@ -2279,23 +2318,25 @@ public sealed class DonutRadarDrawable : IDrawable
 /// numbering (#001 format) and order, per-section counts, 一键完成本图鉴
 /// + 获得全部图鉴, and real writes to the save's dex flags —
 /// seen/caught/shiny seen per species (green when active), tap a row
-/// to multi-select it (whole-row red border) + batch modify. The list scrolls through
-/// every entry (batches auto-append on scroll, no 加载更多 cutoff).
+/// to multi-select it (whole-row red border) + batch modify.
+/// 锁闪 species (no legitimate shiny up to this game) cannot gain
+/// shiny-seen from one-click or the manual 闪 toggle. 清空图鉴
+/// clears every state including shiny-seen. The list is a native
+/// CollectionView with cell recycling: section switches and fast
+/// scrolling only build/update the visible rows, never hundreds of
+/// cards at once (the old ScrollView + append-60-cards design
+/// stuttered on switch and on long scrolls).
 /// Gender/form/language flags are written by each generation's own
 /// entry-all logic (see Names.SetDexFlags).
 /// </summary>
 public sealed class PokedexEditorPage : ContentPage
 {
-	private const int PageSize = 60;
-	private readonly VerticalStackLayout _layout = Ui.PageLayout();
-	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
+	private readonly VerticalStackLayout _header = Ui.PageLayout();
+	private readonly CollectionView _list;
 	private readonly Entry _search;
-	private readonly ScrollView _scroll;
 	private readonly HashSet<ushort> _selected = [];
 	private int _filter; // 0 all, 1 unseen, 2 uncaught, 3 selected
 	private int _sectionIndex;
-	private int _rendered;
-	private bool _appending;
 	private bool _completeShiny;
 	private CancellationTokenSource? _searchCts;
 	private List<Names.DexSection>? _sections;
@@ -2303,17 +2344,14 @@ public sealed class PokedexEditorPage : ContentPage
 	private List<Names.DexEntry> _filtered = [];
 	private Label? _countsLabel;
 	private Label? _sectionLabel;
+	private Label? _listLabel;
 	private readonly List<Button> _sectionChips = [];
 	private readonly List<Button> _filterChips = [];
-	// Rendered rows by species, so tap / 见捕闪 / select-all / batch
-	// update only the affected row(s) in place — never a full list
-	// (or page) rebuild, which re-created every row's sprite Image
-	// and flashed/reloaded all icons. Cleared on RefreshList.
-	private readonly Dictionary<ushort, List<(Action Full, Action Selection)>> _rowRefreshers = [];
+	// Recycled cells created so far (~visible window), so bulk ops /
+	// select-all refresh only those rows in place.
+	private readonly List<DexCell> _cells = [];
 	// Cached dex counts: full scan only on page build / bulk ops;
-	// a single 见捕闪 toggle adjusts them by delta (ApplyDexDelta)
-	// and a row tap only re-renders the 已选 number. Previously
-	// every tap re-scanned every species in every section.
+	// a single 见捕闪 toggle adjusts them by delta (ApplyDexDelta).
 	private int _seenTotal, _caughtTotal, _speciesTotal;
 	private List<(int Seen, int Caught, int Shiny, int Total)> _sectionCounts = [];
 	private List<Dictionary<ushort, int>> _sectionSpeciesCounts = [];
@@ -2334,7 +2372,7 @@ public sealed class PokedexEditorPage : ContentPage
 			{
 				try
 				{
-					await Task.Delay(250, cts.Token);
+					await Task.Delay(180, cts.Token);
 					MainThread.BeginInvokeOnMainThread(() =>
 					{
 						if (!cts.IsCancellationRequested)
@@ -2344,10 +2382,26 @@ public sealed class PokedexEditorPage : ContentPage
 				catch (TaskCanceledException) { }
 			});
 		};
-		_scroll = new ScrollView { Content = _layout };
-		_scroll.Scrolled += (_, _) => MaybeAppendMore();
-		Content = _scroll;
+		_list = new CollectionView
+		{
+			SelectionMode = SelectionMode.None,
+			Header = _header,
+			ItemTemplate = new DataTemplate(() =>
+			{
+				var cell = new DexCell(this);
+				_cells.Add(cell);
+				return cell.View;
+			}),
+		};
+		Content = _list;
 		Refresh();
+		// Warm shiny-lock cache + neighbouring sections' sprites off
+		// the UI thread; refresh visible rows once locks are known so
+		// 锁闪 闪 buttons disable without any tap-time search.
+		var sav = Sav;
+		_ = Names.PreloadDexShinyAvailability(sav).ContinueWith(_ =>
+			MainThread.BeginInvokeOnMainThread(() => RefreshRenderedRows()));
+		PreloadSectionSprites();
 	}
 
 	private SaveFile Sav => SaveSession.EnsureLoaded();
@@ -2369,21 +2423,47 @@ public sealed class PokedexEditorPage : ContentPage
 
 	private Names.DexSection CurrentSection => Sections[_sectionIndex];
 
+	private void PreloadSectionSprites()
+	{
+		try
+		{
+			var items = new List<(ushort, bool, byte)>();
+			for (int i = 0; i < Sections.Count; i++)
+			{
+				int take = i == _sectionIndex ? 36 : 18;
+				foreach (var entry in Sections[i].Entries.Take(take))
+					items.Add((entry.Species,
+						Names.GetDexState(Sav, entry.Species).ShinySeen, (byte)0));
+			}
+			Ui.PreloadPokemonSprites(items, delayMs: 500);
+		}
+		catch { /* preload only */ }
+	}
+
+	private static Label WrapLabel(string text, double size, bool bold = false,
+		(Color, Color)? color = null)
+	{
+		var label = Ui.Label(text, size, bold, color);
+		label.LineBreakMode = LineBreakMode.WordWrap;
+		return label;
+	}
+
 	private void Refresh()
 	{
-		_layout.Children.Clear();
+		_header.Children.Clear();
 		_sectionChips.Clear();
 		_filterChips.Clear();
 		_chipSectionApplied = -1;
 		var sav = Sav;
-		_layout.Add(Ui.Label("图鉴编辑", 24, bold: true));
+		_header.Add(Ui.Label("图鉴编辑", 24, bold: true));
 		if (!sav.HasPokeDex)
 		{
-			_layout.Add(Ui.Label("此版本没有图鉴数据。", 15, color: Ui.Sub));
+			_header.Add(Ui.Label("此版本没有图鉴数据。", 15, color: Ui.Sub));
+			_list.ItemsSource = null;
 			return;
 		}
-		_countsLabel = Ui.Label("", 14, color: Ui.Sub);
-		_layout.Add(_countsLabel);
+		_countsLabel = WrapLabel("", 14, color: Ui.Sub);
+		_header.Add(_countsLabel);
 
 		// Regional / DLC dex tabs (horizontal scroll, no scrollbar):
 		// name + caught/total per section.
@@ -2399,26 +2479,29 @@ public sealed class PokedexEditorPage : ContentPage
 				_sectionIndex = captured;
 				UpdateCountsLabels();
 				RefreshList(scrollTop: true);
+				PreloadSectionSprites();
 			};
 			_sectionChips.Add(chip);
 			tabs.Add(chip);
 		}
-		_layout.Add(new ScrollView
+		_header.Add(new ScrollView
 		{
 			Orientation = ScrollOrientation.Horizontal,
 			HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
 			Content = tabs,
 		});
-		_sectionLabel = Ui.Label("", 14, bold: true);
-		_layout.Add(_sectionLabel);
-		_layout.Add(Ui.Label(
+		// Counts wrap to a second line instead of truncating
+		// （闪光见过 10… was unreadable).
+		_sectionLabel = WrapLabel("", 14, bold: true);
+		_header.Add(_sectionLabel);
+		_header.Add(WrapLabel(
 			Names.GetDexState(sav, CurrentSection.Entries.FirstOrDefault()?.Species ?? 1).Note,
 			12, color: Ui.Sub));
 		RefreshCounts();
 
 		var shinySwitch = new Switch { IsToggled = _completeShiny, OnColor = Ui.Accent };
 		shinySwitch.Toggled += (_, e) => _completeShiny = e.Value;
-		_layout.Add(Ui.Row("一键完成时包含闪光见过", shinySwitch));
+		_header.Add(Ui.Row("一键完成时包含闪光见过（锁闪除外）", shinySwitch));
 
 		var bulk = new Grid
 		{
@@ -2435,7 +2518,7 @@ public sealed class PokedexEditorPage : ContentPage
 		{
 			var section = CurrentSection;
 			bool go = await DisplayAlert($"完成{section.Name}图鉴",
-				$"将{section.Name}图鉴全部 {section.Entries.Count} 种写为见过+捕获（性别/形态/语言一并写入{(_completeShiny ? "，含闪光见过" : "")}）。继续吗？",
+				$"将{section.Name}图鉴全部 {section.Entries.Count} 种写为见过+捕获（性别/形态/语言一并写入{(_completeShiny ? "，含闪光见过，锁闪的种类不给闪光" : "")}）。继续吗？",
 				"完成本图鉴", "取消");
 			if (!go)
 				return;
@@ -2454,7 +2537,7 @@ public sealed class PokedexEditorPage : ContentPage
 		complete.Clicked += async (_, _) =>
 		{
 			bool go = await DisplayAlert("获得全部图鉴",
-				$"将本作全部种类写为见过+捕获（性别/形态/语言一并写入{(_completeShiny ? "，含闪光见过" : "")}）。继续吗？",
+				$"将本作全部种类写为见过+捕获（性别/形态/语言一并写入{(_completeShiny ? "，含闪光见过，锁闪的种类不给闪光" : "")}）。继续吗？",
 				"获得全部", "取消");
 			if (!go)
 				return;
@@ -2472,19 +2555,25 @@ public sealed class PokedexEditorPage : ContentPage
 		var clear = Ui.Button("清空图鉴", small: true);
 		clear.Clicked += async (_, _) =>
 		{
-			if (!await DisplayAlert("清空图鉴", "清空全部见过/捕获/闪光标记。继续吗？", "清空", "取消"))
+			if (!await DisplayAlert("清空图鉴",
+				"清空全部见过/捕获/闪光见过及性别/形态/语言标记，图鉴回到未见过状态（拥有的宝可梦不受影响）。继续吗？",
+				"清空", "取消"))
 				return;
+			clear.IsEnabled = false;
+			clear.Text = "清空中…";
 			var message = await Task.Run(() => Names.ClearDex(Sav));
 			SaveSession.Edited = true;
 			_selected.Clear();
+			clear.IsEnabled = true;
+			clear.Text = "清空图鉴";
 			RefreshCounts();
 			RefreshRowsAfterBulk();
 			await DisplayAlert("清空图鉴", message, "好");
 		};
 		bulk.Add(clear, 2, 0);
-		_layout.Add(bulk);
+		_header.Add(bulk);
 
-		_layout.Add(_search);
+		_header.Add(_search);
 		var filterRow = new HorizontalStackLayout { Spacing = 8 };
 		string[] filters = ["全部", "未见过", "未捕获", "已选"];
 		for (int f = 0; f < filters.Length; f++)
@@ -2503,7 +2592,7 @@ public sealed class PokedexEditorPage : ContentPage
 			_filterChips.Add(chip);
 			filterRow.Add(chip);
 		}
-		_layout.Add(filterRow);
+		_header.Add(filterRow);
 
 		var selectRow = new Grid
 		{
@@ -2517,7 +2606,7 @@ public sealed class PokedexEditorPage : ContentPage
 		var selectAll = Ui.Button("全选（当前筛选）", small: true);
 		selectAll.Clicked += (_, _) =>
 		{
-			foreach (var entry in FilteredEntries())
+			foreach (var entry in _filtered)
 				_selected.Add(entry.Species);
 			RefreshRenderedSelection();
 			UpdateCountsLabels();
@@ -2531,7 +2620,7 @@ public sealed class PokedexEditorPage : ContentPage
 			UpdateCountsLabels();
 		};
 		selectRow.Add(selectNone, 1, 0);
-		_layout.Add(selectRow);
+		_header.Add(selectRow);
 
 		var batchRow = new Grid
 		{
@@ -2555,9 +2644,11 @@ public sealed class PokedexEditorPage : ContentPage
 					return;
 				}
 				var targets = _selected.ToList();
+				button.IsEnabled = false;
 				var message = await Task.Run(() =>
 					Names.SetDexBatch(Sav, targets, seenV, caughtV, shinyV));
 				SaveSession.Edited = true;
+				button.IsEnabled = true;
 				RefreshCounts();
 				if (_filter is 1 or 2)
 					RefreshList(scrollTop: false);
@@ -2571,9 +2662,10 @@ public sealed class PokedexEditorPage : ContentPage
 		AddBatch(1, "设为捕获", true, true, null);
 		AddBatch(2, "闪光见过", true, null, true);
 		AddBatch(3, "清除选中", false, false, false);
-		_layout.Add(batchRow);
+		_header.Add(batchRow);
 
-		_layout.Add(_list);
+		_listLabel = WrapLabel("", 13, color: Ui.Sub);
+		_header.Add(_listLabel);
 		RefreshList(scrollTop: false);
 	}
 
@@ -2590,9 +2682,6 @@ public sealed class PokedexEditorPage : ContentPage
 		_speciesTotal = all.Count;
 		_seenTotal = 0;
 		_caughtTotal = 0;
-		// One state read per species, reused for every section's
-		// counts below (sections overlap: regional + 其他 + 全国),
-		// instead of re-scanning per section.
 		var states = new Dictionary<ushort, Names.DexState>(all.Count);
 		foreach (var sp in all)
 		{
@@ -2615,8 +2704,6 @@ public sealed class PokedexEditorPage : ContentPage
 				if (st.ShinySeen) shiny++;
 			}
 			_sectionCounts.Add((seen, caught, shiny, section.Entries.Count));
-			// Entry multiplicity per species, so a delta matches what
-			// DexSectionCompletion would recount for this section.
 			var map = new Dictionary<ushort, int>();
 			foreach (var entry in section.Entries)
 				map[entry.Species] = map.GetValueOrDefault(entry.Species) + 1;
@@ -2695,35 +2782,32 @@ public sealed class PokedexEditorPage : ContentPage
 		UpdateCountsLabels();
 	}
 
-	/// <summary>Refresh rendered rows in place (all, or the given species).</summary>
 	private void RefreshRenderedRows(IEnumerable<ushort>? species = null)
 	{
 		if (species is null)
 		{
-			foreach (var list in _rowRefreshers.Values)
-				foreach (var row in list)
-					row.Full();
+			foreach (var cell in _cells)
+				cell.Refresh();
 		}
 		else
 		{
-			foreach (var sp in species)
-				if (_rowRefreshers.TryGetValue(sp, out var list))
-					foreach (var row in list)
-						row.Full();
+			var set = species as HashSet<ushort> ?? new HashSet<ushort>(species);
+			foreach (var cell in _cells)
+				if (set.Contains(cell.Species))
+					cell.Refresh();
 		}
 	}
 
 	private void RefreshRenderedSelection()
 	{
-		foreach (var list in _rowRefreshers.Values)
-			foreach (var row in list)
-				row.Selection();
+		foreach (var cell in _cells)
+			cell.RefreshSelection();
 	}
 
 	/// <summary>
-	/// After a bulk dex write: refresh rendered rows in place; under
+	/// After a bulk dex write: refresh visible rows in place; under
 	/// 未见过/未捕获 the filter membership itself changed, so only
-	/// then rebuild the list (header/controls stay put either way).
+	/// then rebind the list.
 	/// </summary>
 	private void RefreshRowsAfterBulk()
 	{
@@ -2732,13 +2816,6 @@ public sealed class PokedexEditorPage : ContentPage
 		else
 			RefreshRenderedRows();
 	}
-
-	private void ScrollTop() => Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), async () =>
-	{
-		try { await _scroll.ScrollToAsync(0, 0, false); }
-		catch { }
-		MaybeAppendMore();
-	});
 
 	private List<Names.DexEntry> FilteredEntries()
 	{
@@ -2769,202 +2846,211 @@ public sealed class PokedexEditorPage : ContentPage
 
 	private void RefreshList(bool scrollTop)
 	{
-		_list.Children.Clear();
-		_rowRefreshers.Clear();
 		if (!Sav.HasPokeDex)
 			return;
 		_filtered = FilteredEntries();
-		_list.Add(Ui.Label(
-			$"{CurrentSection.Name}图鉴共 {_filtered.Count} 种（点整行多选，点见/捕/闪直接写入存档，滚动查看全部）",
-			13, color: Ui.Sub));
-		_rendered = 0;
-		AppendBatch();
-		if (scrollTop)
-			ScrollTop();
-		else
-			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(50), MaybeAppendMore);
-	}
-
-	/// <summary>Render the next batch of entries (scroll auto-load).</summary>
-	private void AppendBatch()
-	{
-		int target = Math.Min(_rendered + PageSize, _filtered.Count);
-		for (int i = _rendered; i < target; i++)
-			_list.Add(EntryCard(_filtered[i]));
-		_rendered = target;
+		SetLabelText(_listLabel,
+			$"{CurrentSection.Name}图鉴共 {_filtered.Count} 种（点整行多选，点见/捕/闪直接写入存档，滚动查看全部）");
+		// Native recycling: only the visible window of cells is
+		// created/rebound, however long the section is.
+		_list.ItemsSource = _filtered;
+		if (scrollTop && _filtered.Count > 0)
+			Dispatcher.Dispatch(() =>
+			{
+				try { _list.ScrollTo(0, position: ScrollToPosition.Start, animate: false); }
+				catch { /* list not laid out yet */ }
+			});
 	}
 
 	/// <summary>
-	/// Scroll auto-load: append the next batch well before the user
-	/// reaches the bottom, so every entry in the section is reachable
-	/// by scrolling — no 加载更多 button and no entry cutoff.
+	/// One recycled dex row. Created once by the CollectionView and
+	/// rebound to a new entry on scroll/section switch; updates touch
+	/// only what changed and never swap the sprite Image control
+	/// (a fresh Image re-decodes and flashes white).
 	/// </summary>
-	private void MaybeAppendMore()
+	private sealed class DexCell
 	{
-		if (_appending || _rendered >= _filtered.Count)
-			return;
-		double remaining = _scroll.ContentSize.Height - (_scroll.ScrollY + _scroll.Height);
-		if (remaining > 1800)
-			return;
-		_appending = true;
-		try { AppendBatch(); }
-		finally { _appending = false; }
-		if (_rendered < _filtered.Count)
-			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(16), MaybeAppendMore);
-	}
+		private readonly PokedexEditorPage _page;
+		private readonly Border _card;
+		private readonly Grid _grid;
+		private readonly Image _sprite;
+		private readonly Label _title;
+		private readonly HorizontalStackLayout _buttons;
+		private readonly Button _seenChip;
+		private readonly Button _caughtChip;
+		private readonly Button _shinyChip;
+		private bool _lastSeen, _lastCaught, _lastShiny, _spriteShiny;
+		private bool? _lastSelected, _lastShinyVisible, _lastShinyEnabled;
 
-	private View EntryCard(Names.DexEntry entry)
-	{
-		ushort species = entry.Species;
-		var st0 = Names.GetDexState(Sav, species);
-		var grid = new Grid
+		public View View => _card;
+		public ushort Species { get; private set; }
+
+		public DexCell(PokedexEditorPage page)
 		{
-			ColumnDefinitions =
+			_page = page;
+			_grid = new Grid
 			{
-				new ColumnDefinition(GridLength.Auto),
-				new ColumnDefinition(GridLength.Star),
-				new ColumnDefinition(GridLength.Auto),
-			},
-			ColumnSpacing = 10,
-		};
-		// One Image for the row's whole lifetime: tap / 见 / 捕 never
-		// touch it, and 闪 re-points this same control via
-		// Ui.SetPokemonSprite (synchronous cache hit, old sprite kept
-		// until a miss loads). Swapping in a fresh Image per update
-		// re-decoded even cached sprites -> icons flashed white.
-		var sprite = Ui.PokemonSprite(species, st0.ShinySeen, 44);
-		grid.Add(sprite, 0, 0);
-		// Single line only (#001 + name): no status line under it —
-		// 见/捕/闪 state reads off the green buttons themselves.
-		// Regional number in 001 format (全国/其他 sections keep
-		// their national number, 4 digits past #999).
-		var title = Ui.Label($"#{entry.Number:000} {Names.Species(species)}", 15);
-		title.VerticalOptions = LayoutOptions.Center;
-		title.VerticalTextAlignment = TextAlignment.Center;
-		grid.Add(title, 1, 0);
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Auto),
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(GridLength.Auto),
+				},
+				ColumnSpacing = 10,
+			};
+			_sprite = Ui.PokemonSprite(25, false, 44);
+			_grid.Add(_sprite, 0, 0);
+			_title = Ui.Label("", 15);
+			_title.VerticalOptions = LayoutOptions.Center;
+			_title.VerticalTextAlignment = TextAlignment.Center;
+			_grid.Add(_title, 1, 0);
+			_buttons = new HorizontalStackLayout
+			{
+				Spacing = 6,
+				VerticalOptions = LayoutOptions.Center,
+			};
+			_seenChip = Ui.Chip("见", false);
+			_caughtChip = Ui.Chip("捕", false);
+			_shinyChip = Ui.Chip("闪", false);
+			_buttons.Add(_seenChip);
+			_buttons.Add(_caughtChip);
+			_buttons.Add(_shinyChip);
+			_grid.Add(_buttons, 2, 0);
+			_card = Ui.CardView(_grid, 10);
+			_card.Margin = new Thickness(16, 4);
+			// Constant thickness, color only on select/deselect:
+			// changing StrokeThickness relayouts the list (flicker).
+			_card.StrokeThickness = 2;
+			_card.BindingContextChanged += (_, _) =>
+			{
+				if (_card.BindingContext is Names.DexEntry entry)
+					Bind(entry);
+			};
 
-		var buttons = new HorizontalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
-		var seenChip = Ui.Chip("见", false);
-		var caughtChip = Ui.Chip("捕", false);
-		var shinyChip = Ui.Chip("闪", false);
-		buttons.Add(seenChip);
-		buttons.Add(caughtChip);
-		buttons.Add(shinyChip);
-		grid.Add(buttons, 2, 0);
+			var tap = new TapGestureRecognizer();
+			tap.Tapped += (_, e) =>
+			{
+				if (Species == 0)
+					return;
+				var pos = e.GetPosition(_card);
+				if (pos is { } p && _buttons.Width > 0
+					&& p.X >= _grid.Bounds.X + _buttons.Bounds.X - 6
+					&& p.Y >= _grid.Bounds.Y + _buttons.Bounds.Y - 6
+					&& p.Y <= _grid.Bounds.Y + _buttons.Bounds.Y + _buttons.Height + 6)
+					return;
+				if (!_page._selected.Remove(Species))
+					_page._selected.Add(Species);
+				RefreshSelection();
+				_page.UpdateCountsLabels();
+			};
+			_card.GestureRecognizers.Add(tap);
+			_seenChip.Clicked += (_, _) => Toggle(!_lastSeen, null, null);
+			_caughtChip.Clicked += (_, _) => Toggle(null, !_lastCaught, null);
+			_shinyChip.Clicked += (_, _) => Toggle(null, null, !_lastShiny);
+			_shinyChip.Pressed += (_, _) =>
+			{
+				if (Species != 0)
+					Ui.PreloadPokemonSprites([(Species, !_spriteShiny, (byte)0)], delayMs: 0);
+			};
+		}
 
-		var card = Ui.CardView(grid, 10);
-		// Constant thickness, color only on select/deselect:
-		// changing StrokeThickness relayouts the list (flicker).
-		card.StrokeThickness = 2;
-
-		// Last applied row state: updates touch only what changed.
-		bool lastSeen = st0.Seen, lastCaught = st0.Caught, lastShiny = st0.ShinySeen;
-		bool spriteShiny = st0.ShinySeen;
-		bool? lastSelected = null, lastShinyVisible = null;
-		Ui.SetChipSelected(seenChip, lastSeen, Ui.Green);
-		Ui.SetChipSelected(caughtChip, lastCaught, Ui.Green);
-		Ui.SetChipSelected(shinyChip, lastShiny, Ui.Green);
-
-		void ApplyState(Names.DexState st)
+		private void Bind(Names.DexEntry entry)
 		{
-			// 见/捕/闪 green when active, plain when not.
-			if (st.Seen != lastSeen)
+			Species = entry.Species;
+			_title.Text = $"#{entry.Number:000} {Names.Species(Species)}";
+			_lastSelected = null;
+			_lastShinyVisible = null;
+			_lastShinyEnabled = null;
+			var st = Names.GetDexState(_page.Sav, Species);
+			// Force chip/sprite state for the new species even when
+			// the booleans happen to match the recycled row's old one.
+			_lastSeen = !st.Seen;
+			_lastCaught = !st.Caught;
+			_lastShiny = !st.ShinySeen;
+			_spriteShiny = !st.ShinySeen;
+			ApplyState(st);
+			RefreshSelection();
+		}
+
+		public void Refresh()
+		{
+			if (Species == 0)
+				return;
+			ApplyState(Names.GetDexState(_page.Sav, Species));
+			RefreshSelection();
+		}
+
+		private void ApplyState(Names.DexState st)
+		{
+			if (st.Seen != _lastSeen)
 			{
-				lastSeen = st.Seen;
-				Ui.SetChipSelected(seenChip, st.Seen, Ui.Green);
+				_lastSeen = st.Seen;
+				Ui.SetChipSelected(_seenChip, st.Seen, Ui.Green);
 			}
-			if (st.Caught != lastCaught)
+			if (st.Caught != _lastCaught)
 			{
-				lastCaught = st.Caught;
-				Ui.SetChipSelected(caughtChip, st.Caught, Ui.Green);
+				_lastCaught = st.Caught;
+				Ui.SetChipSelected(_caughtChip, st.Caught, Ui.Green);
 			}
-			if (st.ShinySeen != lastShiny)
+			if (st.ShinySeen != _lastShiny)
 			{
-				lastShiny = st.ShinySeen;
-				Ui.SetChipSelected(shinyChip, st.ShinySeen, Ui.Green);
+				_lastShiny = st.ShinySeen;
+				Ui.SetChipSelected(_shinyChip, st.ShinySeen, Ui.Green);
 			}
-			if (lastShinyVisible != st.SupportsShiny)
+			if (_lastShinyVisible != st.SupportsShiny)
 			{
-				lastShinyVisible = st.SupportsShiny;
-				shinyChip.IsVisible = st.SupportsShiny;
+				_lastShinyVisible = st.SupportsShiny;
+				_shinyChip.IsVisible = st.SupportsShiny;
 			}
-			if (st.ShinySeen != spriteShiny)
+			// 锁闪： 闪 cannot be manually selected. Cache-only probe
+			// on bind (no search stall); the page refreshes rows once
+			// the background preload finishes, and SetDexFlags enforces
+			// the lock even before that.
+			bool shinyEnabled = !st.SupportsShiny
+				|| !Names.TryDexShinyAvailable(_page.Sav, Species, out bool available)
+				|| available;
+			if (_lastShinyEnabled != shinyEnabled)
 			{
-				spriteShiny = st.ShinySeen;
-				Ui.SetPokemonSprite(sprite, species, st.ShinySeen);
+				_lastShinyEnabled = shinyEnabled;
+				_shinyChip.IsEnabled = shinyEnabled;
+				_shinyChip.Opacity = shinyEnabled ? 1 : 0.35;
+			}
+			if (st.ShinySeen != _spriteShiny)
+			{
+				_spriteShiny = st.ShinySeen;
+				Ui.SetPokemonSprite(_sprite, Species, st.ShinySeen);
 			}
 		}
 
-		void ApplySelection()
+		public void RefreshSelection()
 		{
-			bool selected = _selected.Contains(species);
-			if (lastSelected == selected)
+			if (Species == 0)
 				return;
-			lastSelected = selected;
-			title.FontAttributes = selected
+			bool selected = _page._selected.Contains(Species);
+			if (_lastSelected == selected)
+				return;
+			_lastSelected = selected;
+			_title.FontAttributes = selected
 				? FontAttributes.Bold : FontAttributes.None;
-			// Whole-row red border = multi-selected.
 			if (selected)
-				card.Stroke = Ui.Accent;
+				_card.Stroke = Ui.Accent;
 			else
-				card.Themed(Border.StrokeProperty, Ui.Line);
+				_card.Themed(Border.StrokeProperty, Ui.Line);
 		}
 
-		void RefreshRow()
+		private void Toggle(bool? seenV, bool? caughtV, bool? shinyV)
 		{
-			ApplyState(Names.GetDexState(Sav, species));
-			ApplySelection();
-		}
-
-		ApplyState(st0);
-		ApplySelection();
-
-		// Tap anywhere on the row toggles multi-selection (no 选
-		// button). A tap recognizer on the card also sees touches
-		// landing on the 见/捕/闪 buttons inside it, so ignore taps
-		// within the buttons area — those only toggle their flag.
-		// Selection update is this row's border/bold + the 已选
-		// count only: no list rebuild, no sprite touch, no scan.
-		var tap = new TapGestureRecognizer();
-		tap.Tapped += (_, e) =>
-		{
-			var pos = e.GetPosition(card);
-			if (pos is { } p && buttons.Width > 0
-				&& p.X >= grid.Bounds.X + buttons.Bounds.X - 6
-				&& p.Y >= grid.Bounds.Y + buttons.Bounds.Y - 6
-				&& p.Y <= grid.Bounds.Y + buttons.Bounds.Y + buttons.Height + 6)
+			if (Species == 0)
 				return;
-			if (!_selected.Remove(species))
-				_selected.Add(species);
-			ApplySelection();
-			UpdateCountsLabels();
-		};
-		card.GestureRecognizers.Add(tap);
-
-		void Toggle(bool? seenV, bool? caughtV, bool? shinyV)
-		{
-			// Synchronous in-memory flag write on the UI thread:
-			// Task.Run + await only added thread-pool latency before
-			// the chip flipped. Then this row + count delta only.
-			var before = Names.GetDexState(Sav, species);
-			Names.SetDexFlags(Sav, species, seenV, caughtV, shinyV);
+			// Synchronous in-memory flag write on the UI thread, then
+			// this row + count delta only.
+			var before = Names.GetDexState(_page.Sav, Species);
+			Names.SetDexFlags(_page.Sav, Species, seenV, caughtV, shinyV);
 			SaveSession.Edited = true;
-			var after = Names.GetDexState(Sav, species);
+			var after = Names.GetDexState(_page.Sav, Species);
 			ApplyState(after);
-			ApplyDexDelta(species, before, after);
+			_page.ApplyDexDelta(Species, before, after);
 		}
-		seenChip.Clicked += (_, _) => Toggle(!lastSeen, null, null);
-		caughtChip.Clicked += (_, _) => Toggle(null, !lastCaught, null);
-		shinyChip.Clicked += (_, _) => Toggle(null, null, !lastShiny);
-		// Warm the other shiny variant on press so the click that
-		// follows usually hits the synchronous sprite cache.
-		shinyChip.Pressed += (_, _) =>
-			Ui.PreloadPokemonSprites([(species, !spriteShiny, (byte)0)], delayMs: 0);
-
-		if (!_rowRefreshers.TryGetValue(species, out var refreshers))
-			_rowRefreshers[species] = refreshers = [];
-		refreshers.Add((RefreshRow, ApplySelection));
-		return card;
 	}
 }
 

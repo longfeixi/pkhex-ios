@@ -485,32 +485,164 @@ Check(Math.Abs(Names.BarFillRatio(252, 0, 252) - 1.0) < 1e-9, "EV 252 fill ratio
     Check(pa9 is IHomeTrack && pa9 is ITrainerMemories, "PA9 tracker+memories for trainer tab");
     Console.WriteLine($"  PA9 marks9={pa9 is IRibbonSetMark9} alpha={pa9 is IAlpha}");
 }
-// 一键添加所有道具 on USUM + SV blank bags
-foreach (var version in new[] { GameVersion.UM, GameVersion.SL, GameVersion.ZA })
+// 一键添加所有道具: only items obtainable in that exact game version,
+// same-name variants deduped to the one obtainable variant. Expected
+// filled-slot counts audited per ItemStorage* list (legal + deduped,
+// capped by pouch slots in cramped Gen1-3 pouches). PLA blank saves
+// cannot construct a bag (missing SCBlocks) and Colo has no blank
+// version, so those two are storage-audited only, not asserted here.
 {
-    try
+    bool Has(PlayerBag bag, int id) => bag.Pouches.Any(p =>
+        p.Items.Any(it => it.Index == id && it.Count > 0));
+    var expected = new Dictionary<GameVersion, int>
+    {
+        [GameVersion.RD] = 70, [GameVersion.GD] = 156, [GameVersion.C] = 160,
+        [GameVersion.S] = 202, [GameVersion.E] = 222, [GameVersion.FR] = 214,
+        [GameVersion.CXD] = 224, [GameVersion.D] = 438, [GameVersion.Pt] = 442,
+        [GameVersion.HG] = 447, [GameVersion.W] = 474, [GameVersion.W2] = 480,
+        [GameVersion.X] = 506, [GameVersion.AS] = 540, [GameVersion.SN] = 550,
+        [GameVersion.US] = 582, [GameVersion.GP] = 279, [GameVersion.GE] = 279,
+        [GameVersion.SW] = 650, [GameVersion.BD] = 457, [GameVersion.SL] = 1081,
+        [GameVersion.VL] = 1081, [GameVersion.ZA] = 522,
+    };
+    var bags = new Dictionary<GameVersion, PlayerBag>();
+    foreach (var (version, want) in expected)
     {
         var blank = BlankSaveFile.Get(version, "XKL", LanguageID.ChineseS);
-        var (pouches, filled, errors) = Names.AddAllItems(blank.Inventory);
+        var bagV = blank.Inventory;
+        bags[version] = bagV;
+        var (pouches, filled, errors) = Names.AddAllItems(bagV, version, 0);
         Console.WriteLine($"  add-all {version}: pouches={pouches} filledSlots={filled} errors={errors}");
-        Check(pouches > 0 && filled > 0, $"add-all fills {version} bag");
-        // Every filled slot respects its pouch/item max count.
+        Check(errors == 0 && filled == want,
+            $"add-all {version} filled {filled} == audited legal/deduped {want}");
+        // Every filled slot is obtainable in this version, within its
+        // max count, in the picker list (LegalBagItems), and unique
+        // within its pouch.
         bool sane = true;
-        foreach (var pouch in blank.Inventory.Pouches)
+        foreach (var pouch in bagV.Pouches)
         {
+            if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)
+                continue;
+            var legal = Names.LegalBagItems(bagV, pouch.Type, version, 0).ToHashSet();
+            var seen = new HashSet<ushort>();
             foreach (var item in pouch.Items)
             {
-                if (item.Index != 0 && item.Count > 0
-                    && item.Count > Math.Max(blank.Inventory.GetMaxCount(pouch.Type, item.Index), 1))
+                if (item.Index == 0 || item.Count <= 0)
+                    continue;
+                if (!legal.Contains((ushort)item.Index) || !seen.Add((ushort)item.Index)
+                    || !bagV.IsLegal(pouch.Type, item.Index, item.Count)
+                    || item.Count > bagV.GetMaxCount(pouch.Type, item.Index))
                     sane = false;
             }
         }
-        Check(sane, $"add-all counts within max for {version}");
-        blank.Inventory.CopyTo(blank);
+        Check(sane, $"add-all {version} slots all legal/deduped/within max");
+        try { bagV.CopyTo(blank); } catch { /* blank template limitation */ }
     }
-    catch (Exception ex)
+    // Lumiose Galette (708): obtainable in SwSh (Battle Café / Crown
+    // Tundra raids) and Z-A, unobtainable in SV/BDSP/LGPE.
+    Check(Has(bags[GameVersion.SW], 708) && Has(bags[GameVersion.SW], 709),
+        "SwSh add-all keeps obtainable galette/sable");
+    Check(!Has(bags[GameVersion.SL], 708) && !Has(bags[GameVersion.SL], 709),
+        "SV add-all excludes unobtainable galette/sable");
+    Check(Has(bags[GameVersion.ZA], 708), "ZA add-all includes galette");
+    Check(!Has(bags[GameVersion.BD], 708) && !Has(bags[GameVersion.GP], 708)
+        && Has(bags[GameVersion.GP], 709), "BDSP/LGPE galette excluded, LGPE sable kept");
+    // Unreleased IDs that GetItems lists but IsLegal rejects.
+    Check(!Has(bags[GameVersion.SW], 298) && !Has(bags[GameVersion.SW], 1291)
+        && Has(bags[GameVersion.SW], 1290), "SwSh excludes plates/unreleased Dynamax Crystals");
+    Check(!Has(bags[GameVersion.SL], 16) && !Has(bags[GameVersion.SL], 1230)
+        && !Has(bags[GameVersion.ZA], 16), "SV/ZA exclude Cherish Ball / TM00");
+    Check(!Has(bags[GameVersion.BD], 537) && !Has(bags[GameVersion.BD], 851),
+        "BDSP excludes Prism Scale / Beast Ball");
+    Check(!Has(bags[GameVersion.ZA], 2619) && !Has(bags[GameVersion.ZA], 2612)
+        && Has(bags[GameVersion.ZA], 2596), "ZA excludes max-0 screw/ring variant, keeps ring");
+    // Variant dedupe: fusion merge kept, split excluded.
+    foreach (var v in new[] { GameVersion.W2, GameVersion.X, GameVersion.AS,
+        GameVersion.SN, GameVersion.US, GameVersion.SW, GameVersion.SL })
+        Check(Has(bags[v], 628) && !Has(bags[v], 629), $"{v} DNA Splicers merge only");
+    foreach (var v in new[] { GameVersion.US, GameVersion.SW, GameVersion.SL })
+        Check(Has(bags[v], 943) && Has(bags[v], 944)
+            && !Has(bags[v], 945) && !Has(bags[v], 946), $"{v} N-Solarizer/Lunarizer merge only");
+    Check(Has(bags[GameVersion.SW], 1590) && !Has(bags[GameVersion.SW], 1591)
+        && !Has(bags[GameVersion.SW], 1607), "SwSh Reins of Unity single variant");
+    Check(Has(bags[GameVersion.SL], 1590) && !Has(bags[GameVersion.SL], 1591),
+        "SV Reins of Unity single variant");
+    // Variant dedupe: stages / unused colors / plush levels.
+    Check(Has(bags[GameVersion.SW], 1266) && !Has(bags[GameVersion.SW], 1081)
+        && !Has(bags[GameVersion.SW], 1585) && !Has(bags[GameVersion.SW], 1586),
+        "SwSh Rotom Bike Water Mode only");
+    Check(Has(bags[GameVersion.X], 450) && Has(bags[GameVersion.X], 641)
+        && !Has(bags[GameVersion.X], 713) && !Has(bags[GameVersion.X], 714),
+        "XY Bike/Holo Caster real variants only");
+    Check(Has(bags[GameVersion.AS], 772) && !Has(bags[GameVersion.AS], 729)
+        && !Has(bags[GameVersion.AS], 751) && !Has(bags[GameVersion.AS], 771),
+        "ORAS Meteorite final stage only");
+    Check(new[] { 2622, 2625, 2628, 2631, 2634 }.All(id => Has(bags[GameVersion.ZA], id))
+        && !Has(bags[GameVersion.ZA], 2620) && !Has(bags[GameVersion.ZA], 2621),
+        "ZA Canari Plush Lv.3 only");
+    // Variant dedupe: version-specific.
+    Check(Has(bags[GameVersion.SL], 1834) && !Has(bags[GameVersion.SL], 1835)
+        && !Has(bags[GameVersion.SL], 2555) && !Has(bags[GameVersion.SL], 2556)
+        && Has(bags[GameVersion.SL], 1831) && !Has(bags[GameVersion.SL], 1832)
+        && Has(bags[GameVersion.SL], 2418) && !Has(bags[GameVersion.SL], 2419),
+        "Scarlet book/ball/Academy variants only");
+    Check(Has(bags[GameVersion.VL], 1835) && !Has(bags[GameVersion.VL], 1834)
+        && Has(bags[GameVersion.VL], 1832) && !Has(bags[GameVersion.VL], 1831)
+        && Has(bags[GameVersion.VL], 2419) && !Has(bags[GameVersion.VL], 2418),
+        "Violet book/ball/Academy variants only");
+    Check(Has(bags[GameVersion.GP], 894) && !Has(bags[GameVersion.GP], 895)
+        && Has(bags[GameVersion.GE], 895) && !Has(bags[GameVersion.GE], 894),
+        "LGPE Leaf Letter version variant only");
+    // Variant dedupe: gender-specific (male asserted in bags above).
+    Check(Has(bags[GameVersion.W2], 621) && !Has(bags[GameVersion.W2], 626)
+        && Has(bags[GameVersion.W2], 636) && !Has(bags[GameVersion.W2], 637)
+        && Has(bags[GameVersion.AS], 739) && !Has(bags[GameVersion.AS], 740),
+        "male Xtransceiver/Dropped Item/Contest Costume only");
+    var asKeyF = Names.LegalBagItems(bags[GameVersion.AS], InventoryType.KeyItems, GameVersion.AS, 1);
+    var w2KeyF = Names.LegalBagItems(bags[GameVersion.W2], InventoryType.KeyItems, GameVersion.W2, 1);
+    Check(asKeyF.Contains((ushort)740) && !asKeyF.Contains((ushort)739)
+        && w2KeyF.Contains((ushort)626) && !w2KeyF.Contains((ushort)621)
+        && w2KeyF.Contains((ushort)637) && !w2KeyF.Contains((ushort)636),
+        "female picker variants only");
+    // Pre-existing unobtainable/wrong-variant slots are cleared.
     {
-        Console.WriteLine($"  add-all {version} threw {ex.GetType().Name}: {ex.Message} (blank template limitation)");
+        var blank = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+        var bagPre = blank.Inventory;
+        var med = bagPre.GetPouch(InventoryType.Medicine);
+        med.Items[0].Index = 708; med.Items[0].Count = 5;
+        var key = bagPre.GetPouch(InventoryType.KeyItems);
+        key.Items[0].Index = 629; key.Items[0].Count = 1;
+        Names.AddAllItems(bagPre, GameVersion.SL, 0);
+        Check(!Has(bagPre, 708) && !Has(bagPre, 629) && Has(bagPre, 628),
+            "add-all clears pre-existing unobtainable/variant slots");
+    }
+    // Per-category one-click add with custom quantity: only the
+    // chosen pouch is filled, other pouches untouched, counts are
+    // exactly the requested quantity clamped per item max.
+    {
+        var blank = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+        var bagCat = blank.Inventory;
+        var (catPouches, catFilled, catErrors) = Names.AddAllItems(
+            bagCat, GameVersion.ZA, 0, InventoryType.Balls, 7);
+        var balls = bagCat.GetPouch(InventoryType.Balls);
+        int ballKinds = balls.Items.Count(it => it.Index != 0 && it.Count > 0);
+        int otherKinds = bagCat.Pouches
+            .Where(p => p.Type != InventoryType.Balls
+                && p.Type is not (InventoryType.None or InventoryType.FreeSpace))
+            .Sum(p => p.Items.Count(it => it.Index != 0 && it.Count > 0));
+        Check(catPouches == 1 && catErrors == 0 && catFilled == ballKinds && ballKinds > 0,
+            $"category add Balls only: pouches={catPouches} kinds={ballKinds}");
+        Check(otherKinds == 0, $"category add leaves other pouches empty ({otherKinds})");
+        Check(balls.Items.Where(it => it.Index != 0 && it.Count > 0)
+                .All(it => it.Count == Math.Min(7, bagCat.GetMaxCount(InventoryType.Balls, it.Index))),
+            "category add custom quantity 7 clamped per max");
+        // Quantity above max clamps; key items stay 1.
+        Names.AddAllItems(bagCat, GameVersion.ZA, 0, InventoryType.KeyItems, 500);
+        var key = bagCat.GetPouch(InventoryType.KeyItems);
+        Check(key.Items.Where(it => it.Index != 0 && it.Count > 0)
+                .All(it => it.Count == Math.Min(500, bagCat.GetMaxCount(InventoryType.KeyItems, it.Index))),
+            "category add quantity 500 clamped (key items at max)");
+        Console.WriteLine($"  category add: balls={ballKinds} kinds x7, keyItems clamped");
     }
 }
 // 定做 donut data on a raw donut slot
@@ -1116,5 +1248,223 @@ Console.WriteLine("  v0.3.15 checks done");
     Check(Names.ItemDisplayName(zaSavTm, 1) == Names.Item(1), "non-TM item plain name");
 }
 Console.WriteLine("  v0.3.19 TM checks done");
+
+// Held-item picker filter (v0.3.21): core released-held-item table.
+{
+    int CountAllowed(EntityContext ctx) =>
+        Enumerable.Range(1, 3000).Count(i => ItemRestrictions.IsHeldItemAllowed(i, ctx));
+    Check(ItemRestrictions.IsHeldItemAllowed(0, EntityContext.Gen9a), "held none always allowed");
+    Check(CountAllowed(EntityContext.Gen9a) == 328, $"ZA holdable count ({CountAllowed(EntityContext.Gen9a)})");
+    Check(CountAllowed(EntityContext.Gen9) == 606, $"SV holdable count ({CountAllowed(EntityContext.Gen9)})");
+    Check(CountAllowed(EntityContext.Gen8a) == 0, "PLA has no holdable items");
+    Check(CountAllowed(EntityContext.Gen7b) == 0, "LGPE has no holdable items");
+    // Key items are never holdable in ZA/SV.
+    var za = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    Check(za.Inventory.Info.GetItems(InventoryType.KeyItems).ToArray()
+        .All(id => !ItemRestrictions.IsHeldItemAllowed(id, EntityContext.Gen9a)), "ZA key items not holdable");
+    var sv = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    Check(sv.Inventory.Info.GetItems(InventoryType.KeyItems).ToArray()
+        .All(id => !ItemRestrictions.IsHeldItemAllowed(id, EntityContext.Gen9)), "SV key items not holdable");
+    Check(sv.Inventory.Info.GetItems(InventoryType.Ingredients).ToArray()
+        .All(id => !ItemRestrictions.IsHeldItemAllowed(id, EntityContext.Gen9)), "SV ingredients not holdable");
+    // Per-item (not per-pouch) filter + TM learnable-only: SV TMs pass
+    // the held table, so the picker must gate them by learnability.
+    Check(Names.TmMove(sv, 1230) != 0, "SV TM00 teaches a move");
+    Check(Names.TmMove(sv, 1) == 0, "non-TM teaches nothing");
+    var svTms = sv.Inventory.Info.GetItems(InventoryType.TMHMs).ToArray();
+    Check(svTms.Any(id => ItemRestrictions.IsHeldItemAllowed(id, EntityContext.Gen9) && Names.TmMove(sv, id) != 0),
+        "SV has holdable TMs gated by learnability");
+    Console.WriteLine("  v0.3.21 held-item checks done");
+}
+
+
+// v0.3.21: regional/DLC dex sections (tabs, numbering, per-section complete)
+{
+    List<Names.DexSection> SectionsFor(GameVersion v) =>
+        Names.DexSections(BlankSaveFile.Get(v, "XKL", LanguageID.ChineseS));
+    void CheckSections(GameVersion v, params (string Name, int Count)[] expected)
+    {
+        var sections = SectionsFor(v);
+        Console.WriteLine($"  DexSections {v}: {string.Join(", ", sections.Select(x => $"{x.Name}={x.Entries.Count}"))}");
+        Check(sections.Count == expected.Length, $"{v} dex section count {sections.Count}");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Check(sections[i].Name == expected[i].Name && sections[i].Entries.Count == expected[i].Count,
+                $"{v} section[{i}] {expected[i].Name} x{expected[i].Count}");
+            Check(sections[i].Entries.Select(e => e.Species).Distinct().Count() == expected[i].Count,
+                $"{v} {expected[i].Name} species unique");
+            Check(sections[i].Entries.Zip(sections[i].Entries.Skip(1), (a, b) => b.Number > a.Number).All(x => x),
+                $"{v} {expected[i].Name} numbering ascending");
+        }
+    }
+    void CheckEntry(GameVersion v, int section, int number, ushort species)
+    {
+        var entry = SectionsFor(v)[section].Entries.FirstOrDefault(e => e.Number == number);
+        Check(entry is not null && entry.Species == species,
+            $"{v} section[{section}] #{number} == species {species} (got {entry?.Species})");
+    }
+
+    // Switch games: numbering straight from PKHeX.Core personal data.
+    CheckSections(GameVersion.SL, ("帕底亚", 400), ("北上乡", 200), ("蓝莓学园", 243), ("其他", 69));
+    CheckEntry(GameVersion.SL, 0, 1, 906); CheckEntry(GameVersion.SL, 0, 400, 1008);
+    CheckEntry(GameVersion.SL, 1, 1, 167); CheckEntry(GameVersion.SL, 1, 200, 1017);
+    CheckEntry(GameVersion.SL, 2, 1, 84); CheckEntry(GameVersion.SL, 2, 243, 1025);
+    CheckSections(GameVersion.SW, ("伽勒尔", 400), ("铠之孤岛", 211), ("王冠雪原", 210), ("其他", 80));
+    CheckEntry(GameVersion.SW, 0, 1, 810); CheckEntry(GameVersion.SW, 0, 400, 890);
+    CheckEntry(GameVersion.SW, 1, 1, 79); CheckEntry(GameVersion.SW, 1, 211, 893);
+    CheckEntry(GameVersion.SW, 2, 1, 872); CheckEntry(GameVersion.SW, 2, 210, 898);
+    CheckSections(GameVersion.ZA, ("密阿雷", 232), ("异次元", 132));
+    CheckEntry(GameVersion.ZA, 0, 1, 152); CheckEntry(GameVersion.ZA, 0, 232, 150);
+    CheckEntry(GameVersion.ZA, 1, 1, 56); CheckEntry(GameVersion.ZA, 1, 132, 807);
+    CheckSections(GameVersion.PLA, ("洗翠", 242));
+    CheckEntry(GameVersion.PLA, 0, 1, 722); CheckEntry(GameVersion.PLA, 0, 242, 491);
+    CheckSections(GameVersion.BD, ("神奥", 150), ("其他", 343), ("全国", 493));
+    CheckEntry(GameVersion.BD, 0, 1, 387); CheckEntry(GameVersion.BD, 0, 150, 484);
+
+    // Older games: regional order tables + national dex.
+    CheckSections(GameVersion.RD, ("关都", 151));
+    CheckSections(GameVersion.GD, ("城都", 251), ("全国", 251));
+    CheckEntry(GameVersion.GD, 0, 1, 152); CheckEntry(GameVersion.GD, 0, 251, 251);
+    CheckSections(GameVersion.R, ("丰缘", 202), ("其他", 184), ("全国", 386));
+    CheckSections(GameVersion.E, ("丰缘", 202), ("其他", 184), ("全国", 386));
+    CheckEntry(GameVersion.R, 0, 145, 352);
+    CheckSections(GameVersion.FR, ("关都", 151), ("其他", 235), ("全国", 386));
+    CheckSections(GameVersion.D, ("神奥", 151), ("其他", 342), ("全国", 493));
+    CheckEntry(GameVersion.D, 0, 151, 490);
+    CheckSections(GameVersion.Pt, ("神奥", 210), ("其他", 283), ("全国", 493));
+    CheckEntry(GameVersion.Pt, 0, 210, 487);
+    CheckSections(GameVersion.HG, ("城都", 256), ("其他", 237), ("全国", 493));
+    CheckSections(GameVersion.B, ("合众", 156), ("其他", 493), ("全国", 649));
+    CheckEntry(GameVersion.B, 0, 0, 494); CheckEntry(GameVersion.B, 0, 155, 649);
+    CheckSections(GameVersion.B2, ("合众", 301), ("其他", 348), ("全国", 649));
+    CheckEntry(GameVersion.B2, 0, 0, 494); CheckEntry(GameVersion.B2, 0, 300, 649);
+    CheckSections(GameVersion.X, ("卡洛斯中央", 153), ("卡洛斯海岸", 153), ("卡洛斯山岳", 151), ("其他", 264), ("全国", 721));
+    CheckEntry(GameVersion.X, 0, 1, 650); CheckEntry(GameVersion.X, 0, 116, 352); CheckEntry(GameVersion.X, 0, 153, 721);
+    CheckEntry(GameVersion.X, 1, 1, 425); CheckEntry(GameVersion.X, 1, 153, 146);
+    CheckEntry(GameVersion.X, 2, 1, 50); CheckEntry(GameVersion.X, 2, 151, 150);
+    CheckSections(GameVersion.OR, ("丰缘", 211), ("其他", 510), ("全国", 721));
+    CheckEntry(GameVersion.OR, 0, 32, 475);
+    CheckSections(GameVersion.SN, ("阿罗拉", 302), ("其他", 500), ("全国", 802));
+    CheckEntry(GameVersion.SN, 0, 302, 802);
+    CheckSections(GameVersion.US, ("阿罗拉", 403), ("其他", 404), ("全国", 807));
+    CheckEntry(GameVersion.US, 0, 403, 807);
+    CheckSections(GameVersion.GP, ("关都", 153));
+    CheckEntry(GameVersion.GP, 0, 153, 809);
+
+    // Per-section one-click complete: only that section is written.
+    var svDex = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var svSections = Names.DexSections(svDex);
+    var before = Names.DexSectionCompletion(svDex, svSections[1]);
+    Check(before.Seen == 0 && before.Caught == 0 && before.Total == 200, "SV Kitakami counts start at 0/200");
+    Console.WriteLine($"  CompleteDexSection SV 北上乡: {Names.CompleteDexSection(svDex, svSections[1], false)}");
+    var kitaAfter = Names.DexSectionCompletion(svDex, svSections[1]);
+    Check(kitaAfter.Seen == 200 && kitaAfter.Caught == 200, "SV Kitakami complete 200/200");
+    Check(Names.GetDexState(svDex, 1017).Caught, "SV Kitakami species caught after section complete");
+    Check(!Names.GetDexState(svDex, 906).Caught, "SV Paldea-only species untouched by Kitakami complete");
+    var paldeaAfter = Names.DexSectionCompletion(svDex, svSections[0]);
+    Check(paldeaAfter.Caught < 400, $"SV Paldea only overlaps after Kitakami complete ({paldeaAfter.Caught}/400)");
+
+    // Section complete with shiny (ZA DLC section).
+    var zaDex2 = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    var zaSections = Names.DexSections(zaDex2);
+    Console.WriteLine($"  CompleteDexSection ZA 异次元: {Names.CompleteDexSection(zaDex2, zaSections[1], true)}");
+    var hyperAfter = Names.DexSectionCompletion(zaDex2, zaSections[1]);
+    int hyperLocked = zaSections[1].Entries.Count(e => !Names.DexShinyAvailable(zaDex2, e.Species));
+    Console.WriteLine($"  ZA Hyperspace shiny-locked={hyperLocked}");
+    Check(hyperAfter.Caught == 132 && hyperAfter.Shiny == 132 - hyperLocked,
+        $"ZA Hyperspace complete+shiny excludes locked ({hyperAfter.Shiny}/132)");
+
+    // 其他 (HOME / previous-gen species in no regional/DLC dex):
+    // national order + numbering, disjoint from the regional/DLC
+    // sections, and regional ∪ 其他 covers every in-game species.
+    // Games fully covered by their regional dex have no 其他 section.
+    foreach (var v in new[] { GameVersion.SL, GameVersion.ZA, GameVersion.SW,
+        GameVersion.PLA, GameVersion.BD, GameVersion.GP, GameVersion.US,
+        GameVersion.SN, GameVersion.X, GameVersion.OR, GameVersion.B2,
+        GameVersion.B, GameVersion.HG, GameVersion.Pt, GameVersion.D,
+        GameVersion.FR, GameVersion.R, GameVersion.E, GameVersion.GD,
+        GameVersion.RD })
+    {
+        var savV = BlankSaveFile.Get(v, "XKL", LanguageID.ChineseS);
+        var sectionsV = Names.DexSections(savV);
+        var regional = sectionsV.Where(x => x.Name is not ("全国" or "其他"))
+            .SelectMany(x => x.Entries.Select(e => e.Species)).ToHashSet();
+        var other = sectionsV.FirstOrDefault(x => x.Name == "其他");
+        var otherSpecies = other?.Entries.Select(e => e.Species).ToList() ?? [];
+        Check(otherSpecies.All(sp => !regional.Contains(sp)),
+            $"{v} 其他 disjoint from regional/DLC sections");
+        Check(other is null || other.Entries.All(e => e.Number == e.Species)
+            && otherSpecies.SequenceEqual(otherSpecies.OrderBy(sp => sp)),
+            $"{v} 其他 national order/numbering");
+        Check(regional.Union(otherSpecies).ToHashSet()
+                .SetEquals(Names.DexSpecies(savV)),
+            $"{v} regional + 其他 == all in-game species ({Names.DexSpecies(savV).Count})");
+    }
+
+    // One-click complete 其他 only: regional sections stay untouched
+    // (其他 is disjoint from them). SV = HOME legendaries, BDSP =
+    // previous-gen species outside the Sinnoh dex.
+    var svOther = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var svOtherSections = Names.DexSections(svOther);
+    Console.WriteLine($"  CompleteDexSection SV 其他: {Names.CompleteDexSection(svOther, svOtherSections[3], false)}");
+    var svOtherAfter = Names.DexSectionCompletion(svOther, svOtherSections[3]);
+    Check(svOtherAfter.Seen == 69 && svOtherAfter.Caught == 69, "SV 其他 complete 69/69");
+    Check(Names.DexSectionCompletion(svOther, svOtherSections[0]).Caught == 0,
+        "SV Paldea untouched by 其他 complete");
+    var bdOther = BlankSaveFile.Get(GameVersion.BD, "XKL", LanguageID.ChineseS);
+    var bdSections = Names.DexSections(bdOther);
+    Console.WriteLine($"  CompleteDexSection BD 其他: {Names.CompleteDexSection(bdOther, bdSections[1], false)}");
+    var bdOtherAfter = Names.DexSectionCompletion(bdOther, bdSections[1]);
+    Check(bdOtherAfter.Seen == 343 && bdOtherAfter.Caught == 343, "BDSP 其他 complete 343/343");
+    Check(Names.DexSectionCompletion(bdOther, bdSections[0]).Caught == 0,
+        "BDSP 神奥 untouched by 其他 complete");
+    Check(Names.DexSectionCompletion(bdOther, bdSections[2]).Caught == 343,
+        "BDSP 全国 counts 其他 species (343/493)");
+    Console.WriteLine("  v0.3.21 dex section checks done");
+}
+
+// v0.3.22: shiny-locked dex logic + clear-all
+{
+    var svLock = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    foreach (ushort sp in new ushort[] { 1014, 1015, 1016, 1017, 1024, 1025, 1009, 720, 801, 891, 898 })
+        Check(!Names.DexShinyAvailable(svLock, sp), $"SV shiny-locked {sp} {Names.Species(sp)}");
+    foreach (ushort sp in new ushort[] { 25, 1007, 1008, 984, 151, 888, 1011 })
+        Check(Names.DexShinyAvailable(svLock, sp), $"SV shiny available {sp} {Names.Species(sp)}");
+    var zaLock = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+    foreach (ushort sp in new ushort[] { 720, 801, 802 })
+        Check(!Names.DexShinyAvailable(zaLock, sp), $"ZA shiny-locked {sp} {Names.Species(sp)}");
+    Check(Names.DexShinyAvailable(zaLock, 721), "ZA shiny Volcanion available");
+    // Manual shiny toggle on a locked species must not stick.
+    Names.SetDexFlags(svLock, 1017, true, true, true);
+    var ogerpon = Names.GetDexState(svLock, 1017);
+    Check(ogerpon.Seen && ogerpon.Caught && !ogerpon.ShinySeen,
+        "manual shiny blocked for locked Ogerpon");
+    // One-click complete+shiny excludes locked, includes available.
+    Console.WriteLine($"  CompleteDex SV+shiny: {Names.CompleteDex(svLock, true)}");
+    Check(!Names.GetDexState(svLock, 1025).ShinySeen, "complete+shiny Pecharunt not shiny");
+    Check(Names.GetDexState(svLock, 1007).ShinySeen, "complete+shiny Koraidon shiny");
+    Check(Names.GetDexState(svLock, 25).ShinySeen, "complete+shiny Pikachu shiny");
+    int svShiny = Names.DexSpecies(svLock).Count(sp => Names.GetDexState(svLock, sp).ShinySeen);
+    int svLocked = Names.DexSpecies(svLock).Count(sp => !Names.DexShinyAvailable(svLock, sp));
+    Console.WriteLine($"  SV shiny={svShiny} locked={svLocked} total={Names.DexSpecies(svLock).Count}");
+    Check(svShiny == Names.DexSpecies(svLock).Count - svLocked,
+        "SV complete+shiny count == total - locked");
+    // Clear-all removes seen+caught+shiny (incl. both SV dex blocks).
+    Console.WriteLine($"  ClearDex SV: {Names.ClearDex(svLock)}");
+    Check(Names.DexSpecies(svLock).All(sp =>
+    {
+        var st = Names.GetDexState(svLock, sp);
+        return !st.Seen && !st.Caught && !st.ShinySeen;
+    }), "SV clear-all zero seen/caught/shiny");
+    // ZA clear-all likewise.
+    Names.CompleteDex(zaLock, true);
+    Console.WriteLine($"  ClearDex ZA: {Names.ClearDex(zaLock)}");
+    Check(Names.DexSpecies(zaLock).All(sp =>
+    {
+        var st = Names.GetDexState(zaLock, sp);
+        return !st.Seen && !st.Caught && !st.ShinySeen;
+    }), "ZA clear-all zero seen/caught/shiny");
+    Console.WriteLine("  v0.3.22 dex shiny-lock/clear checks done");
+}
 
 Console.WriteLine("ALL SMOKE TESTS PASSED");
