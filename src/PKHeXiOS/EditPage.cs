@@ -570,7 +570,7 @@ public sealed class EditPage : ContentPage
 		return Ui.Row(label, sw);
 	}
 
-	private async Task PickAsync(string title, List<PickerItem> items, Action<int> set, string hint = "搜索名称 / 编号")
+	private async Task PickAsync(string title, List<PickerItem> items, Action<int> set, string hint = "搜索名称 / 编号", IReadOnlyList<string>? categories = null)
 	{
 		await Navigation.PushAsync(new PickerPage(title, items, item =>
 		{
@@ -578,11 +578,11 @@ public sealed class EditPage : ContentPage
 			RefreshHeader();
 			Rebuild();
 			return Task.CompletedTask;
-		}, hint));
+		}, hint, categories));
 	}
 
 	private static readonly Dictionary<int, List<PickerItem>> SpeciesItemsCache = new();
-	private static readonly Dictionary<int, List<PickerItem>> ItemItemsCache = new();
+	private static readonly Dictionary<string, (List<PickerItem> Items, List<string> Categories)> ItemItemsCache = new();
 
 	private List<PickerItem> SpeciesItems()
 	{
@@ -597,21 +597,96 @@ public sealed class EditPage : ContentPage
 	}
 
 	private List<PickerItem> ItemItems(bool includeNone = true)
+		=> ItemItemsCategorized(includeNone).Items;
+
+	/// <summary>
+	/// All named items plus bag-like categories (v0.3.19): the held-item
+	/// picker was one long ID-order list where balls/items/berries were
+	/// indistinguishable. Categories mirror the bag pouches of the
+	/// current save (same order and names as the bag page), built once
+	/// from each pouch's legal item set; items in no pouch go to 其他
+	/// so nothing previously selectable disappears. PCItems/FreeSpace
+	/// are skipped (their legal sets duplicate other pouches). TM rows
+	/// show the move they teach via Names.ItemDisplayName.
+	/// Cache key includes save type + version: category mapping depends
+	/// on the game, not just MaxItemID, so switching saves must not
+	/// reuse another game's categories.
+	/// </summary>
+	private (List<PickerItem> Items, List<string> Categories) ItemItemsCategorized(bool includeNone = true)
 	{
 		var sav = SaveSession.EnsureLoaded();
 		int max = Math.Min(sav.MaxItemID, Names.Zh.itemlist.Length - 1);
-		int cacheKey = includeNone ? max : -max;
+		string cacheKey = $"{sav.GetType().Name}|{sav.Version}|{max}|{(includeNone ? 1 : 0)}";
 		if (ItemItemsCache.TryGetValue(cacheKey, out var cached))
 			return cached;
+
+		bool Named(int i) => i >= 1 && i <= max
+			&& !string.IsNullOrEmpty(Names.Zh.itemlist[i]) && Names.Zh.itemlist[i] != "---";
+
+		// First-wins category assignment in bag pouch order.
+		var categoryOf = new Dictionary<int, int>();
+		var pouchTypes = new List<InventoryType>();
+		try
+		{
+			var bag = sav.Inventory;
+			foreach (var pouch in bag.Pouches)
+			{
+				if (pouch.Type is InventoryType.None or InventoryType.FreeSpace or InventoryType.PCItems)
+					continue;
+				int category = pouchTypes.Count + 1; // 0 = 全部
+				bool any = false;
+				try
+				{
+					foreach (var id in bag.Info.GetItems(pouch.Type))
+					{
+						if (Named(id) && !categoryOf.ContainsKey(id))
+						{
+							categoryOf[id] = category;
+							any = true;
+						}
+					}
+				}
+				catch { /* pouch type unsupported by this storage */ }
+				if (any)
+					pouchTypes.Add(pouch.Type);
+				else
+				{
+					// Roll back assignments from an empty/failed pouch so
+					// later pouch indexes stay aligned with pouchTypes.
+					foreach (var id in categoryOf.Where(kv => kv.Value == category).Select(kv => kv.Key).ToList())
+						categoryOf.Remove(id);
+				}
+			}
+		}
+		catch { /* blank template without inventory: no categories */ }
+
+		var categories = new List<string> { "全部" };
+		categories.AddRange(pouchTypes.Select(t => BagView.PouchNames.GetValueOrDefault(t, t.ToString())));
+		int otherCategory = categories.Count;
+		bool hasOther = false;
+		for (int i = 1; i <= max; i++)
+		{
+			if (Named(i) && !categoryOf.ContainsKey(i))
+			{
+				hasOther = true;
+				break;
+			}
+		}
+		if (hasOther && pouchTypes.Count > 0)
+			categories.Add("其他");
+		else
+			otherCategory = 0;
+
 		var items = new List<PickerItem>();
 		if (includeNone)
 			items.Add(new PickerItem(0, "（无）"));
 		for (int i = 1; i <= max; i++)
 		{
-			if (!string.IsNullOrEmpty(Names.Zh.itemlist[i]) && Names.Zh.itemlist[i] != "---")
-				items.Add(new PickerItem(i, Names.Item(i), $"#{i}", ItemId: i));
+			if (Named(i))
+				items.Add(new PickerItem(i, Names.ItemDisplayName(sav, i), $"#{i}", ItemId: i,
+					Category: categoryOf.GetValueOrDefault(i, otherCategory)));
 		}
-		return ItemItemsCache[cacheKey] = items;
+		return ItemItemsCache[cacheKey] = (items, categories);
 	}
 
 	// ---- 主界面 ----
@@ -708,7 +783,10 @@ public sealed class EditPage : ContentPage
 			})));
 
 		_content.Add(Ui.ValueRow("携带道具", Names.Item(_pk.HeldItem), async () =>
-			await PickAsync("选择携带道具", ItemItems(), id => _pk.HeldItem = id),
+		{
+			var (items, categories) = ItemItemsCategorized();
+			await PickAsync("选择携带道具", items, id => _pk.HeldItem = id, categories: categories);
+		},
 			leading: _pk.HeldItem > 0 ? Ui.ItemSprite(_pk.HeldItem, 32) : null));
 
 		_content.Add(Ui.ValueRow("精灵球", Names.Ball(_pk.Ball), async () =>
