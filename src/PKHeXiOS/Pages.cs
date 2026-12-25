@@ -1494,7 +1494,10 @@ public sealed class BagView : ContentView
 		try { pouch = Bag.GetPouch(_pouch); }
 		catch { return; }
 
-		var legalIds = Bag.Info.GetItems(_pouch).ToArray();
+		// Same obtainable-in-this-version, variant-deduped list as
+		// 一键添加所有道具 (GetItems alone includes unobtainable IDs).
+		var legalIds = Names.LegalBagItems(Bag, _pouch,
+			_bagSave?.Version ?? GameVersion.Any, (byte)(_bagSave?.Gender ?? 0));
 		var items = legalIds
 			.Where(id => id > 0 && id < Names.Zh.itemlist.Length && !string.IsNullOrEmpty(Names.Zh.itemlist[id]))
 			.Select(id => new PickerItem(id, Names.ItemDisplayName(_bagSave, id), $"#{id}", ItemId: id))
@@ -1553,7 +1556,7 @@ public sealed class BagView : ContentView
 		EnsureInitialized();
 		Ui.Haptic();
 		bool go = await _page.DisplayAlert("一键添加所有道具",
-			$"将所有口袋填入该口袋可合法持有的全部道具，数量 {AddAllQuantity}（上限不足 {AddAllQuantity} 的按上限，如重要道具/招式学习器/超级石为 1）。口袋装不下时只填能装下的部分。继续吗？",
+			$"将所有口袋填入当前版本可合法获得的全部道具（同名变体只保留该版本的一种），数量 {AddAllQuantity}（上限不足 {AddAllQuantity} 的按上限，如重要道具/招式学习器/超级石为 1）。口袋装不下时只填能装下的部分。继续吗？",
 			"添加", "取消");
 		if (!go)
 			return;
@@ -1571,10 +1574,12 @@ public sealed class BagView : ContentView
 			var bag = Bag;
 			var (pouches, _, errors) = await Task.Run(() =>
 			{
-				// Names.AddAllItems fills via GiveAllItems(bag) at each
-				// item's max count; normalize afterwards to exactly
+				// Names.AddAllItems fills only items obtainable in
+				// this exact version (variant-deduped) at each item's
+				// max count; normalize afterwards to exactly
 				// min(995, GetMaxCount) per item.
-				var result = Names.AddAllItems(bag);
+				var result = Names.AddAllItems(bag,
+					_bagSave?.Version ?? GameVersion.Any, (byte)(_bagSave?.Gender ?? 0));
 				foreach (var pouch in bag.Pouches)
 				{
 					if (pouch.Type is InventoryType.None or InventoryType.FreeSpace)

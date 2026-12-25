@@ -646,13 +646,111 @@ public static class Names
 	}
 
 	/// <summary>
-	/// 一键添加所有道具： fill every pouch with all of its legal items at
-	/// the pouch/item max count (PlayerBag.GetMaxCount rules, e.g. key
-	/// items stay at 1). Existing slots are topped up, empty slots filled;
-	/// cramped pouches (more legal items than slots) fill what fits.
-	/// Per-pouch exceptions are counted, never thrown.
+	/// Items that may actually be obtained/held in this exact game, for
+	/// one pouch: the pouch's candidate list (IItemStorage.GetItems --
+	/// "can exist in the pouch", which includes unreleased/unobtainable
+	/// IDs such as SV's Lumiose Galette 708 or SwSh's unreleased plates
+	/// and Dynamax Crystals) filtered by IItemStorage.IsLegal (the
+	/// desktop PKHeX give-all filter), a positive max count (drops e.g.
+	/// Z-A's max-0 Colorful Screw / Cherished Ring (-)), and same-name
+	/// variant dedupe (see IsBagVariantExcluded). Shared by 一键添加所有道具
+	/// and the bag 添加道具 picker so both offer the same list.
 	/// </summary>
-	public static (int Pouches, int FilledSlots, int Errors) AddAllItems(PlayerBag bag)
+	public static List<ushort> LegalBagItems(PlayerBag bag, InventoryType type,
+		GameVersion version = GameVersion.Any, byte gender = 0)
+	{
+		var result = new List<ushort>();
+		var seen = new HashSet<ushort>();
+		foreach (var id in bag.Info.GetItems(type))
+		{
+			if (id == 0 || !seen.Add(id))
+				continue;
+			if (!bag.IsLegal(type, id, 1))
+				continue;
+			int max;
+			try { max = bag.GetMaxCount(type, id); }
+			catch { continue; }
+			if (max <= 0 || IsBagVariantExcluded(bag, id, version, gender))
+				continue;
+			result.Add(id);
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// Same-name variant dedupe: several games list multiple IDs for one
+	/// displayed item (fusion merge/split states, upgrade stages,
+	/// gender/version variants, plush levels). Only the variant that is
+	/// obtainable as the held state in this game version is kept; the
+	/// others can never sit in the bag alongside it. Audited against
+	/// every ItemStorage* list (all generations); groups not listed
+	/// here (e.g. PLA Lost Satchel 1-5, Gen2/3 "???" IDs in old
+	/// numbering) are distinct items that can coexist.
+	/// </summary>
+	private static bool IsBagVariantExcluded(PlayerBag bag, ushort id,
+		GameVersion version, byte gender)
+	{
+		// Fusion split/used states: the merge variant is the one
+		// obtained (628 DNA Splicers, 943/944 N-Solarizer/Lunarizer,
+		// 1590 Reins of Unity); using it transforms it into the split
+		// variant, so both can never be held at once.
+		if (id is 629 or 945 or 946 or 1591)
+			return true;
+		switch (bag.Info)
+		{
+			case ItemStorage8SWSH:
+				// Rotom Bike: keep Water Mode (1266); land mode and the
+				// Sparkling White / Glistening Black skins replace it.
+				// 1607 is a third Reins of Unity variant.
+				return id is 1081 or 1585 or 1586 or 1607;
+			case ItemStorage6XY:
+				// Unused alternate-color Bike (713) / Holo Caster (714);
+				// XY's are 450 / 641.
+				return id is 713 or 714;
+			case ItemStorage6AO:
+				// Meteorite stages: keep the final (772). Contest
+				// Costume is gender-specific (739 male / 740 female).
+				return id is 729 or 751 or 771 || id == (gender == 1 ? 739 : 740);
+			case ItemStorage5BW or ItemStorage5B2W2:
+				// Xtransceiver (621 M / 626 F) and, in B2W2, Dropped
+				// Item (636 M / 637 F) are gender-specific.
+				return id == (gender == 1 ? 621 : 626)
+					|| id == (gender == 1 ? 636 : 637);
+			case ItemStorage7GG:
+				// Leaf Letter is version-specific (894 GP / 895 GE).
+				return id == (version == GameVersion.GE ? 894 : 895);
+			case ItemStorage9SV:
+				// Second Scarlet/Violet Book copies (2555/2556) are
+				// variants of the story books (1834/1835). The book,
+				// ride-legendary ball and Academy picnic set are
+				// version-specific (Scarlet vs Violet).
+				if (id is 2555 or 2556)
+					return true;
+				return version == GameVersion.VL
+					? id is 1834 or 1831 or 2313 or 2318 or 2323 or 2329 or 2418
+					: id is 1835 or 1832 or 2314 or 2319 or 2324 or 2330 or 2419;
+			case ItemStorage9ZA:
+				// Canari Plush levels replace each other; keep Lv.3 of
+				// each color (2622/2625/2628/2631/2634).
+				return id is 2620 or 2621 or 2623 or 2624 or 2626 or 2627
+					or 2629 or 2630 or 2632 or 2633;
+			default:
+				return false;
+		}
+	}
+
+	/// <summary>
+	/// 一键添加所有道具： fill every pouch with all items obtainable in
+	/// this exact game version (LegalBagItems) at the pouch/item max
+	/// count (PlayerBag.GetMaxCount rules, e.g. key items stay at 1).
+	/// Pre-existing slots holding unobtainable or wrong-variant items
+	/// are cleared so the result contains only legal variants; legal
+	/// slots are topped up. Cramped pouches (more legal items than
+	/// slots, e.g. Gen1-3) fill what fits. Per-pouch exceptions are
+	/// counted, never thrown.
+	/// </summary>
+	public static (int Pouches, int FilledSlots, int Errors) AddAllItems(PlayerBag bag,
+		GameVersion version = GameVersion.Any, byte gender = 0)
 	{
 		int pouches = 0, filled = 0, errors = 0;
 		foreach (var pouch in bag.Pouches)
@@ -661,9 +759,16 @@ public static class Names
 				continue;
 			try
 			{
-				pouch.GiveAllItems(bag);
-				// GiveAllItems' second pass clamps without assigning; make
-				// sure pre-existing over-max counts are actually clamped.
+				var legal = LegalBagItems(bag, pouch.Type, version, gender);
+				var legalSet = new HashSet<ushort>(legal);
+				foreach (var item in pouch.Items)
+				{
+					if (item.Index != 0 && !legalSet.Contains((ushort)item.Index))
+						item.Clear();
+				}
+				foreach (var id in legal)
+					pouch.GiveItem(bag, id);
+				// Make sure pre-existing over-max counts are clamped.
 				foreach (var item in pouch.Items)
 				{
 					if (item.Index != 0 && item.Count > 0)
