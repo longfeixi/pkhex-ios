@@ -77,10 +77,10 @@ def fetch(url, tries=3):
 
 
 def api_imageinfo(api_base, titles):
-    """{title: (url, width)} via MediaWiki API, batches of 50."""
-    out = {}
-    for i in range(0, len(titles), 50):
-        batch = titles[i:i + 50]
+    """{title: (url, width)} via MediaWiki API, batches of 50 in parallel."""
+    batches = [titles[i:i + 50] for i in range(0, len(titles), 50)]
+
+    def one(batch):
         params = {"action": "query", "format": "json",
                   "titles": "|".join(batch), "prop": "imageinfo",
                   "iiprop": "url|size"}
@@ -88,18 +88,20 @@ def api_imageinfo(api_base, titles):
         for attempt in range(3):
             try:
                 req = urllib.request.Request(url, headers=UA)
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    data = json.load(resp)
-                break
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    return json.load(resp)
             except Exception:
-                if attempt == 2:
-                    data = {}
-                else:
+                if attempt < 2:
                     time.sleep(2 * (attempt + 1))
-        for page in data.get("query", {}).get("pages", {}).values():
-            info = (page.get("imageinfo") or [{}])[0]
-            if info.get("url"):
-                out[page["title"]] = (info["url"], info.get("width") or 0)
+        return {}
+
+    out = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        for data in ex.map(one, batches):
+            for page in data.get("query", {}).get("pages", {}).values():
+                info = (page.get("imageinfo") or [{}])[0]
+                if info.get("url"):
+                    out[page["title"]] = (info["url"], info.get("width") or 0)
     return out
 
 
