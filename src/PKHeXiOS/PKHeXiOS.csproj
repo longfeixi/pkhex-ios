@@ -17,8 +17,8 @@
 		<ApplicationId>com.xkl.pkhexios</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>0.3.17</ApplicationDisplayVersion>
-		<ApplicationVersion>27</ApplicationVersion>
+		<ApplicationDisplayVersion>0.3.18</ApplicationDisplayVersion>
+		<ApplicationVersion>28</ApplicationVersion>
 
 		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">24.0</SupportedOSPlatformVersion>
@@ -46,6 +46,7 @@
 			$(CollectBundleResourcesDependsOn);
 			GenerateAppIconAndSplash;
 			DownloadHdSprites;
+			DownloadHdItems;
 		</CollectBundleResourcesDependsOn>
 		<CompileImageAssetsDependsOn Condition="'$(TargetFramework)' == 'net10.0-ios'">
 			$(CompileImageAssetsDependsOn);
@@ -74,9 +75,9 @@
 		     during the build by the DownloadHdSprites target below (after
 		     project evaluation, so this glob cannot see them on a clean
 		     build) and registered there as BundleResource/AndroidAsset. -->
-		<MauiAsset Include="Resources\Raw\**" Exclude="Resources\Raw\sprites_hd\**"
+		<MauiAsset Include="Resources\Raw\**" Exclude="Resources\Raw\sprites_hd\**;Resources\Raw\items_hd\**"
 			LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
-		<None Include="DownloadHdSprites.py;HdSpriteMap.txt" />
+		<None Include="DownloadHdSprites.py;HdSpriteMap.txt;DownloadHdItems.py;ItemHdMap.txt" />
 	</ItemGroup>
 
 	<!-- Android only: standard MAUI icon/splash from the same SVG design
@@ -136,6 +137,40 @@
 		</ItemGroup>
 		<Message Importance="high"
 			Text="HD sprites registered: @(_HdSprite->Count()) files under sprites_hd/" />
+	</Target>
+
+	<!-- HD item icons (v0.3.18): PokeAPI items/ mixes 30px pixel sprites
+	     (old mega stones, balls, berries) with 160px Z-A/SV art.
+	     DownloadHdItems.py fetches HD bag sprites into
+	     Resources/Raw/items_hd/{slug}.png; Ui prefers items_hd/ over
+	     items/ for every item surface. Failure-tolerant like the HD
+	     Pokemon sprites: counts print in the log, total failure is a
+	     warning, old sprites remain as fallback. -->
+	<Target Name="DownloadHdItems"
+		Condition="'$(DownloadHdItems)' != 'false' and '$(DesignTimeBuild)' != 'true'"
+		BeforeTargets="PrepareForBuild;CollectBundleResources;CompileImageAssets;_GenerateAndroidAssetsDir">
+		<PropertyGroup>
+			<_HdItemDir>$(MSBuildProjectDirectory)/Resources/Raw/items_hd</_HdItemDir>
+		</PropertyGroup>
+		<Exec Command="python3 &quot;$(MSBuildProjectDirectory)/DownloadHdItems.py&quot; &quot;$(_HdItemDir)&quot;"
+			IgnoreExitCode="true">
+			<Output TaskParameter="ExitCode" PropertyName="_HdItemExitCode" />
+		</Exec>
+		<Warning Condition="'$(_HdItemExitCode)' != '0'"
+			Text="HD item icon download failed (exit $(_HdItemExitCode)); app will fall back to PokeAPI item sprites. See DownloadHdItems.py output above." />
+		<ItemGroup>
+			<_HdItem Include="$(_HdItemDir)/*.png" />
+			<BundleResource Include="@(_HdItem)" Condition="'$(TargetFramework)' == 'net10.0-ios'">
+				<LogicalName>items_hd/%(Filename)%(Extension)</LogicalName>
+				<TargetPath>items_hd/%(Filename)%(Extension)</TargetPath>
+			</BundleResource>
+			<AndroidAsset Include="@(_HdItem)" Condition="'$(TargetFramework)' == 'net10.0-android'">
+				<Link>assets\items_hd\%(Filename)%(Extension)</Link>
+			</AndroidAsset>
+			<FileWrites Include="@(_HdItem)" />
+		</ItemGroup>
+		<Message Importance="high"
+			Text="HD item icons registered: @(_HdItem->Count()) files under items_hd/" />
 	</Target>
 
 	<!-- Generate icon + splash-ball PNGs with python3 stdlib only

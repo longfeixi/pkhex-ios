@@ -27,7 +27,8 @@ public sealed class EditPage : ContentPage
 	private readonly HorizontalStackLayout _tabBar = new() { Spacing = 8, Padding = new Thickness(16, 8) };
 	private readonly Label _headerName;
 	private readonly Label _headerSub;
-	private readonly Image _headerSprite;
+	private Image _headerSprite;
+	private readonly Grid _headerGrid = new() { InputTransparent = true };
 	private readonly ScrollView _scroll;
 	private readonly AbsoluteLayout _overlay;
 	private Action? _overlayOnClose;
@@ -74,7 +75,18 @@ public sealed class EditPage : ContentPage
 		// sits on the card itself).
 		_headerSprite.InputTransparent = true;
 		headerTexts.InputTransparent = true;
-		headerRow.Add(_headerSprite);
+		// Header badges sync with the box (v0.3.18): shiny star/square
+		// top-left, alpha/dynamax/tera top-right, held item (HD icon)
+		// bottom-right, illegal warning bottom-left.
+		_headerGrid.WidthRequest = HeaderSpriteSize;
+		_headerGrid.HeightRequest = HeaderSpriteSize;
+		_headerGrid.VerticalOptions = LayoutOptions.Center;
+		_headerSprite.HorizontalOptions = LayoutOptions.Center;
+		_headerSprite.VerticalOptions = LayoutOptions.Center;
+		_headerGrid.Add(_headerSprite);
+		BadgeIcons.AddBadges(_headerGrid, _pk, _isParty,
+			BadgeIcons.SizeFor(HeaderSpriteSize));
+		headerRow.Add(_headerGrid);
 		headerRow.Add(headerTexts);
 		var header = Ui.CardView(headerRow, 12);
 		header.Margin = new Thickness(16, 12, 16, 0);
@@ -355,17 +367,20 @@ public sealed class EditPage : ContentPage
 		catch { }
 		_headerSub.Text = $"#{_pk.Species:0000} · {types} · Lv.{_pk.CurrentLevel} · 第 {_pk.Format} 世代";
 		Title = Names.Species(_pk.Species);
-		// Sprite follows the current Pokémon (card swipe switching).
-		if (_headerRow is not null && _headerRow.Children.Count > 0)
-		{
-			var sprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
-			sprite.WidthRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
-			sprite.HeightRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
-			sprite.Aspect = Aspect.AspectFit;
-			sprite.VerticalOptions = LayoutOptions.Center;
-			sprite.InputTransparent = true;
-			_headerRow.Children[0] = sprite;
-		}
+		// Sprite + badges follow the current Pokémon (card swipe
+		// switching, shiny/alpha/held-item edits).
+		var sprite = Ui.PokemonSprite(_pk.Species, _pk.IsShiny, HeaderSpriteSize, _pk.Form);
+		sprite.WidthRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
+		sprite.HeightRequest = HeaderSpriteSize * Ui.PokemonArtworkScale;
+		sprite.Aspect = Aspect.AspectFit;
+		sprite.HorizontalOptions = LayoutOptions.Center;
+		sprite.VerticalOptions = LayoutOptions.Center;
+		sprite.InputTransparent = true;
+		_headerSprite = sprite;
+		_headerGrid.Children.Clear();
+		_headerGrid.Add(sprite);
+		BadgeIcons.AddBadges(_headerGrid, _pk, _isParty,
+			BadgeIcons.SizeFor(HeaderSpriteSize));
 	}
 
 	// ---- floating overlay (dropdowns) ----
@@ -2330,6 +2345,7 @@ public sealed class EditPage : ContentPage
 				alpha.IsAlpha = v;
 				if (v)
 					Names.ApplyAlphaScalars(_pk);
+				RefreshHeader();
 				Rebuild();
 			}));
 		if (_pk is INoble noble)
