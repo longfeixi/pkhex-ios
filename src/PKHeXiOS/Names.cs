@@ -55,16 +55,25 @@ public static class Names
 		try
 		{
 			var moves = MachineMovesFor(sav);
-			if (moves.Length > 0)
+			if (moves.Length > 0 && sav.Context is EntityContext.Gen1)
+			{
+				// Gen1 has no TM pouch list; map by item id ranges.
+				for (int id = 201; id <= 250; id++)
+					map[id] = $"{Move(moves[id - 201])} · 招式学习器{id - 200:00}";
+				for (int id = 196; id <= 200; id++)
+					map[id] = $"{Move(moves[50 + id - 196])} · 秘传学习器{id - 195:00}";
+			}
+			else if (moves.Length > 0)
 			{
 				var legal = sav.Inventory.Info.GetItems(InventoryType.TMHMs);
-				int n = Math.Min(legal.Length, moves.Length);
-				for (int i = 0; i < n; i++)
+				for (int i = 0; i < legal.Length; i++)
 				{
 					int id = legal[i];
 					if (id <= 0 || map.ContainsKey(id))
 						continue;
-					map[id] = $"{Move(moves[i])} · {MachineLabel(sav, i, id)}";
+					var (move, label) = MachineEntry(sav, moves, i, id);
+					if (move != 0)
+						map[id] = $"{Move(move)} · {label}";
 				}
 			}
 		}
@@ -74,27 +83,71 @@ public static class Names
 		return map;
 	}
 
-	private static string MachineLabel(SaveFile sav, int index, int itemId)
+	// (move, label) for the i-th legal TM/HM/TR item. Z-A/SV/SwSh do
+	// not zip: Z-A display numbers are remapped, SV/SwSh MachineMoves
+	// include an unreleased TM00 (百万吨重拳, item 1230) that shifts
+	// the table. Verified against PKHeX.Core tables 2026-12-25.
+	private static (ushort Move, string Label) MachineEntry(
+		SaveFile sav, ushort[] moves, int index, int itemId)
 	{
-		// Z-A/SV number machines 001.. with three digits; SwSh TRs are
-		// 招式记录00..99 after TM01..100. Older games: TM01.. then
-		// HM01.. after the TM count. Labels are built from the index
-		// because the generic item list names old-generation machine
-		// ids after unrelated newer items.
-		if (sav.Context is EntityContext.Gen9a or EntityContext.Gen9)
-			return $"招式学习器{index + 1:000}";
-		if (sav.Context is EntityContext.Gen8 && index >= 100)
-			return $"招式记录{index - 100:00}";
-		int tmCount = sav.Context switch
+		switch (sav.Context)
 		{
-			EntityContext.Gen8b or EntityContext.Gen4 => 92,
-			EntityContext.Gen5 => 95,
-			EntityContext.Gen3 or EntityContext.Gen2 => 50,
-			_ => int.MaxValue,
-		};
-		return index < tmCount
-			? $"招式学习器{index + 1:00}"
-			: $"秘传学习器{index - tmCount + 1:00}";
+			case EntityContext.Gen9a:
+			{
+				int oldSeq = itemId switch
+				{
+					>= 328 and <= 419 => itemId - 327,
+					>= 618 and <= 620 => itemId - 525,
+					>= 690 and <= 693 => itemId - 594,
+					>= 2160 => itemId - 2060,
+					_ => 0,
+				};
+				if (oldSeq <= 0)
+					return ((ushort)0, "");
+				int display = ItemConverter.GetTechnicalMachineIndex9a((ushort)oldSeq);
+				return display >= 1 && display <= moves.Length
+					? (moves[display - 1], $"招式学习器{display:000}")
+					: ((ushort)0, "");
+			}
+			case EntityContext.Gen9:
+			{
+				// Order: TM001-099, TM00 (item 1230), TM100-229.
+				int display = itemId == 1230 ? 0
+					: index < 99 ? index + 1 : index;
+				return display < moves.Length
+					? (moves[display], $"招式学习器{display:000}")
+					: ((ushort)0, "");
+			}
+			case EntityContext.Gen8:
+			{
+				// Order: TM01-99, TR00-99, TM00 (item 1230) last.
+				// moves = Technical[0..99] + Record[0..99].
+				if (itemId == 1230)
+					return (moves[0], "招式学习器00");
+				if (index < 99)
+					return (moves[index + 1], $"招式学习器{index + 1:00}");
+				int tr = index - 99;
+				return tr < 100
+					? (moves[100 + tr], $"招式记录{tr:00}")
+					: ((ushort)0, "");
+			}
+			default:
+			{
+				if (index >= moves.Length)
+					return ((ushort)0, "");
+				int tmCount = sav.Context switch
+				{
+					EntityContext.Gen4 => 92,
+					EntityContext.Gen5 => 95,
+					EntityContext.Gen3 or EntityContext.Gen2 => 50,
+					_ => int.MaxValue,
+				};
+				string label = index < tmCount
+					? $"招式学习器{index + 1:00}"
+					: $"秘传学习器{index - tmCount + 1:00}";
+				return (moves[index], label);
+			}
+		}
 	}
 
 	private static ushort[] MachineMovesFor(SaveFile sav)

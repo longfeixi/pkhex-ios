@@ -1089,9 +1089,9 @@ Console.WriteLine("  v0.3.15 checks done");
     (GameVersion Version, string First, string Last)[] tmCases =
     [
         (GameVersion.ZA, "头锤 · 招式学习器001", "疯狂植物 · 招式学习器160"),
-        (GameVersion.SL, "百万吨重拳 · 招式学习器001", "快手还击 · 招式学习器230"),
-        (GameVersion.SW, "百万吨重拳 · 招式学习器01", "扑击 · 招式记录99"),
-        (GameVersion.BD, "真气拳 · 招式学习器01", "攀岩 · 秘传学习器08"),
+        (GameVersion.SL, "猛撞 · 招式学习器001", "快手还击 · 招式学习器229"),
+        (GameVersion.SW, "百万吨重踢 · 招式学习器01", "百万吨重拳 · 招式学习器00"),
+        (GameVersion.BD, "真气拳 · 招式学习器01", "攀岩 · 招式学习器100"),
         (GameVersion.GP, "头锤 · 招式学习器01", "超级角击 · 招式学习器60"),
         (GameVersion.UM, "自我激励 · 招式学习器01", "密语 · 招式学习器100"),
     ];
@@ -1104,6 +1104,13 @@ Console.WriteLine("  v0.3.15 checks done");
         Console.WriteLine($"  TM {version}: {firstName} ... {lastName}");
         Check(firstName == first && lastName == last, $"TM display names {version}");
     }
+    // Scrambled/shifted tables: Z-A item 331 is TM006 冥想 (not 004),
+    // SV/SwSh item 1230 is the unreleased TM00 百万吨重拳.
+    var slSavTm = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+    var swSavTm = BlankSaveFile.Get(GameVersion.SW, "XKL", LanguageID.ChineseS);
+    Check(Names.ItemDisplayName(BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS), 331) == "冥想 · 招式学习器006", "TM ZA remap 331");
+    Check(Names.ItemDisplayName(slSavTm, 1230) == "百万吨重拳 · 招式学习器000", "TM SV TM00");
+    Check(Names.ItemDisplayName(swSavTm, 1130) == "剑舞 · 招式记录00", "TM SwSh TR00");
     // Non-TM items keep their plain name.
     var zaSavTm = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
     Check(Names.ItemDisplayName(zaSavTm, 1) == Names.Item(1), "non-TM item plain name");

@@ -159,6 +159,17 @@ def serebii_names(name):
     hyphen = re.sub(r"[^a-z0-9-]", "", norm.replace(" ", ""))
     if hyphen and hyphen not in out:
         out.append(hyphen)
+    # Serebii keeps apostrophes and dots: Lida's Things ->
+    # lida'sthings, Briar's Book -> briar'sbook, Exp. Share ->
+    # exp.share, Vs. Seeker -> vs.seeker.
+    apos = re.sub(r"[^a-z0-9.'-]", "",
+                  norm.replace("’", "'").replace(" ", ""))
+    if apos and apos not in out:
+        out.append(apos)
+    # Canari Plush levels: redcanariplushlv.1 (slug is shared by
+    # Lv.1-3, keep the Lv.1 art).
+    if "canari plush" in norm:
+        out.append(out[0] + "lv.1")
     return [b for b in out if b]
 
 
@@ -438,7 +449,8 @@ def main():
                     dirs.append("")
                 for sub in dirs:
                     url = ("https://www.serebii.net/itemdex/sprites/"
-                           f"{sub}{base}.png")
+                           + urllib.parse.quote(f"{sub}{base}.png",
+                                                safe="/.'-"))
                     data = fetch(url, tries=2)
                     if not data:
                         continue
