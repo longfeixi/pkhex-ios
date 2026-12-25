@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Devices;
@@ -196,6 +197,7 @@ public sealed class BoxesView : ContentView
 	// whole layout on every box switch / drag swap caused the
 	// blank-frame flicker and stutter the user recorded.
 	private Grid? _grid;
+	private readonly List<(BadgeIcons.BadgedSpriteView Sprite, Label Level)> _cellViews = [];
 	private Label? _trainerLabel;
 	private Button? _boxLabelButton;
 	private Label? _emptyLabel;
@@ -301,7 +303,11 @@ public sealed class BoxesView : ContentView
 		EnsureSkeleton(sav);
 		UpdateTrainerText(sav);
 		if (_boxLabelButton is not null)
-			_boxLabelButton.Text = BoxLabelText(sav);
+		{
+			string label = BoxLabelText(sav);
+			if (_boxLabelButton.Text != label)
+				_boxLabelButton.Text = label;
+		}
 		UpdateMoveHint();
 		UpdateCells(sav);
 		UpdateDetail();
@@ -479,6 +485,7 @@ public sealed class BoxesView : ContentView
 		};
 
 		_cellList.Clear();
+		_cellViews.Clear();
 		for (int slot = 0; slot < sav.BoxSlotCount; slot++)
 		{
 			int captured = slot;
@@ -490,6 +497,19 @@ public sealed class BoxesView : ContentView
 				HeightRequest = 78,
 			};
 			cell.Themed(VisualElement.BackgroundColorProperty, Ui.Card);
+			// Persistent cell content, updated in place on box switch:
+			// recreating the sprite Image per switch re-decoded it and
+			// flashed blank cells (labels first, sprites popping in).
+			var spriteView = new BadgeIcons.BadgedSpriteView(Ui.BoxSpriteSize);
+			spriteView.HorizontalOptions = LayoutOptions.Center;
+			var level = Ui.Label(" ", 11, color: Ui.Sub);
+			level.HorizontalTextAlignment = TextAlignment.Center;
+			var stack = new VerticalStackLayout
+				{ Spacing = 0, Padding = new Thickness(2), InputTransparent = true };
+			stack.Add(spriteView);
+			stack.Add(level);
+			cell.Content = stack;
+			_cellViews.Add((spriteView, level));
 			_controller.Attach(cell, () => new SlotRef(false, _box, captured));
 			_cellList.Add((new SlotRef(false, _box, slot), cell));
 			grid.Add(cell, slot % columns, slot / columns);
@@ -518,7 +538,15 @@ public sealed class BoxesView : ContentView
 		var slotRef = new SlotRef(false, _box, slot);
 		var cell = _cellList[slot].Cell;
 		_cellList[slot] = (slotRef, cell);
-		cell.Content = CellContent(SaveSession.SafeGetSlot(slotRef));
+		var pk = SaveSession.SafeGetSlot(slotRef);
+		if (slot < _cellViews.Count)
+		{
+			var (spriteView, level) = _cellViews[slot];
+			spriteView.Update(pk);
+			string text = pk is null ? " " : pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}";
+			if (level.Text != text)
+				level.Text = text;
+		}
 		ApplyCellStroke(cell, slotRef);
 	}
 
@@ -534,34 +562,6 @@ public sealed class BoxesView : ContentView
 		return (string.IsNullOrWhiteSpace(name)
 			? $"盒子 {_box + 1} / {sav.BoxCount}"
 			: $"盒子 {_box + 1} / {sav.BoxCount} · {name}") + " ▾";
-	}
-
-	private static View CellContent(PKM? pk)
-	{
-		// Content transparent so touches/scroll starting on the sprite
-		// reach the cell gestures and the ScrollView, not the labels.
-		var stack = new VerticalStackLayout { Spacing = 0, Padding = new Thickness(2), InputTransparent = true };
-		if (pk is null)
-		{
-			var plus = Ui.Label("+", 24, color: Ui.Sub);
-			plus.HorizontalTextAlignment = TextAlignment.Center;
-			plus.HeightRequest = Ui.BoxSpriteSize;
-			plus.VerticalTextAlignment = TextAlignment.Center;
-			stack.Add(plus);
-			var spacer = Ui.Label(" ", 11, color: Ui.Sub);
-			spacer.HorizontalTextAlignment = TextAlignment.Center;
-			stack.Add(spacer);
-		}
-		else
-		{
-			var sprite = BadgeIcons.BadgedSprite(pk, Ui.BoxSpriteSize);
-			sprite.HorizontalOptions = LayoutOptions.Center;
-			stack.Add(sprite);
-			var level = Ui.Label(pk.IsEgg ? "蛋" : $"Lv.{pk.CurrentLevel}", 11, color: Ui.Sub);
-			level.HorizontalTextAlignment = TextAlignment.Center;
-			stack.Add(level);
-		}
-		return stack;
 	}
 
 	private void ApplyCellStroke(Border cell, SlotRef slot)
@@ -1865,31 +1865,32 @@ public sealed class SettingsView : ContentView
 				}
 			}));
 
-		// 图鉴完成度
+		// 图鉴完成度： per section (本体 / DLC / 其他), not just total.
 		try
 		{
 			if (sav.HasPokeDex)
 			{
-				// Per current game's own dex (regional dex total),
-				// not the national MaxSpeciesID / raw SeenCount.
+				var sections = Names.DexSections(sav);
+				var perSection = sections
+					.Select(sec => (sec.Name, Names.DexSectionCompletion(sav, sec)))
+					.Where(x => x.Item2.Total > 0)
+					.ToList();
 				var (seen, caught, total) = Names.DexCompletion(sav);
-				if (total > 0)
+				if (total > 0 && perSection.Count > 0)
 				{
-					_layout.Add(Ui.ValueRow("图鉴完成度",
-						$"见过 {seen} · 捕获 {caught} / {total}",
-						async () => await _page.DisplayAlert("图鉴完成度",
-							$"见过 {seen}/{total}（{seen * 100.0 / total:F1}%）\n" +
-							$"捕获 {caught}/{total}（{caught * 100.0 / total:F1}%）", "好")));
+					string summary = string.Join(" · ",
+						perSection.Select(x => $"{x.Name} {x.Item2.Caught}/{x.Item2.Total}"));
+					string detail = string.Join("\n", perSection.Select(x =>
+						$"{x.Name}：见过 {x.Item2.Seen}/{x.Item2.Total} · 捕获 {x.Item2.Caught}/{x.Item2.Total} · 闪光 {x.Item2.Shiny}/{x.Item2.Total}"))
+						+ $"\n全部：见过 {seen}/{total}（{seen * 100.0 / total:F1}%）· 捕获 {caught}/{total}（{caught * 100.0 / total:F1}%）";
+					_layout.Add(Ui.ValueRow("图鉴完成度", summary,
+						async () => await _page.DisplayAlert("图鉴完成度", detail, "好")));
 				}
 				else
-				{
 					_layout.Add(Ui.ValueRow("图鉴完成度", "此版本无图鉴数据", () => Task.CompletedTask));
-				}
 			}
 			else
-			{
 				_layout.Add(Ui.ValueRow("图鉴完成度", "此版本无图鉴数据", () => Task.CompletedTask));
-			}
 		}
 		catch
 		{
@@ -2340,11 +2341,9 @@ internal static class BadgeIcons
 		return hash;
 	}
 
-	private static void AddIllegalBadge(Grid grid, PKM pk, bool isParty, double badgeSize = Size)
-	{
-		if (pk.Species == 0 || pk.IsEgg)
-			return;
-		var badge = new Border
+	private static readonly ConditionalWeakTable<Border, StrongBox<ulong>> IllegalBadgeKeys = new();
+
+	private static Border MakeIllegalBadge(double badgeSize) => new Border
 		{
 			Content = new Label
 			{
@@ -2366,9 +2365,20 @@ internal static class BadgeIcons
 			InputTransparent = true,
 			IsVisible = false,
 		};
-		grid.Add(badge);
 
+	/// <summary>Point a (possibly reused) illegal badge at a PKM.
+	/// The badge's current key is recorded so a stale queued check
+	/// for the previous box's Pokémon cannot flash ⚠ on this one.</summary>
+	private static void UpdateIllegalBadge(Border badge, PKM? pk, bool isParty)
+	{
+		if (pk is null || pk.Species == 0 || pk.IsEgg)
+		{
+			IllegalBadgeKeys.GetOrCreateValue(badge).Value = 0;
+			badge.IsVisible = false;
+			return;
+		}
 		ulong key = LegalKey(pk, isParty);
+		IllegalBadgeKeys.GetOrCreateValue(badge).Value = key;
 		lock (LegalCache)
 		{
 			if (LegalCache.TryGetValue(key, out bool legal))
@@ -2376,21 +2386,24 @@ internal static class BadgeIcons
 				badge.IsVisible = !legal;
 				return;
 			}
-			if (!LegalPending.Add(key))
-			{
-				// Same PKM already queued: queue a second badge update
-				// only (worker re-checks the cache before computing).
-				LegalQueue.Enqueue((key, pk.Clone(), isParty, badge));
-			}
-			else
-			{
-				LegalQueue.Enqueue((key, pk.Clone(), isParty, badge));
-			}
+			badge.IsVisible = false;
+			LegalPending.Add(key);
+			LegalQueue.Enqueue((key, pk.Clone(), isParty, badge));
 			if (_legalWorkerRunning)
 				return;
 			_legalWorkerRunning = true;
 		}
 		_ = Task.Run(LegalWorker);
+	}
+
+
+	private static void AddIllegalBadge(Grid grid, PKM pk, bool isParty, double badgeSize = Size)
+	{
+		if (pk.Species == 0 || pk.IsEgg)
+			return;
+		var badge = MakeIllegalBadge(badgeSize);
+		grid.Add(badge);
+		UpdateIllegalBadge(badge, pk, isParty);
 	}
 
 	private static void LegalWorker()
@@ -2438,7 +2451,13 @@ internal static class BadgeIcons
 			if (legal == false)
 			{
 				var badge = item.Badge;
-				MainThread.BeginInvokeOnMainThread(() => badge.IsVisible = true);
+				ulong key = item.Key;
+				MainThread.BeginInvokeOnMainThread(() =>
+				{
+					if (IllegalBadgeKeys.TryGetValue(badge, out var current)
+						&& current.Value == key)
+						badge.IsVisible = true;
+				});
 			}
 		}
 	}
@@ -2459,6 +2478,109 @@ internal static class BadgeIcons
 		grid.Add(sprite);
 		AddBadges(grid, pk, isParty, SizeFor(size));
 		return grid;
+	}
+
+	/// <summary>
+	/// Reusable badged sprite for box cells: every child control is
+	/// created once and updated in place on box switch (source /
+	/// visibility / text only). Recreating the cell content per
+	/// switch made each sprite Image re-decode asynchronously —
+	/// blank cells with Lv labels, then sprites popping in
+	/// (the box-switch flicker in the user's video).
+	/// </summary>
+	public sealed class BadgedSpriteView : Grid
+	{
+		private readonly double _size;
+		private readonly Image _sprite;
+		private readonly Image _shiny;
+		private readonly Image _topRight;
+		private readonly Image _held;
+		private readonly Border _illegal;
+		private readonly Label _plus;
+		private int _heldItem = -1;
+
+		public BadgedSpriteView(double size)
+		{
+			_size = size;
+			WidthRequest = size;
+			HeightRequest = size;
+			InputTransparent = true;
+			double badge = SizeFor(size);
+			_sprite = Ui.SpriteImage(null, size, artworkScale: Ui.PokemonArtworkScale);
+			_sprite.HorizontalOptions = LayoutOptions.Center;
+			_sprite.VerticalOptions = LayoutOptions.Center;
+			Add(_sprite);
+			_plus = Ui.Label("+", 24, color: Ui.Sub);
+			_plus.HorizontalTextAlignment = TextAlignment.Center;
+			_plus.VerticalTextAlignment = TextAlignment.Center;
+			_plus.IsVisible = false;
+			Add(_plus);
+			_shiny = BadgeImage(ShinyStar, badge);
+			_shiny.HorizontalOptions = LayoutOptions.Start;
+			_shiny.IsVisible = false;
+			Add(_shiny);
+			_topRight = BadgeImage(Alpha, badge);
+			_topRight.IsVisible = false;
+			Add(_topRight);
+			_held = Ui.SpriteImage(null, badge);
+			_held.HorizontalOptions = LayoutOptions.End;
+			_held.VerticalOptions = LayoutOptions.End;
+			_held.IsVisible = false;
+			Add(_held);
+			_illegal = MakeIllegalBadge(badge);
+			Add(_illegal);
+		}
+
+		public void Update(PKM? pk)
+		{
+			if (pk is null)
+			{
+				Ui.SetPokemonSprite(_sprite, 0, false);
+				_sprite.IsVisible = false;
+				_plus.IsVisible = true;
+				_shiny.IsVisible = false;
+				_topRight.IsVisible = false;
+				_held.IsVisible = false;
+				_heldItem = -1;
+				UpdateIllegalBadge(_illegal, null, false);
+				return;
+			}
+			_plus.IsVisible = false;
+			_sprite.IsVisible = true;
+			Ui.SetPokemonSprite(_sprite, pk.Species, pk.IsShiny, pk.Form);
+			if (pk.IsShiny)
+			{
+				var source = Names.IsSquareShiny(pk) ? ShinySquare : ShinyStar;
+				if (!ReferenceEquals(_shiny.Source, source))
+					_shiny.Source = source;
+				_shiny.IsVisible = true;
+			}
+			else
+				_shiny.IsVisible = false;
+			if (TopRight(pk) is { } badge)
+			{
+				if (!ReferenceEquals(_topRight.Source, badge))
+					_topRight.Source = badge;
+				_topRight.IsVisible = true;
+			}
+			else
+				_topRight.IsVisible = false;
+			if (pk.HeldItem > 0)
+			{
+				if (_heldItem != pk.HeldItem)
+				{
+					_heldItem = pk.HeldItem;
+					Ui.SetItemSprite(_held, pk.HeldItem);
+				}
+				_held.IsVisible = true;
+			}
+			else
+			{
+				_held.IsVisible = false;
+				_heldItem = -1;
+			}
+			UpdateIllegalBadge(_illegal, pk, false);
+		}
 	}
 
 	private const string ShinyStarBase64 = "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";

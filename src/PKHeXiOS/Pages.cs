@@ -998,6 +998,13 @@ public sealed class BagView : ContentView
 		_deleteAllButton.Clicked += async (_, _) => await DeleteAllItemsAsync();
 		bulkButtons.Add(_deleteAllButton, 1, 1);
 		bulkButtons.RowSpacing = 8;
+		// Fixed height: changing the category name in the button text
+		// must not resize/redraw the 2x2 block on pocket switch.
+		foreach (var b in new[] { _addCategoryButton, _addAllButton, _deleteCategoryButton, _deleteAllButton })
+		{
+			b.HeightRequest = 40;
+			b.LineBreakMode = LineBreakMode.NoWrap;
+		}
 		layout.Add(bulkButtons);
 
 		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _pouchChips });
@@ -1167,12 +1174,16 @@ public sealed class BagView : ContentView
 			}
 			catch { }
 		}
-		_addCategoryButton.Text = _showDonuts
+		string addText = _showDonuts
 			? "一键添加本类"
 			: $"一键添加「{PouchNames.GetValueOrDefault(_pouch, _pouch.ToString())}」";
-		_deleteCategoryButton.Text = _showDonuts
+		if (_addCategoryButton.Text != addText)
+			_addCategoryButton.Text = addText;
+		string deleteText = _showDonuts
 			? "一键删除本类"
 			: $"一键删除「{PouchNames.GetValueOrDefault(_pouch, _pouch.ToString())}」";
+		if (_deleteCategoryButton.Text != deleteText)
+			_deleteCategoryButton.Text = deleteText;
 		foreach (var (type, chip) in _chipPool)
 			Ui.SetChipSelected(chip, !_showDonuts && type == _pouch);
 		if (_donutChip is not null)
@@ -1449,18 +1460,18 @@ public sealed class BagView : ContentView
 		row.Item = item;
 		row.BagRef = _bag;
 		row.Card.IsVisible = true;
-		row.Name.Text = Names.ItemDisplayName(_bagSave, item.Index);
-		row.CountEntry.Text = item.Count.ToString();
+		string name = Names.ItemDisplayName(_bagSave, item.Index);
+		if (row.Name.Text != name)
+			row.Name.Text = name;
+		string count = item.Count.ToString();
+		if (row.CountEntry.Text != count)
+			row.CountEntry.Text = count;
 		if (row.ItemId != item.Index)
 		{
 			row.ItemId = item.Index;
-			var sprite = Ui.ItemSprite(item.Index, 36);
-			sprite.VerticalOptions = LayoutOptions.Center;
-			int index = row.Layout.Children.IndexOf(row.Sprite);
-			row.Layout.Children.RemoveAt(index);
-			row.Layout.Children.Insert(index, sprite);
-			Grid.SetColumn(sprite, 0);
-			row.Sprite = sprite;
+			// Reuse the row's Image: swapping in a fresh Image per
+			// pocket switch re-decoded every icon and flashed blank.
+			Ui.SetItemSprite(row.Sprite, item.Index);
 		}
 	}
 
@@ -2422,6 +2433,9 @@ public sealed class PokedexEditorPage : ContentPage
 	// Recycled cells created so far (~visible window), so bulk ops /
 	// select-all refresh only those rows in place.
 	private readonly List<DexCell> _cells = [];
+	private ContentView? _headerHost;
+	private sealed class DexHeaderMarker { }
+	private static readonly DexHeaderMarker HeaderMarker = new();
 	// Cached dex counts: full scan only on page build / bulk ops;
 	// a single 见捕闪 toggle adjusts them by delta (ApplyDexDelta).
 	private int _seenTotal, _caughtTotal, _speciesTotal;
@@ -2466,34 +2480,17 @@ public sealed class PokedexEditorPage : ContentPage
 			// was part of the flicker.
 			ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical)
 				{ ItemSpacing = 0 },
-			ItemTemplate = new DataTemplate(() =>
-			{
-				var cell = new DexCell(this);
-				_cells.Add(cell);
-				return cell.View;
-			}),
+			ItemTemplate = new DexTemplateSelector(this),
 		};
-		// Stable layout: header is a FIXED sibling above the list,
-		// never a CollectionView supplementary header. The
-		// supplementary header kept breaking on device across
-		// three builds: sized ~0 so rows overlapped it, then
-		// section-tab switches scrolled past it entirely (header
-		// gone, rows at the very top) despite native offset
-		// resets, because MAUI/iOS restores the first visible
-		// item after an ItemsSource swap. With the header outside
-		// the list it cannot be overlapped, scrolled past, or
-		// flicker on tab switches; only the rows scroll.
-		var root = new Grid
-		{
-			RowDefinitions =
-			{
-				new RowDefinition(GridLength.Auto),
-				new RowDefinition(GridLength.Star),
-			},
-		};
-		root.Add(_header, 0, 0);
-		root.Add(_list, 0, 1);
-		Content = root;
+		// Whole-page scroll: the header is the FIRST ITEM of the
+		// list (not a supplementary header, not a fixed sibling),
+		// so swiping from the expanded 一键/批量 panel scrolls the
+		// whole page into the dex rows instead of leaving only a
+		// small strip of rows visible under a fixed header. As a
+		// real item it is measured in flow — it cannot be sized
+		// ~0/overlapped or scrolled past on section switches the
+		// way the supplementary header was; scroll-top lands on it.
+		Content = _list;
 		Refresh();
 		// Warm shiny-lock cache + neighbouring sections' sprites off
 		// the UI thread; refresh visible rows once locks are known so
@@ -2578,13 +2575,23 @@ public sealed class PokedexEditorPage : ContentPage
 			_toolsExpanded = !_toolsExpanded;
 			_tools.IsVisible = _toolsExpanded;
 			toolsToggle.Text = _toolsExpanded ? "一键 / 批量 ▾" : "一键 / 批量 ▸";
+			// Header is list item 0: re-measure its cell height so
+			// expanding pushes rows down instead of overlapping.
+			Dispatcher.Dispatch(() =>
+			{
+				if (_headerHost is null)
+					return;
+				double width = _list.Width > 0 ? _list.Width : 390;
+				_headerHost.HeightRequest =
+					_header.Measure(width, double.PositiveInfinity).Height;
+			});
 		};
 		titleRow.Add(toolsToggle, 1, 0);
 		_header.Add(titleRow);
 		if (!sav.HasPokeDex)
 		{
 			_header.Add(Ui.Label("此版本没有图鉴数据。", 15, color: Ui.Sub));
-			_list.ItemsSource = null;
+			_list.ItemsSource = new List<object> { HeaderMarker };
 			return;
 		}
 		_countsLabel = WrapLabel("", 14, color: Ui.Sub);
@@ -2812,9 +2819,9 @@ public sealed class PokedexEditorPage : ContentPage
 			};
 			batchRow.Add(button, col, 0);
 		}
-		AddBatch(0, "设为见过", true, null, null);
-		AddBatch(1, "设为捕获", null, true, null);
-		AddBatch(2, "闪光见过", true, null, true);
+		AddBatch(0, "见过", true, null, null);
+		AddBatch(1, "捕获", null, true, null);
+		AddBatch(2, "闪光", true, null, true);
 		AddBatch(3, "清除选中", false, false, false, alphaV: false);
 		_tools.Add(batchRow);
 		if (sav is SAV8LA or SAV9ZA)
@@ -2852,7 +2859,7 @@ public sealed class PokedexEditorPage : ContentPage
 				};
 				alphaRow.Add(button, col, 0);
 			}
-			AddAlphaBatch(0, "头目见过", true);
+			AddAlphaBatch(0, "头目", true);
 			AddAlphaBatch(1, "清除头目", false);
 			_tools.Add(alphaRow);
 		}
@@ -3052,8 +3059,11 @@ public sealed class PokedexEditorPage : ContentPage
 		SetLabelText(_listLabel,
 			$"{CurrentSection.Name}共 {_filtered.Count} 条（点行多选，点见/捕/闪{(Sav is SAV8LA or SAV9ZA ? "/头" : "")}写入）");
 		// Native recycling: only the visible window of cells is
-		// created/rebound, however long the section is.
-		_list.ItemsSource = _filtered;
+		// created/rebound, however long the section is. Header is
+		// item 0 so the whole page scrolls as one.
+		var items = new List<object>(_filtered.Count + 1) { HeaderMarker };
+		items.AddRange(_filtered);
+		_list.ItemsSource = items;
 		if (scrollTop)
 		{
 			ScrollListToTop();
@@ -3064,10 +3074,8 @@ public sealed class PokedexEditorPage : ContentPage
 	}
 
 	/// <summary>
-	/// Scroll the ROW list (only) back to its first row. The header
-	/// is fixed above the list, so offset 0 is exactly the first
-	/// row under the header — a section/filter switch can never
-	/// scroll past or hide the header again.
+	/// Scroll back to the very top: item 0 is the header, so a
+	/// section/filter switch lands on the header, never past it.
 	/// </summary>
 	private void ScrollListToTop()
 	{
@@ -3081,8 +3089,7 @@ public sealed class PokedexEditorPage : ContentPage
 				return;
 			}
 #endif
-			if (_filtered.Count > 0)
-				_list.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+			_list.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
 		}
 		catch { /* list not laid out yet */ }
 	}
@@ -3093,6 +3100,33 @@ public sealed class PokedexEditorPage : ContentPage
 	/// only what changed and never swap the sprite Image control
 	/// (a fresh Image re-decodes and flashes white).
 	/// </summary>
+	private sealed class DexTemplateSelector : DataTemplateSelector
+	{
+		private readonly PokedexEditorPage _page;
+		private readonly DataTemplate _headerTemplate;
+		private readonly DataTemplate _entryTemplate;
+		public DexTemplateSelector(PokedexEditorPage page)
+		{
+			_page = page;
+			_headerTemplate = new DataTemplate(() =>
+			{
+				if (_page._header.Parent is ContentView old)
+					old.Content = null;
+				var host = new ContentView { Content = _page._header };
+				_page._headerHost = host;
+				return host;
+			});
+			_entryTemplate = new DataTemplate(() =>
+			{
+				var cell = new DexCell(_page);
+				_page._cells.Add(cell);
+				return cell.View;
+			});
+		}
+		protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
+			=> item is DexHeaderMarker ? _headerTemplate : _entryTemplate;
+	}
+
 	private sealed class DexCell
 	{
 		private readonly PokedexEditorPage _page;

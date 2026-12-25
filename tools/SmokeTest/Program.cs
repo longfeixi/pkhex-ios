@@ -1538,9 +1538,14 @@ Console.WriteLine("  v0.3.19 TM checks done");
         Names.CompleteDex(pla2, true);
         Check(!Names.GetDexState(pla2, 399).AlphaSeen,
             "PLA complete does not auto alpha");
+        Names.SetDexFlags(pla2, 399, false, false, false, form: 0, alpha: false);
         Names.SetDexFlags(pla2, 399, null, null, null, form: 0, alpha: true);
         var pst = Names.GetDexState(pla2, 399);
-        Check(pst.AlphaSeen && pst.Seen, "PLA alpha manual set");
+        Check(pst.AlphaSeen && pst.Seen && !pst.Caught, "PLA alpha implies seen");
+        Names.SetDexFlags(za2, 26, false, false, false, form: 0, alpha: false);
+        Names.SetDexFlags(za2, 26, null, null, null, form: 0, alpha: true);
+        var ast = Names.GetDexState(za2, 26);
+        Check(ast.AlphaSeen && ast.Seen && !ast.Caught, "ZA alpha implies seen");
         var sv2 = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
         Names.SetDexFlags(sv2, 25, null, null, true);
         var sst = Names.GetDexState(sv2, 25);

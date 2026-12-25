@@ -351,7 +351,7 @@ public static class Ui
 				&& TryGetCachedSource(fallbackPath, out var fb) && fb is not null)
 				image.Source = fb;
 			else
-				_ = LoadSpriteAsync(image, packagePath, fallbackPath);
+				_ = LoadSpriteAsync(image, packagePath, fallbackPath, NextSpriteGeneration(image));
 		}
 		return image;
 	}
@@ -533,7 +533,36 @@ public static class Ui
 		return SpriteImage(slug is null ? null : $"items/{slug}.png", size);
 	}
 
-	private static async Task LoadSpriteAsync(Image image, string path, string? fallbackPath = null)
+	/// <summary>
+	/// Point an EXISTING Image at an item icon, reusing the control:
+	/// replacing the Image on every bag pocket switch re-decoded the
+	/// icon and flashed blank. Cache hits apply synchronously; on a
+	/// miss the previous icon stays until the new one loads.
+	/// </summary>
+	public static void SetItemSprite(Image image, int itemId)
+	{
+		var slug = Names.ItemSlug(itemId);
+		string? fallback = slug is not null && (slug.Contains("ite") || slug.Contains("mega"))
+			? "items/charizardite-x.png" : "items/rare-candy.png";
+		string path = slug is null ? fallback : $"items/{slug}.png";
+		int generation = NextSpriteGeneration(image);
+		if (TryGetCachedSource(path, out var cached) && cached is not null)
+		{
+			if (!ReferenceEquals(image.Source, cached))
+				image.Source = cached;
+			return;
+		}
+		if (TryGetCachedSource(path, out _) && TryGetCachedSource(fallback, out var fb) && fb is not null)
+		{
+			if (!ReferenceEquals(image.Source, fb))
+				image.Source = fb;
+			return;
+		}
+		_ = LoadSpriteAsync(image, path, fallback, generation);
+	}
+
+	private static async Task LoadSpriteAsync(Image image, string path, string? fallbackPath = null,
+		int generation = 0)
 	{
 		try
 		{
@@ -541,7 +570,12 @@ public static class Ui
 			if (source is null && fallbackPath is not null)
 				source = await GetSpriteSourceAsync(fallbackPath);
 			if (source is not null)
-				MainThread.BeginInvokeOnMainThread(() => image.Source = source);
+				MainThread.BeginInvokeOnMainThread(() =>
+				{
+					if ((generation == 0 || IsCurrentSpriteGeneration(image, generation))
+						&& !ReferenceEquals(image.Source, source))
+						image.Source = source;
+				});
 		}
 		catch
 		{

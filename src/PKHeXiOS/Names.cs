@@ -2728,9 +2728,9 @@ public static class Names
 	/// <summary>
 	/// Set seen/caught/shiny-seen/alpha for one species, each toggle
 	/// independent: 见 only changes seen, 捕 only caught, 头 only
-	/// alpha (never auto-set by complete/batch). The one implication:
-	/// turning 闪 on also turns seen on (shiny implies seen only —
-	/// not caught, not alpha). Gender/form/language flags are set by
+	/// alpha (never auto-set by complete/batch). Implications:
+	/// turning 闪 on also turns seen on (not caught, not alpha);
+	/// turning 头 on also turns seen on. Gender/form/language flags are set by
 	/// the generation's own entry-all logic.
 	/// </summary>
 	public static string SetDexFlags(SaveFile sav, ushort species,
@@ -2751,6 +2751,8 @@ public static class Names
 			wantShiny = false;
 		if (shinySeen == true && !shinyLocked)
 			wantSeen = true; // 闪 => 见 only
+		if (alpha == true)
+			wantSeen = true; // 头 => 见 (seen an Alpha means seen it)
 		bool formRow = DexRowForms(sav, species).Count > 0;
 
 		try
