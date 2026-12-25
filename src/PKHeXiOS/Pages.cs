@@ -2435,7 +2435,7 @@ public sealed class PokedexEditorPage : ContentPage
 	{
 		Title = "图鉴编辑";
 		Ui.ApplyPageTheme(this);
-		_search = Ui.Entry("", "搜索种类 / 地区编号 / 全国编号");
+		_search = Ui.Entry("", "搜索种类 / 编号");
 		_search.TextChanged += (_, _) =>
 		{
 			_searchCts?.Cancel();
@@ -2630,7 +2630,7 @@ public sealed class PokedexEditorPage : ContentPage
 
 		var shinySwitch = new Switch { IsToggled = _completeShiny, OnColor = Ui.Accent };
 		shinySwitch.Toggled += (_, e) => _completeShiny = e.Value;
-		_tools.Add(Ui.Row("一键完成时包含闪光见过（锁闪除外）", shinySwitch));
+		_tools.Add(Ui.Row("一键完成含闪光（锁闪除外）", shinySwitch));
 
 		// 2x2: left = this dex complete/clear, right = all complete/clear.
 		var bulk = new Grid
@@ -2813,9 +2813,9 @@ public sealed class PokedexEditorPage : ContentPage
 			batchRow.Add(button, col, 0);
 		}
 		AddBatch(0, "设为见过", true, null, null);
-		AddBatch(1, "设为捕获", true, true, null);
+		AddBatch(1, "设为捕获", null, true, null);
 		AddBatch(2, "闪光见过", true, null, true);
-		AddBatch(3, "清除选中", false, false, false);
+		AddBatch(3, "清除选中", false, false, false, alphaV: false);
 		_tools.Add(batchRow);
 		if (sav is SAV8LA or SAV9ZA)
 		{
@@ -2843,7 +2843,7 @@ public sealed class PokedexEditorPage : ContentPage
 						new Names.DexEntry(x.Species, x.Species, x.Form)).ToList();
 					button.IsEnabled = false;
 					var message = await Task.Run(() =>
-						Names.SetDexBatch(Sav, targets, true, null, null, alphaV));
+						Names.SetDexBatch(Sav, targets, null, null, null, alphaV));
 					SaveSession.Edited = true;
 					button.IsEnabled = true;
 					RefreshCounts();
@@ -2925,7 +2925,7 @@ public sealed class PokedexEditorPage : ContentPage
 			return;
 		var sav = Sav;
 		SetLabelText(_countsLabel,
-			$"{Names.VersionName(sav.Version)} · 全部见过 {_seenTotal}/{_speciesTotal} · 捕获 {_caughtTotal}/{_speciesTotal} · 已选 {_selected.Count}");
+			$"{Names.VersionName(sav.Version)} · 见 {_seenTotal}/{_speciesTotal} · 捕 {_caughtTotal}/{_speciesTotal} · 已选 {_selected.Count}");
 		for (int i = 0; i < Sections.Count && i < _sectionChips.Count
 			&& i < _sectionCounts.Count; i++)
 		{
@@ -2943,8 +2943,8 @@ public sealed class PokedexEditorPage : ContentPage
 		{
 			var c = _sectionCounts[_sectionIndex];
 			SetLabelText(_sectionLabel,
-				$"{CurrentSection.Name}图鉴：见过 {c.Seen}/{c.Total} · 捕获 {c.Caught}/{c.Total}"
-				+ (sav.Generation >= 5 ? $" · 闪光见过 {c.Shiny}/{c.Total}" : ""));
+				$"{CurrentSection.Name}：见 {c.Seen}/{c.Total} · 捕 {c.Caught}/{c.Total}"
+				+ (sav.Generation >= 5 ? $" · 闪 {c.Shiny}/{c.Total}" : ""));
 		}
 	}
 
@@ -3050,7 +3050,7 @@ public sealed class PokedexEditorPage : ContentPage
 			return;
 		_filtered = FilteredEntries();
 		SetLabelText(_listLabel,
-			$"{CurrentSection.Name}图鉴共 {_filtered.Count} 条（点整行多选，点见/捕/闪{(Sav is SAV8LA or SAV9ZA ? "/头" : "")}直接写入存档，滚动查看全部）");
+			$"{CurrentSection.Name}共 {_filtered.Count} 条（点行多选，点见/捕/闪{(Sav is SAV8LA or SAV9ZA ? "/头" : "")}写入）");
 		// Native recycling: only the visible window of cells is
 		// created/rebound, however long the section is.
 		_list.ItemsSource = _filtered;

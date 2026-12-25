@@ -1291,9 +1291,11 @@ Console.WriteLine("  v0.3.19 TM checks done");
         {
             Check(sections[i].Name == expected[i].Name && sections[i].Entries.Count == expected[i].Count,
                 $"{v} section[{i}] {expected[i].Name} x{expected[i].Count}");
-            Check(sections[i].Entries.Select(e => e.Species).Distinct().Count() == expected[i].Count,
-                $"{v} {expected[i].Name} species unique");
-            Check(sections[i].Entries.Zip(sections[i].Entries.Skip(1), (a, b) => b.Number > a.Number).All(x => x),
+            // Regional/Unown forms are independent rows sharing a
+            // species + dex number.
+            Check(sections[i].Entries.Select(e => (e.Species, e.Form)).Distinct().Count() == expected[i].Count,
+                $"{v} {expected[i].Name} form rows unique");
+            Check(sections[i].Entries.Zip(sections[i].Entries.Skip(1), (a, b) => b.Number >= a.Number).All(x => x),
                 $"{v} {expected[i].Name} numbering ascending");
         }
     }
@@ -1305,20 +1307,20 @@ Console.WriteLine("  v0.3.19 TM checks done");
     }
 
     // Switch games: numbering straight from PKHeX.Core personal data.
-    CheckSections(GameVersion.SL, ("帕底亚", 400), ("北上乡", 200), ("蓝莓学园", 243), ("其他", 69));
+    CheckSections(GameVersion.SL, ("帕底亚", 402), ("北上乡", 200), ("蓝莓学园", 244), ("其他", 69)); // +帕底亚肯泰罗形态行
     CheckEntry(GameVersion.SL, 0, 1, 906); CheckEntry(GameVersion.SL, 0, 400, 1008);
     CheckEntry(GameVersion.SL, 1, 1, 167); CheckEntry(GameVersion.SL, 1, 200, 1017);
     CheckEntry(GameVersion.SL, 2, 1, 84); CheckEntry(GameVersion.SL, 2, 243, 1025);
-    CheckSections(GameVersion.SW, ("伽勒尔", 400), ("铠之孤岛", 211), ("王冠雪原", 210), ("其他", 80));
+    CheckSections(GameVersion.SW, ("伽勒尔", 421), ("铠之孤岛", 219), ("王冠雪原", 221), ("其他", 80)); // +地区形态行
     CheckEntry(GameVersion.SW, 0, 1, 810); CheckEntry(GameVersion.SW, 0, 400, 890);
     CheckEntry(GameVersion.SW, 1, 1, 79); CheckEntry(GameVersion.SW, 1, 211, 893);
     CheckEntry(GameVersion.SW, 2, 1, 872); CheckEntry(GameVersion.SW, 2, 210, 898);
-    CheckSections(GameVersion.ZA, ("密阿雷", 232), ("异次元", 132));
+    CheckSections(GameVersion.ZA, ("密阿雷", 240), ("异次元", 140));
     CheckEntry(GameVersion.ZA, 0, 1, 152); CheckEntry(GameVersion.ZA, 0, 232, 150);
     CheckEntry(GameVersion.ZA, 1, 1, 56); CheckEntry(GameVersion.ZA, 1, 132, 807);
-    CheckSections(GameVersion.PLA, ("洗翠", 242));
+    CheckSections(GameVersion.PLA, ("洗翠", 272), ("黑曜原野", 85), ("红莲湿地", 75), ("群青海岸", 98), ("天冠山麓", 91), ("纯白冻土", 92));
     CheckEntry(GameVersion.PLA, 0, 1, 722); CheckEntry(GameVersion.PLA, 0, 242, 491);
-    CheckSections(GameVersion.BD, ("神奥", 150), ("其他", 343), ("全国", 493));
+    CheckSections(GameVersion.BD, ("神奥", 177), ("其他", 343), ("全国", 520)); // +未知图腾28形态
     CheckEntry(GameVersion.BD, 0, 1, 387); CheckEntry(GameVersion.BD, 0, 150, 484);
 
     // Older games: regional order tables + national dex.
@@ -1329,26 +1331,26 @@ Console.WriteLine("  v0.3.19 TM checks done");
     CheckSections(GameVersion.E, ("丰缘", 202), ("其他", 184), ("全国", 386));
     CheckEntry(GameVersion.R, 0, 145, 352);
     CheckSections(GameVersion.FR, ("关都", 151), ("其他", 235), ("全国", 386));
-    CheckSections(GameVersion.D, ("神奥", 151), ("其他", 342), ("全国", 493));
+    CheckSections(GameVersion.D, ("神奥", 178), ("其他", 342), ("全国", 520));
     CheckEntry(GameVersion.D, 0, 151, 490);
-    CheckSections(GameVersion.Pt, ("神奥", 210), ("其他", 283), ("全国", 493));
+    CheckSections(GameVersion.Pt, ("神奥", 237), ("其他", 283), ("全国", 520));
     CheckEntry(GameVersion.Pt, 0, 210, 487);
-    CheckSections(GameVersion.HG, ("城都", 256), ("其他", 237), ("全国", 493));
-    CheckSections(GameVersion.B, ("合众", 156), ("其他", 493), ("全国", 649));
+    CheckSections(GameVersion.HG, ("城都", 283), ("其他", 237), ("全国", 520));
+    CheckSections(GameVersion.B, ("合众", 156), ("其他", 493), ("全国", 676));
     CheckEntry(GameVersion.B, 0, 0, 494); CheckEntry(GameVersion.B, 0, 155, 649);
-    CheckSections(GameVersion.B2, ("合众", 301), ("其他", 348), ("全国", 649));
+    CheckSections(GameVersion.B2, ("合众", 301), ("其他", 348), ("全国", 676));
     CheckEntry(GameVersion.B2, 0, 0, 494); CheckEntry(GameVersion.B2, 0, 300, 649);
-    CheckSections(GameVersion.X, ("卡洛斯中央", 153), ("卡洛斯海岸", 153), ("卡洛斯山岳", 151), ("其他", 264), ("全国", 721));
+    CheckSections(GameVersion.X, ("卡洛斯中央", 153), ("卡洛斯海岸", 153), ("卡洛斯山岳", 151), ("其他", 264), ("全国", 748));
     CheckEntry(GameVersion.X, 0, 1, 650); CheckEntry(GameVersion.X, 0, 116, 352); CheckEntry(GameVersion.X, 0, 153, 721);
     CheckEntry(GameVersion.X, 1, 1, 425); CheckEntry(GameVersion.X, 1, 153, 146);
     CheckEntry(GameVersion.X, 2, 1, 50); CheckEntry(GameVersion.X, 2, 151, 150);
-    CheckSections(GameVersion.OR, ("丰缘", 211), ("其他", 510), ("全国", 721));
+    CheckSections(GameVersion.OR, ("丰缘", 211), ("其他", 510), ("全国", 748));
     CheckEntry(GameVersion.OR, 0, 32, 475);
-    CheckSections(GameVersion.SN, ("阿罗拉", 302), ("其他", 500), ("全国", 802));
+    CheckSections(GameVersion.SN, ("阿罗拉", 320), ("其他", 500), ("全国", 847));
     CheckEntry(GameVersion.SN, 0, 302, 802);
-    CheckSections(GameVersion.US, ("阿罗拉", 403), ("其他", 404), ("全国", 807));
+    CheckSections(GameVersion.US, ("阿罗拉", 421), ("其他", 404), ("全国", 852));
     CheckEntry(GameVersion.US, 0, 403, 807);
-    CheckSections(GameVersion.GP, ("关都", 153));
+    CheckSections(GameVersion.GP, ("关都", 171));
     CheckEntry(GameVersion.GP, 0, 153, 809);
 
     // Per-section one-click complete: only that section is written.
@@ -1362,7 +1364,7 @@ Console.WriteLine("  v0.3.19 TM checks done");
     Check(Names.GetDexState(svDex, 1017).Caught, "SV Kitakami species caught after section complete");
     Check(!Names.GetDexState(svDex, 906).Caught, "SV Paldea-only species untouched by Kitakami complete");
     var paldeaAfter = Names.DexSectionCompletion(svDex, svSections[0]);
-    Check(paldeaAfter.Caught < 400, $"SV Paldea only overlaps after Kitakami complete ({paldeaAfter.Caught}/400)");
+    Check(paldeaAfter.Caught < 402, $"SV Paldea only overlaps after Kitakami complete ({paldeaAfter.Caught}/402)");
 
     // Section complete with shiny (ZA DLC section).
     var zaDex2 = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
@@ -1371,8 +1373,8 @@ Console.WriteLine("  v0.3.19 TM checks done");
     var hyperAfter = Names.DexSectionCompletion(zaDex2, zaSections[1]);
     int hyperLocked = zaSections[1].Entries.Count(e => !Names.DexShinyAvailable(zaDex2, e.Species));
     Console.WriteLine($"  ZA Hyperspace shiny-locked={hyperLocked}");
-    Check(hyperAfter.Caught == 132 && hyperAfter.Shiny == 132 - hyperLocked,
-        $"ZA Hyperspace complete+shiny excludes locked ({hyperAfter.Shiny}/132)");
+    Check(hyperAfter.Caught == 140 && hyperAfter.Shiny == 140 - hyperLocked,
+        $"ZA Hyperspace complete+shiny excludes locked ({hyperAfter.Shiny}/140)");
 
     // 其他 (HOME / previous-gen species in no regional/DLC dex):
     // national order + numbering, disjoint from the regional/DLC
@@ -1419,7 +1421,59 @@ Console.WriteLine("  v0.3.19 TM checks done");
     Check(Names.DexSectionCompletion(bdOther, bdSections[0]).Caught == 0,
         "BDSP 神奥 untouched by 其他 complete");
     Check(Names.DexSectionCompletion(bdOther, bdSections[2]).Caught == 343,
-        "BDSP 全国 counts 其他 species (343/493)");
+        "BDSP 全国 counts 其他 species (343/520)");
+    // v0.3.23: form rows independent, PLA locals, alpha, SwSh 其他 no storage, clear section
+    {
+        // Regional form independent: USUM normal vs Alolan Sandshrew
+        var us = BlankSaveFile.Get(GameVersion.US, "XKL", LanguageID.ChineseS);
+        Names.SetDexFlags(us, 27, true, true, true, form: 1);
+        Check(Names.GetDexState(us, 27, 1).Seen && Names.GetDexState(us, 27, 1).ShinySeen,
+            "USUM Alolan Sandshrew seen+shiny");
+        Check(!Names.GetDexState(us, 27, 0).Seen,
+            "USUM normal Sandshrew independent from Alolan");
+        // Unown forms independent (BDSP)
+        var bd = BlankSaveFile.Get(GameVersion.BD, "XKL", LanguageID.ChineseS);
+        Names.SetDexFlags(bd, 201, true, true, false, form: 5);
+        Check(Names.GetDexState(bd, 201, 5).Seen, "BDSP Unown form5 seen");
+        Check(!Names.GetDexState(bd, 201, 6).Seen, "BDSP Unown form6 independent");
+        // PLA local dex + alpha
+        var pla = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS);
+        var plaSections = Names.DexSections(pla);
+        Check(plaSections.Count == 6 && plaSections[1].Name == "黑曜原野",
+            "PLA local dex sections");
+        Names.SetDexFlags(pla, 399, true, true, false, form: 0, alpha: true);
+        Check(Names.GetDexState(pla, 399).AlphaSeen, "PLA alpha seen set");
+        Names.SetDexFlags(pla, 399, null, null, null, form: 0, alpha: false);
+        Check(!Names.GetDexState(pla, 399).AlphaSeen
+            && Names.GetDexState(pla, 399).Caught, "PLA alpha cleared, caught kept");
+        // ZA alpha + regional form
+        var za = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+        Names.SetDexFlags(za, 26, true, true, false, form: 1, alpha: true);
+        Check(Names.GetDexState(za, 26, 1).Seen && Names.GetDexState(za, 26).AlphaSeen,
+            "ZA Alolan Raichu + alpha seen");
+        Check(!Names.GetDexState(za, 26, 0).Seen, "ZA normal Raichu independent");
+        // SwSh 其他: no storage, honest message, counts stay 0
+        var sw = BlankSaveFile.Get(GameVersion.SW, "XKL", LanguageID.ChineseS);
+        var swSections = Names.DexSections(sw);
+        Check(!Names.DexHasStorage(sw, 150), "SwSh Mewtwo no dex storage");
+        var swMsg = Names.CompleteDexSection(sw, swSections[3], true);
+        Console.WriteLine($"  CompleteDexSection SW 其他: {swMsg}");
+        Check(swMsg.Contains("不收录"), "SwSh 其他 complete honest no-storage");
+        Check(Names.DexSectionCompletion(sw, swSections[3]).Caught == 0,
+            "SwSh 其他 counts stay 0 (no fake write)");
+        Check(Names.SetDexFlags(sw, 150, true, true, true).Contains("不收录"),
+            "SwSh manual toggle honest no-storage");
+        // Clear this dex only (SV Kitakami), Paldea overlap syncs
+        var svClear = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+        var svClearSections = Names.DexSections(svClear);
+        Names.CompleteDexSection(svClear, svClearSections[1], true);
+        var clearMsg = Names.ClearDexSection(svClear, svClearSections[1]);
+        Console.WriteLine($"  ClearDexSection SV 北上乡: {clearMsg}");
+        var kitaCleared = Names.DexSectionCompletion(svClear, svClearSections[1]);
+        Check(kitaCleared.Seen == 0 && kitaCleared.Caught == 0 && kitaCleared.Shiny == 0,
+            "SV Kitakami clear section all zero");
+        Console.WriteLine("  v0.3.23 dex form/alpha checks done");
+    }
     Console.WriteLine("  v0.3.21 dex section checks done");
 }
 
@@ -1464,6 +1518,38 @@ Console.WriteLine("  v0.3.19 TM checks done");
         var st = Names.GetDexState(zaLock, sp);
         return !st.Seen && !st.Caught && !st.ShinySeen;
     }), "ZA clear-all zero seen/caught/shiny");
+    // v0.3.27: toggles independent; shiny => seen only; alpha not auto
+    {
+        var za2 = BlankSaveFile.Get(GameVersion.ZA, "XKL", LanguageID.ChineseS);
+        Names.SetDexFlags(za2, 25, null, null, true); // shiny on only
+        var st = Names.GetDexState(za2, 25);
+        Check(st.ShinySeen && st.Seen && !st.Caught && !st.AlphaSeen,
+            "ZA shiny implies seen only");
+        Names.SetDexFlags(za2, 25, false, null, null); // seen off only
+        st = Names.GetDexState(za2, 25);
+        Check(!st.Seen && st.ShinySeen, "ZA seen toggle independent, shiny kept");
+        Names.SetDexFlags(za2, 25, null, true, null); // caught on only
+        st = Names.GetDexState(za2, 25);
+        Check(st.Caught && !st.Seen, "ZA caught toggle independent");
+        Names.CompleteDex(za2, true);
+        Check(!Names.GetDexState(za2, 26).AlphaSeen,
+            "ZA complete does not auto alpha");
+        var pla2 = BlankSaveFile.Get(GameVersion.PLA, "XKL", LanguageID.ChineseS);
+        Names.CompleteDex(pla2, true);
+        Check(!Names.GetDexState(pla2, 399).AlphaSeen,
+            "PLA complete does not auto alpha");
+        Names.SetDexFlags(pla2, 399, null, null, null, form: 0, alpha: true);
+        var pst = Names.GetDexState(pla2, 399);
+        Check(pst.AlphaSeen && pst.Seen, "PLA alpha manual set");
+        var sv2 = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+        Names.SetDexFlags(sv2, 25, null, null, true);
+        var sst = Names.GetDexState(sv2, 25);
+        Check(sst.ShinySeen && sst.Seen && !sst.Caught,
+            "SV shiny implies seen only");
+        Names.SetDexFlags(sv2, 25, false, null, null);
+        sst = Names.GetDexState(sv2, 25);
+        Check(!sst.Seen && sst.ShinySeen, "SV seen toggle independent");
+    }
     Console.WriteLine("  v0.3.22 dex shiny-lock/clear checks done");
 }
 

@@ -2054,8 +2054,8 @@ public static class Names
 						byte caughtFlags = la.PokedexSave.GetPokeCaughtInWildFlags(species, f);
 						if (formRow || true)
 						{
-							seen = seen || seenFlags != 0 || obtainFlags != 0;
-							caught = obtainFlags != 0;
+							seen = (seenFlags & 0x03) != 0;
+							caught = (obtainFlags & 0x03) != 0;
 							shiny = ((seenFlags | obtainFlags | caughtFlags) & 0xF0) != 0
 								|| la.PokedexSave.GetSelectedShiny(species);
 						}
@@ -2705,7 +2705,7 @@ public static class Names
 				bool shinyHere = shinyToo && DexShinyAvailable(sav, entry.Species);
 				// 锁闪 species never gain shiny-seen from one-click.
 				SetDexFlags(sav, entry.Species, true, true, shinyHere,
-					entry.Form, alpha: sav is SAV8LA or SAV9ZA ? true : null);
+					entry.Form, alpha: null); // 头目不自动：一键完成不写头目见过
 			}
 		}
 		catch (Exception ex)
@@ -2718,17 +2718,20 @@ public static class Names
 				&& !DexShinyAvailable(sav, e.Species)) : 0;
 		if (noStorage == total)
 			return $"{section.Name}图鉴不收录这 {total} 种（本作图鉴没有它们的条目，获得也不会登记），无法写入。";
-		return $"{section.Name}图鉴完成：见过 {seen}/{total} · 捕获 {caught}/{total}"
-			+ (shinyToo ? $" · 闪光见过 {shiny}/{total}" : "")
+		return $"{section.Name}完成：见 {seen}/{total} · 捕 {caught}/{total}"
+			+ (shinyToo ? $" · 闪 {shiny}/{total}" : "")
 			+ (locked > 0 ? $"（{locked} 种锁闪未给闪光）" : "")
 			+ (noStorage > 0 ? $"（{noStorage} 种本作图鉴不收录，未写入）" : "")
 			+ "（已写入存档，导出 SAV 生效）";
 	}
 
 	/// <summary>
-	/// Set seen/caught/shiny-seen for one species. Caught implies seen;
-	/// un-seeing clears caught+shiny. Gender/form/language flags are set
-	/// by the generation's own entry-all logic when caught/shiny is on.
+	/// Set seen/caught/shiny-seen/alpha for one species, each toggle
+	/// independent: 见 only changes seen, 捕 only caught, 头 only
+	/// alpha (never auto-set by complete/batch). The one implication:
+	/// turning 闪 on also turns seen on (shiny implies seen only —
+	/// not caught, not alpha). Gender/form/language flags are set by
+	/// the generation's own entry-all logic.
 	/// </summary>
 	public static string SetDexFlags(SaveFile sav, ushort species,
 		bool? seen, bool? caught, bool? shinySeen, byte form = 0, bool? alpha = null)
@@ -2746,10 +2749,8 @@ public static class Names
 		bool shinyLocked = sav.Generation >= 5 && !DexShinyAvailable(sav, species);
 		if (shinyLocked)
 			wantShiny = false;
-		if (wantCaught || wantShiny || wantAlpha)
-			wantSeen = true;
-		if (!wantSeen)
-			wantCaught = wantShiny = wantAlpha = false;
+		if (shinySeen == true && !shinyLocked)
+			wantSeen = true; // 闪 => 见 only
 		bool formRow = DexRowForms(sav, species).Count > 0;
 
 		try
@@ -2761,23 +2762,20 @@ public static class Names
 				sav.SetSeen(species, wantSeen);
 				sav.SetCaught(species, wantCaught);
 			}
-			else if (!wantSeen)
+			else
 			{
-				DexApply(sav, ops => ops.ClearEntry(species));
-			}
-			else if (wantCaught || wantShiny)
-			{
+				// EntryAll writes seen+caught(+shiny, and ZA alpha);
+				// then clear exactly the flags that should stay off,
+				// so each toggle is independent of the others.
 				DexApply(sav, ops => ops.EntryAll(species, wantShiny));
 				if (!wantCaught)
 					ClearDexCaughtOnly(sav, species);
-				if ((!wantShiny && current.ShinySeen) || shinyLocked)
+				if (!wantShiny)
 					ClearDexShinyOnly(sav, species);
-			}
-			else
-			{
-				DexApply(sav, ops => ops.EntryAll(species, false));
-				ClearDexCaughtOnly(sav, species);
-				ClearDexShinyOnly(sav, species);
+				if (!wantSeen)
+					ClearDexSeenOnly(sav, species);
+				if (sav is SAV9ZA za)
+					za.Zukan.GetEntry(species).SetIsSeenAlpha(wantAlpha);
 			}
 		}
 		catch (Exception ex)
@@ -2854,9 +2852,9 @@ public static class Names
 					if (wantAlpha) bits |= 0x0C;
 					if (wantShiny) bits |= 0x30;
 					if (wantAlpha && wantShiny) bits |= 0xC0;
-					la.PokedexSave.SetPokeSeenInWildFlags(species, f, wantSeen ? bits : (byte)0);
-					la.PokedexSave.SetPokeObtainFlags(species, f, wantCaught ? bits : (byte)0);
-					la.PokedexSave.SetPokeCaughtInWildFlags(species, f, wantCaught ? bits : (byte)0);
+					la.PokedexSave.SetPokeSeenInWildFlags(species, f, bits);
+					la.PokedexSave.SetPokeObtainFlags(species, f, (byte)(bits & (wantCaught ? 0xFF : 0xFC)));
+					la.PokedexSave.SetPokeCaughtInWildFlags(species, f, (byte)(bits & (wantCaught ? 0xFF : 0xFC)));
 				}
 				if (wantSeen)
 				{
@@ -2877,7 +2875,7 @@ public static class Names
 				{
 					bool v = wantSeen && (region < 2 ? !wantShiny || true : wantShiny);
 					// regions 0/1 normal seen, 2/3 shiny seen
-					v = region < 2 ? wantSeen : wantSeen && wantShiny;
+					v = region < 2 ? wantSeen : wantShiny;
 					sw.Zukan.SetSeenRegion(species, form, region, v);
 				}
 				sw.Zukan.SetCaught(species, wantCaught
@@ -2892,7 +2890,7 @@ public static class Names
 				if (Zukan8b.GetFormCount(species) > form)
 				{
 					bs.Zukan.SetHasFormFlag(species, form, false, wantSeen);
-					bs.Zukan.SetHasFormFlag(species, form, true, wantSeen && wantShiny);
+					bs.Zukan.SetHasFormFlag(species, form, true, wantShiny);
 				}
 				if (wantCaught)
 					bs.Zukan.SetState(species, ZukanState8b.Caught);
@@ -2907,7 +2905,7 @@ public static class Names
 					int idx = s7.Zukan.GetEntryIndex(species, form);
 					for (int region = 0; region < 4; region++)
 					{
-						bool v = region < 2 ? wantSeen : wantSeen && wantShiny;
+						bool v = region < 2 ? wantSeen : wantShiny;
 						s7.Zukan.SetSeen((ushort)(idx + 1), region, v);
 						s7.Zukan.SetDisplayed(idx, region, v);
 					}
@@ -2927,7 +2925,7 @@ public static class Names
 					int idx = s7b.Zukan.GetEntryIndex(species, form);
 					for (int region = 0; region < 4; region++)
 					{
-						bool v = region < 2 ? wantSeen : wantSeen && wantShiny;
+						bool v = region < 2 ? wantSeen : wantShiny;
 						s7b.Zukan.SetSeen((ushort)(idx + 1), region, v);
 						s7b.Zukan.SetDisplayed(idx, region, v);
 					}
@@ -2943,7 +2941,7 @@ public static class Names
 				if (count > form)
 				{
 					s5.Zukan.SetFormSeen(index + form, false, wantSeen);
-					s5.Zukan.SetFormSeen(index + form, true, wantSeen && wantShiny);
+					s5.Zukan.SetFormSeen(index + form, true, wantShiny);
 				}
 				if (wantSeen)
 					s5.Zukan.SetSeen(species, 0, true);
@@ -2956,7 +2954,7 @@ public static class Names
 				if (count > form)
 				{
 					s6.Zukan.SetFormSeen(index + form, false, wantSeen);
-					s6.Zukan.SetFormSeen(index + form, true, wantSeen && wantShiny);
+					s6.Zukan.SetFormSeen(index + form, true, wantShiny);
 				}
 				if (wantSeen)
 					s6.Zukan.SetSeen(species, 0, true);
@@ -2969,7 +2967,7 @@ public static class Names
 				if (count > form)
 				{
 					s6.Zukan.SetFormSeen(index + form, false, wantSeen);
-					s6.Zukan.SetFormSeen(index + form, true, wantSeen && wantShiny);
+					s6.Zukan.SetFormSeen(index + form, true, wantShiny);
 				}
 				if (wantSeen)
 					s6.Zukan.SetSeen(species, 0, true);
@@ -2997,6 +2995,52 @@ public static class Names
 				sav.SetCaught(species, wantCaught);
 				break;
 		}
+	}
+
+	/// <summary>Clear only the normal seen flags, keeping
+	/// caught/shiny/alpha (seen toggle is independent).</summary>
+	private static void ClearDexSeenOnly(SaveFile sav, ushort species)
+	{
+		try
+		{
+			switch (sav)
+			{
+				case SAV9ZA za:
+					var e9a = za.Zukan.GetEntry(species);
+					for (byte f = 0; f < 32; f++)
+						e9a.SetIsFormSeen(f, false);
+					break;
+				case SAV9SV sv:
+					var paldea = sv.Zukan.DexPaldea.Get(species);
+					for (byte f = 0; f < 32; f++)
+						paldea.SetIsFormSeen(f, false);
+					paldea.SetSeen(false);
+					var kita = sv.Zukan.DexKitakami.Get(species);
+					for (byte f = 0; f < 32; f++)
+					{
+						kita.SetSeenForm(f, false);
+						kita.SetHeardForm(f, false);
+						kita.SetCheckedForm(f, false);
+					}
+					break;
+				case SAV8BS bs:
+					if (bs.Zukan.GetState(species) < ZukanState8b.Caught)
+						bs.Zukan.SetState(species, ZukanState8b.None);
+					break;
+				case SAV5 s: s.Zukan.SetSeen(species, 0, false); s.Zukan.SetSeen(species, 1, false); break;
+				case SAV6XY s: s.Zukan.SetSeen(species, 0, false); s.Zukan.SetSeen(species, 1, false); break;
+				case SAV6AO s: s.Zukan.SetSeen(species, 0, false); s.Zukan.SetSeen(species, 1, false); break;
+				case SAV7 s: s.Zukan.SetSeen(species, 0, false); s.Zukan.SetSeen(species, 1, false); break;
+				case SAV7b s: s.Zukan.SetSeen(species, 0, false); s.Zukan.SetSeen(species, 1, false); break;
+				case SAV8SWSH s:
+					s.Zukan.SetSeenRegion(species, 0, 0, false);
+					s.Zukan.SetSeenRegion(species, 0, 1, false);
+					break;
+				case SAV4 s: s.Dex.SetSeen(species, false); break;
+				default: sav.SetSeen(species, false); break;
+			}
+		}
+		catch { /* best effort */ }
 	}
 
 	private static void ClearDexCaughtOnly(SaveFile sav, ushort species)
@@ -3132,7 +3176,7 @@ public static class Names
 					continue;
 				bool shinyHere = shinyToo && DexShinyAvailable(sav, entry.Species);
 				SetDexFlags(sav, entry.Species, true, true, shinyHere,
-					entry.Form, alpha: sav is SAV8LA or SAV9ZA ? true : null);
+					entry.Form, alpha: null); // 头目不自动：一键完成不写头目见过
 			}
 			if (sav is SAV3 s3)
 				try { s3.NationalDex = true; } catch { }
@@ -3153,8 +3197,8 @@ public static class Names
 		}
 		int locked = shinyToo ? entries.Count(e => DexHasStorage(sav, e.Species)
 			&& !DexShinyAvailable(sav, e.Species)) : 0;
-		return $"获得全部图鉴完成：见过 {seen}/{entries.Count} · 捕获 {caught}/{entries.Count}"
-			+ (shinyToo ? $" · 闪光见过 {shiny}/{entries.Count}" : "")
+		return $"全部完成：见 {seen}/{entries.Count} · 捕 {caught}/{entries.Count}"
+			+ (shinyToo ? $" · 闪 {shiny}/{entries.Count}" : "")
 			+ (locked > 0 ? $"（{locked} 条锁闪未给闪光）" : "")
 			+ (noStorage > 0 ? $"（{noStorage} 条本作图鉴不收录，未写入）" : "")
 			+ "（已写入存档，导出 SAV 生效）";
@@ -3203,10 +3247,17 @@ public static class Names
 		{
 			if (!DexHasStorage(sav, entry.Species))
 				continue;
-			if (DexRowForms(sav, entry.Species).Count > 0 || sav is SAV8LA or SAV9ZA)
+			if (DexRowForms(sav, entry.Species).Count > 0)
 				SetDexFlags(sav, entry.Species, false, false, false, entry.Form, alpha: false);
 			else
+			{
+				// Species row: clear the whole entry (all forms),
+				// not just form 0 — one-click complete writes every
+				// form, so form-0-only clearing left ZA seen behind.
 				ClearDexSpecies(sav, [entry.Species]);
+				if (sav is SAV9ZA za)
+					za.Zukan.GetEntry(entry.Species).SetIsSeenAlpha(false);
+			}
 		}
 	}
 

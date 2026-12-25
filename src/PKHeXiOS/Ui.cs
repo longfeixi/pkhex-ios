@@ -166,7 +166,8 @@ public static class Ui
 	/// state toggles that read as on/off (dex 见/捕/闪).</summary>
 	public static void SetChipSelected(Button chip, bool selected, Color? activeColor = null)
 	{
-		chip.FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
+		// No bold toggle: changing font weight changes chip width
+		// and shifts the whole row on every switch (flicker).
 		if (selected)
 		{
 			chip.BackgroundColor = activeColor ?? Accent;
@@ -187,7 +188,6 @@ public static class Ui
 			CornerRadius = 10,
 			Padding = new Thickness(12, 7),
 			FontSize = 14,
-			FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None,
 		};
 		if (selected)
 		{
