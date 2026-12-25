@@ -3323,7 +3323,7 @@ public sealed class PokedexEditorPage : ContentPage
 		{
 			Species = entry.Species;
 			Form = entry.Form;
-			string formLabel = Form != 0 || Species == 201
+			string formLabel = Form != 0
 				? $"（{Names.FormName(Species, Form, _page.Sav.Context)}）" : "";
 			_title.Text = $"#{entry.Number:000} {Names.Species(Species)}{formLabel}";
 			_lastSelected = null;
