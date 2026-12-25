@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
@@ -160,13 +161,15 @@ public static class Ui
 		return row;
 	}
 
-	/// <summary>Recolor an existing chip in place (no rebuild flicker).</summary>
-	public static void SetChipSelected(Button chip, bool selected)
+	/// <summary>Recolor an existing chip in place (no rebuild flicker).
+	/// Active color defaults to the red accent; pass Ui.Green for
+	/// state toggles that read as on/off (dex 见/捕/闪).</summary>
+	public static void SetChipSelected(Button chip, bool selected, Color? activeColor = null)
 	{
 		chip.FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
 		if (selected)
 		{
-			chip.BackgroundColor = Accent;
+			chip.BackgroundColor = activeColor ?? Accent;
 			chip.TextColor = Colors.White;
 		}
 		else
@@ -223,6 +226,26 @@ public static class Ui
 	// every box cell / editor header showing that form.
 	private static readonly Dictionary<string, byte[]> FormSpriteCache = new();
 	private static readonly Dictionary<string, ImageSource> FormSourceCache = new();
+	// Per-Image sprite request generation: when an existing Image is
+	// re-pointed at another sprite (e.g. dex 闪 toggle), a slower async
+	// load for the previous request must not overwrite the newer one.
+	// Weak keys: discarded Images (box grid rebuilds) don't leak.
+	private static readonly ConditionalWeakTable<Image, StrongBox<int>> SpriteGenerations = new();
+
+	private static int NextSpriteGeneration(Image image)
+	{
+		var box = SpriteGenerations.GetOrCreateValue(image);
+		lock (box)
+			return ++box.Value;
+	}
+
+	private static bool IsCurrentSpriteGeneration(Image image, int generation)
+	{
+		if (!SpriteGenerations.TryGetValue(image, out var box))
+			return false;
+		lock (box)
+			return box.Value == generation;
+	}
 
 	/// <summary>Synchronous cache hit (no async placeholder flash).</summary>
 	private static bool TryGetCachedSource(string path, out ImageSource? source)
@@ -236,7 +259,8 @@ public static class Ui
 	/// boxes), off the UI thread and one at a time, so switching boxes
 	/// hits the synchronous cache instead of flashing placeholders.
 	/// </summary>
-	public static void PreloadPokemonSprites(IEnumerable<(ushort Species, bool Shiny, byte Form)> items)
+	public static void PreloadPokemonSprites(IEnumerable<(ushort Species, bool Shiny, byte Form)> items,
+		int delayMs = 350)
 	{
 		var paths = new List<string>();
 		foreach (var (species, shiny, form) in items)
@@ -251,7 +275,8 @@ public static class Ui
 		_ = Task.Run(async () =>
 		{
 			// Let the visible box finish painting first.
-			await Task.Delay(350);
+			if (delayMs > 0)
+				await Task.Delay(delayMs);
 			foreach (var path in paths)
 				await GetSpriteSourceAsync(path);
 		});
@@ -352,8 +377,67 @@ public static class Ui
 	/// </summary>
 	public static Image PokemonSprite(ushort species, bool shiny, double size, byte form)
 	{
+		var img = SpriteImage(null, size, artworkScale: PokemonArtworkScale);
+		SetPokemonSprite(img, species, shiny, form);
+		return img;
+	}
+
+	/// <summary>
+	/// Point an EXISTING Image at a Pokémon sprite, reusing the control
+	/// (and its decoded native image) instead of swapping in a new
+	/// Image — a fresh Image re-decodes even a cached StreamImageSource
+	/// asynchronously, which is the white-flash/reload seen when a dex
+	/// row updated. Cache hits are applied synchronously in this call;
+	/// on a miss the previous sprite stays visible until the new one
+	/// loads (never blanked), and a generation guard drops stale async
+	/// completions if the image is re-pointed again meanwhile.
+	/// </summary>
+	public static void SetPokemonSprite(Image image, ushort species, bool shiny, byte form = 0)
+	{
+		int generation = NextSpriteGeneration(image);
 		if (species == 0)
-			return SpriteImage(null, size, artworkScale: PokemonArtworkScale);
+		{
+			image.Source = null;
+			return;
+		}
+		var steps = SpriteSteps(species, shiny, form);
+		// Synchronous cache walk: use the first step already known to
+		// exist when every earlier step is known missing (or is the
+		// embedded form sprite, whose source is cached too). This
+		// covers fallback sprites, not just the HD exact hit.
+		foreach (var (path, stepFormKey, _) in steps)
+		{
+			if (path is not null)
+			{
+				if (!TryGetCachedSource(path, out var cached))
+					break; // unknown yet: async chain decides in order
+				if (cached is not null)
+				{
+					if (!ReferenceEquals(image.Source, cached))
+						image.Source = cached;
+					return;
+				}
+			}
+			else if (stepFormKey is not null)
+			{
+				lock (FormSourceCache)
+				{
+					if (FormSourceCache.TryGetValue(stepFormKey, out var formSource))
+					{
+						if (!ReferenceEquals(image.Source, formSource))
+							image.Source = formSource;
+						return;
+					}
+				}
+				break;
+			}
+		}
+		_ = LoadSpriteChainAsync(image, steps, generation);
+	}
+
+	private static List<(string? Path, string? FormKey, string? B64)> SpriteSteps(
+		ushort species, bool shiny, byte form)
+	{
 		string suffix = shiny ? "s" : "";
 		string hdExact = form > 0
 			? $"sprites_hd/{species}-{form}{suffix}.png"
@@ -381,42 +465,11 @@ public static class Ui
 			AddPath($"sprites_hd/{species}.png");
 			AddPath($"sprites/{species}.png");
 		}
-		var img = SpriteImage(null, size, artworkScale: PokemonArtworkScale);
-		// Synchronous cache walk: use the first step already known to
-		// exist when every earlier step is known missing (or is the
-		// embedded form sprite, whose source is cached too). This
-		// covers fallback sprites, not just the HD exact hit.
-		foreach (var (path, stepFormKey, _) in steps)
-		{
-			if (path is not null)
-			{
-				if (!TryGetCachedSource(path, out var cached))
-					break; // unknown yet: async chain decides in order
-				if (cached is not null)
-				{
-					img.Source = cached;
-					return img;
-				}
-			}
-			else if (stepFormKey is not null)
-			{
-				lock (FormSourceCache)
-				{
-					if (FormSourceCache.TryGetValue(stepFormKey, out var formSource))
-					{
-						img.Source = formSource;
-						return img;
-					}
-				}
-				break;
-			}
-		}
-		_ = LoadSpriteChainAsync(img, steps);
-		return img;
+		return steps;
 	}
 
 	private static async Task LoadSpriteChainAsync(
-		Image image, List<(string? Path, string? FormKey, string? B64)> steps)
+		Image image, List<(string? Path, string? FormKey, string? B64)> steps, int generation)
 	{
 		try
 		{
@@ -445,7 +498,14 @@ public static class Ui
 				}
 				if (source is not null)
 				{
-					MainThread.BeginInvokeOnMainThread(() => image.Source = source);
+					// Only the latest request for this Image may set
+					// its source; the old sprite stayed up meanwhile.
+					MainThread.BeginInvokeOnMainThread(() =>
+					{
+						if (IsCurrentSpriteGeneration(image, generation)
+							&& !ReferenceEquals(image.Source, source))
+							image.Source = source;
+					});
 					return;
 				}
 			}

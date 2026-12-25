@@ -2016,6 +2016,315 @@ public static class Names
 		return (seen, caught, all.Count);
 	}
 
+	// ---- 图鉴分区 (regional / DLC dex sections) ----
+
+	/// <summary>One dex entry: species + its number in this section
+	/// (regional numbering; national number for 全国/其他 sections).</summary>
+	public sealed record DexEntry(ushort Species, int Number);
+
+	/// <summary>One dex section (tab): e.g. 帕底亚 / 北上乡 / 蓝莓学园,
+	/// entries in regional-dex order.</summary>
+	public sealed record DexSection(string Name, IReadOnlyList<DexEntry> Entries);
+
+	private static List<DexEntry> DexEntriesFromTable(string table, int startNumber = 1)
+	{
+		var list = new List<DexEntry>();
+		int number = startNumber;
+		foreach (var part in table.Split(','))
+			if (ushort.TryParse(part, out ushort sp) && sp > 0)
+				list.Add(new DexEntry(sp, number++));
+		return list;
+	}
+
+	private static List<DexEntry> NationalDexEntries(SaveFile sav, int maxSpecies = 0)
+	{
+		int max = maxSpecies > 0 ? maxSpecies : sav.MaxSpeciesID;
+		var list = new List<DexEntry>(max);
+		for (int i = 1; i <= max; i++)
+			list.Add(new DexEntry((ushort)i, i));
+		return list;
+	}
+
+	/// <summary>
+	/// Build a section from PKHeX.Core personal data: every form entry
+	/// carries the species' regional dex index (0 = not in this dex);
+	/// only species present in the game count (Z-A's table also holds
+	/// not-present species reusing dex indexes). Sorted by regional
+	/// number, one entry per species.
+	/// </summary>
+	private static List<DexEntry> DexEntriesFromPersonal(SaveFile sav,
+		Func<PersonalInfo, bool> present, Func<PersonalInfo, int> dexIndex)
+	{
+		var bySpecies = new Dictionary<ushort, int>();
+		for (ushort sp = 1; sp <= sav.MaxSpeciesID; sp++)
+		{
+			int forms;
+			try { forms = Math.Max(1, (int)sav.Personal[sp].FormCount); }
+			catch { forms = 1; }
+			for (byte form = 0; form < forms; form++)
+			{
+				PersonalInfo info;
+				try { info = sav.Personal.GetFormEntry(sp, form); }
+				catch { continue; }
+				if (!present(info))
+					continue;
+				int index = dexIndex(info);
+				if (index > 0 && !bySpecies.ContainsKey(sp))
+					bySpecies[sp] = index;
+			}
+		}
+		return bySpecies
+			.OrderBy(kv => kv.Value)
+			.Select(kv => new DexEntry(kv.Key, kv.Value))
+			.ToList();
+	}
+
+	/// <summary>Species in the game but in no regional/DLC dex section
+	/// — HOME / previous-generation transfers (e.g. SV/SwSh legendaries
+	/// with no dex entry, BDSP/older games' non-regional species) —
+	/// in their own 其他 section, national order/numbering. Must be
+	/// called before any 全国 section is added (全国 contains them).</summary>
+	private static DexSection? OtherDexSection(SaveFile sav, List<DexSection> sections)
+	{
+		var inDex = new HashSet<ushort>(sections.SelectMany(s => s.Entries).Select(e => e.Species));
+		var rest = DexSpecies(sav).Where(sp => !inDex.Contains(sp))
+			.Select(sp => new DexEntry(sp, sp)).ToList();
+		return rest.Count > 0 ? new DexSection("其他", rest) : null;
+	}
+
+	// Regional dex order tables for generations whose PKHeX.Core
+	// personal data carries no dex index (Gen2-7). Species ids in
+	// regional-dex order; numbering is the position (1-based).
+	// 城都 (金/银/水晶, 251)
+	private const string DexJohto =
+		"152,153,154,155,156,157,158,159,160,16,17,18,21,22,163,164,19,20,161,162,172,25,26,10,11,12,13,14,15,165,166,167,168,74,75,76,41,42,169,173,35,36,174,39,40,175,176,27,28,23,24,206,179,180,181,194,195,92,93,94,201,95,208,69,70,71,187,188,189,46,47,60,61,62,186,129,130,118,119,79,80,199,43,44,45,182,96,97,63,64,65,132,204,205,29,30,31,32,33,34,193,191,192,102,103,185,202,48,49,123,212,127,214,109,110,88,89,81,82,100,101,190,209,210,37,38,58,59,234,183,184,50,51,56,57,52,53,54,55,66,67,68,236,106,107,237,203,128,241,240,126,238,124,239,125,122,235,83,177,178,211,72,73,98,99,213,120,121,90,91,222,223,224,170,171,86,87,108,114,133,134,135,136,196,197,116,117,230,207,225,220,221,216,217,231,232,226,227,84,85,77,78,104,105,115,111,112,198,228,229,218,219,215,200,137,233,113,242,131,138,139,140,141,142,143,1,2,3,4,5,6,7,8,9,144,145,146,243,244,245,147,148,149,246,247,248,249,250,150,151,251";
+	// 城都 (心金/魂银, 256): Johto + Ambipom/Mismagius/Honchkrow/
+	// Tangrowth/Yanmega after their pre-evolutions.
+	private const string DexJohtoUpdated =
+		"152,153,154,155,156,157,158,159,160,16,17,18,21,22,163,164,19,20,161,162,172,25,26,10,11,12,13,14,15,165,166,167,168,74,75,76,41,42,169,173,35,36,174,39,40,175,176,27,28,23,24,206,179,180,181,194,195,92,93,94,201,95,208,69,70,71,187,188,189,46,47,60,61,62,186,129,130,118,119,79,80,199,43,44,45,182,96,97,63,64,65,132,204,205,29,30,31,32,33,34,193,469,191,192,102,103,185,202,48,49,123,212,127,214,109,110,88,89,81,82,100,101,190,424,209,210,37,38,58,59,234,183,184,50,51,56,57,52,53,54,55,66,67,68,236,106,107,237,203,128,241,240,126,238,124,239,125,122,235,83,177,178,211,72,73,98,99,213,120,121,90,91,222,223,224,170,171,86,87,108,114,465,133,134,135,136,196,197,116,117,230,207,225,220,221,216,217,231,232,226,227,84,85,77,78,104,105,115,111,112,198,430,228,229,218,219,215,200,429,137,233,113,242,131,138,139,140,141,142,143,1,2,3,4,5,6,7,8,9,144,145,146,243,244,245,147,148,149,246,247,248,249,250,150,151,251";
+	private const string DexHoenn =
+		"252,253,254,255,256,257,258,259,260,261,262,263,264,265,266,267,268,269,270,271,272,273,274,275,276,277,278,279,280,281,282,283,284,285,286,287,288,289,63,64,65,290,291,292,293,294,295,296,297,118,119,129,130,298,183,184,74,75,76,299,300,301,41,42,169,72,73,302,303,304,305,306,66,67,68,307,308,309,310,311,312,81,82,100,101,313,314,43,44,45,182,84,85,315,316,317,318,319,320,321,322,323,218,219,324,88,89,109,110,325,326,27,28,327,227,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,174,39,40,349,350,351,120,121,352,353,354,355,356,357,358,359,37,38,172,25,26,54,55,360,202,177,178,203,231,232,127,214,111,112,361,362,363,364,365,366,367,368,369,222,170,171,370,116,117,230,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386";
+	private const string DexHoennUpdated =
+		"252,253,254,255,256,257,258,259,260,261,262,263,264,265,266,267,268,269,270,271,272,273,274,275,276,277,278,279,280,281,282,475,283,284,285,286,287,288,289,63,64,65,290,291,292,293,294,295,296,297,118,119,129,130,298,183,184,74,75,76,299,476,300,301,41,42,169,72,73,302,303,304,305,306,66,67,68,307,308,309,310,311,312,81,82,462,100,101,313,314,43,44,45,182,84,85,406,315,407,316,317,318,319,320,321,322,323,218,219,324,88,89,109,110,325,326,27,28,327,227,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,174,39,40,349,350,351,120,121,352,353,354,355,356,477,357,433,358,359,37,38,172,25,26,54,55,360,202,177,178,203,231,232,127,214,111,112,464,361,362,478,363,364,365,366,367,368,369,222,170,171,370,116,117,230,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386";
+	private const string DexSinnoh =
+		"387,388,389,390,391,392,393,394,395,396,397,398,399,400,401,402,403,404,405,63,64,65,129,130,406,315,407,41,42,169,74,75,76,95,208,408,409,410,411,66,67,68,54,55,412,413,414,265,266,267,268,269,415,416,417,418,419,420,421,422,423,214,190,424,425,426,427,428,92,93,94,200,429,198,430,431,432,118,119,339,340,433,358,434,435,307,308,436,437,77,78,438,185,439,122,440,113,242,173,35,36,441,172,25,26,163,164,442,443,444,445,446,143,201,447,448,194,195,278,279,203,449,450,298,183,184,451,452,453,454,455,223,224,456,457,72,73,349,350,458,226,459,460,215,461,480,481,482,483,484,490";
+	private const string DexSinnohExtended =
+		"387,388,389,390,391,392,393,394,395,396,397,398,399,400,401,402,403,404,405,63,64,65,129,130,406,315,407,41,42,169,74,75,76,95,208,408,409,410,411,66,67,68,54,55,412,413,414,265,266,267,268,269,415,416,417,418,419,420,421,422,423,214,190,424,425,426,427,428,92,93,94,200,429,198,430,431,432,118,119,339,340,433,358,434,435,307,308,436,437,77,78,438,185,439,122,440,113,242,173,35,36,441,172,25,26,163,164,442,443,444,445,446,143,201,447,448,194,195,278,279,203,449,450,298,183,184,451,452,453,454,455,223,224,456,457,72,73,349,350,458,226,459,460,215,461,480,481,482,483,484,490,479,207,472,299,476,280,281,282,475,108,463,133,134,135,136,196,197,470,471,333,334,175,176,468,228,229,81,82,462,114,465,193,469,357,111,112,464,355,356,477,137,233,474,123,212,239,125,466,240,126,467,220,221,473,361,362,478,359,487";
+	private const string DexUnovaUpdated =
+		"494,495,496,497,498,499,500,501,502,503,504,505,509,510,519,520,521,540,541,542,191,192,506,507,508,179,180,181,54,55,298,183,184,447,448,206,531,511,512,513,514,515,516,543,544,545,109,110,81,82,462,58,59,240,126,467,239,125,466,19,20,41,42,169,88,89,527,528,524,525,526,95,208,532,533,534,529,530,300,301,427,428,546,547,548,549,517,518,173,35,36,133,134,135,136,196,197,470,471,551,552,553,554,555,550,568,569,572,573,627,628,629,630,27,28,557,558,559,560,556,561,328,329,330,562,563,564,565,566,567,599,600,601,406,315,407,574,575,576,577,578,579,415,416,587,214,127,522,523,418,419,570,571,580,581,588,589,616,617,585,586,590,591,351,299,476,304,305,306,343,344,636,637,595,596,597,598,602,603,604,592,593,594,610,611,612,335,336,605,606,607,608,609,631,632,613,614,615,641,642,645,451,452,227,322,323,325,326,425,426,353,354,278,279,337,338,359,114,465,619,620,207,472,624,625,638,639,640,535,536,537,618,213,458,226,223,224,222,120,121,320,321,131,363,364,365,333,334,37,38,436,437,215,461,225,582,583,584,220,221,473,132,374,375,376,86,87,538,539,626,621,622,623,633,634,635,287,288,289,341,342,174,39,40,108,463,193,469,357,455,453,454,246,247,248,643,644,646,647,648,649";
+	private const string DexKalosCentral =
+		"650,651,652,653,654,655,656,657,658,659,660,263,264,661,662,663,16,17,18,664,665,666,10,11,12,13,14,15,511,512,513,514,515,516,172,25,26,399,400,206,298,183,184,412,413,414,283,284,129,130,341,342,118,119,318,319,667,668,54,55,83,447,448,280,281,282,475,669,670,671,406,315,407,165,166,415,416,300,301,1,2,3,4,5,6,7,8,9,672,673,674,675,676,84,85,311,312,316,317,559,560,63,64,65,43,44,45,182,161,162,290,291,292,677,678,352,679,680,681,543,544,545,531,235,453,454,580,581,682,683,684,685,313,314,187,188,189,446,143,293,294,295,307,308,41,42,169,610,611,612,719,720,721";
+	private const string DexKalosCoastal =
+		"425,426,619,620,335,336,325,326,359,686,687,337,338,371,372,373,278,279,276,277,688,689,557,558,72,73,320,321,370,690,691,692,693,120,121,90,91,211,116,117,230,369,551,552,553,694,695,449,450,111,112,464,95,208,527,528,66,67,68,104,105,115,303,696,697,698,699,142,597,598,209,210,309,310,228,229,133,134,135,136,196,197,470,471,700,587,193,469,701,561,622,623,299,476,296,297,538,539,396,397,398,434,435,29,30,31,32,33,34,702,433,358,439,122,577,578,579,360,202,524,525,526,302,703,128,241,179,180,181,127,214,417,79,80,199,102,103,441,458,226,366,367,368,223,224,222,170,171,594,131,144,145,146";
+	private const string DexKalosMountain =
+		"50,51,328,329,330,443,444,445,74,75,76,218,219,213,451,452,194,195,704,705,706,588,589,616,617,69,70,71,455,92,93,94,60,61,62,186,23,24,618,339,340,509,510,261,262,504,505,624,625,707,198,430,590,591,270,271,272,418,419,550,708,709,710,711,607,608,609,479,81,82,462,100,101,568,569,220,221,473,712,713,613,614,238,124,582,583,584,459,460,225,215,461,532,533,534,324,27,28,304,305,306,246,247,248,631,632,167,168,21,22,615,227,714,715,207,472,163,164,174,39,40,353,354,570,571,574,575,576,438,185,327,216,217,108,463,123,212,132,333,334,621,633,634,635,147,148,149,716,717,718,150";
+	private const string DexAlola =
+		"722,723,724,725,726,727,728,729,730,731,732,733,734,735,19,20,10,11,12,165,166,167,168,172,25,26,736,737,738,438,185,440,113,242,446,143,79,80,199,278,279,63,64,65,52,53,81,82,462,88,89,58,59,96,97,296,297,235,739,740,92,93,94,425,426,200,429,41,42,169,50,51,21,22,627,628,629,630,56,57,225,741,742,743,548,549,546,547,54,55,129,130,339,340,66,67,68,524,525,526,703,302,744,745,327,72,73,456,457,746,370,222,747,748,90,91,371,372,373,506,507,508,133,134,135,136,196,197,470,471,700,749,750,174,39,40,128,241,283,284,751,752,753,754,755,756,46,47,60,61,62,186,118,119,349,350,594,661,662,663,757,758,104,105,115,240,126,467,759,760,761,762,763,764,127,765,766,704,705,706,351,767,768,120,121,769,770,408,409,410,411,566,567,564,565,708,709,299,476,771,170,171,772,773,718,568,569,227,132,173,35,36,774,374,375,376,137,233,474,674,675,775,324,776,777,239,125,466,74,75,76,551,552,553,328,329,330,443,444,445,707,778,779,780,359,361,362,478,215,461,27,28,37,38,582,583,584,209,210,422,423,369,781,318,319,320,321,131,102,103,782,783,784,587,123,212,198,430,447,448,147,148,149,142,785,786,787,788,789,790,791,792,793,794,795,796,797,798,799,800,801,802";
+	private const string DexAlolaUpdated =
+		"722,723,724,725,726,727,728,729,730,731,732,733,734,735,19,20,10,11,12,165,166,167,168,427,428,686,687,570,571,676,172,25,26,736,737,738,438,185,440,113,242,446,143,79,80,199,278,279,63,64,65,52,53,81,82,462,88,89,439,122,23,24,206,58,59,96,97,296,297,235,739,740,92,93,94,425,426,198,430,41,42,169,714,715,50,51,21,22,627,628,629,630,56,57,225,701,741,742,743,669,670,671,548,549,546,547,54,55,238,124,129,130,339,340,86,87,66,67,68,524,525,526,703,302,303,744,745,327,72,73,456,457,746,370,222,747,748,90,91,366,367,368,223,224,458,226,371,372,373,506,507,508,133,134,135,136,196,197,470,471,700,179,180,181,749,750,174,39,40,128,241,283,284,751,752,753,754,755,756,46,47,60,61,62,186,118,119,550,349,350,594,661,662,663,757,758,104,105,115,240,126,467,636,637,759,760,761,762,763,764,127,163,164,352,765,766,704,705,706,351,767,768,120,121,769,770,138,139,140,141,345,346,347,348,408,409,410,411,566,567,564,565,696,697,698,699,246,247,248,708,709,177,178,299,476,771,170,171,772,773,803,804,718,568,569,572,573,204,205,227,132,173,35,36,605,606,774,374,375,376,137,233,474,674,675,775,324,776,228,229,702,777,309,310,239,125,466,74,75,76,551,552,553,328,329,330,443,444,445,343,344,622,623,707,778,353,354,592,593,779,780,359,361,362,478,215,461,27,28,37,38,582,583,584,559,560,624,625,209,210,422,423,369,781,318,319,690,691,692,693,320,321,131,357,102,103,341,342,619,620,782,783,784,587,123,212,214,190,424,667,668,200,429,621,108,463,447,448,147,148,149,142,785,786,787,788,789,790,791,792,793,805,806,794,795,796,797,798,799,800,801,802,807";
+
+	/// <summary>
+	/// Dex sections (tabs) for this save's game, in game order:
+	/// base regional dex first, then DLC dexes, then 其他 (species in
+	/// the game but in no regional/DLC dex — HOME / previous-gen
+	/// transfers — national order), then 全国 where the game has one.
+	/// Games whose regional dex already covers every in-game species
+	/// (Z-A, PLA, LGPE, Gen1/2) get no 其他 section. Switch games
+	/// read the regional numbering straight from PKHeX.Core personal
+	/// data; older games use the regional order tables above.
+	/// </summary>
+	public static List<DexSection> DexSections(SaveFile sav)
+	{
+		var sections = new List<DexSection>();
+		void Add(string name, List<DexEntry> entries)
+		{
+			if (entries.Count > 0)
+				sections.Add(new DexSection(name, entries));
+		}
+		void AddOther()
+		{
+			if (OtherDexSection(sav, sections) is { } other)
+				sections.Add(other);
+		}
+
+		switch (sav)
+		{
+			case SAV9SV:
+				Add("帕底亚", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexPaldea));
+				Add("北上乡", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexKitakami));
+				Add("蓝莓学园", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo9SV)p).IsPresentInGame, p => ((PersonalInfo9SV)p).DexBlueberry));
+				AddOther();
+				break;
+			case SAV9ZA:
+				// DexIndex 1-232 = 密阿雷图鉴, 233-364 = 异次元图鉴
+				// (numbered 1-132 in-game).
+				Add("密阿雷", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo9ZA)p).IsPresentInGame && ((PersonalInfo9ZA)p).IsLumioseNative,
+					p => ((PersonalInfo9ZA)p).DexIndex));
+				Add("异次元", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo9ZA)p).IsPresentInGame && ((PersonalInfo9ZA)p).IsHyperspaceNative,
+					p => ((PersonalInfo9ZA)p).DexIndex - 232));
+				AddOther();
+				break;
+			case SAV8SWSH:
+				Add("伽勒尔", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).PokeDexIndex));
+				Add("铠之孤岛", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).ArmorDexIndex));
+				Add("王冠雪原", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8SWSH)p).IsPresentInGame, p => ((PersonalInfo8SWSH)p).CrownDexIndex));
+				AddOther();
+				break;
+			case SAV8LA:
+				Add("洗翠", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8LA)p).IsPresentInGame, p => ((PersonalInfo8LA)p).DexIndexHisui));
+				AddOther();
+				break;
+			case SAV8BS:
+				Add("神奥", DexEntriesFromPersonal(sav,
+					p => ((PersonalInfo8BDSP)p).IsPresentInGame, p => ((PersonalInfo8BDSP)p).PokeDexIndex));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV7b:
+				// 关都图鉴 153: 1-151 + 美录坦/美录梅塔.
+				var kanto = NationalDexEntries(sav, 151);
+				kanto.Add(new DexEntry(808, 152));
+				kanto.Add(new DexEntry(809, 153));
+				Add("关都", kanto);
+				break;
+			case SAV7USUM:
+				Add("阿罗拉", DexEntriesFromTable(DexAlolaUpdated));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV7SM:
+				Add("阿罗拉", DexEntriesFromTable(DexAlola));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV6XY:
+				Add("卡洛斯中央", DexEntriesFromTable(DexKalosCentral));
+				Add("卡洛斯海岸", DexEntriesFromTable(DexKalosCoastal));
+				Add("卡洛斯山岳", DexEntriesFromTable(DexKalosMountain));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV6AO:
+				Add("丰缘", DexEntriesFromTable(DexHoennUpdated));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV5B2W2:
+				Add("合众", DexEntriesFromTable(DexUnovaUpdated, startNumber: 0));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV5BW:
+				// 合众图鉴 156 = 全国 494-649 in order, numbered
+				// 0-155 (比克提尼 is No.000).
+				Add("合众", Enumerable.Range(494, 156)
+					.Select((sp, i) => new DexEntry((ushort)sp, i)).ToList());
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV4HGSS:
+				Add("城都", DexEntriesFromTable(DexJohtoUpdated));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV4Pt:
+				Add("神奥", DexEntriesFromTable(DexSinnohExtended));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV4DP:
+				Add("神奥", DexEntriesFromTable(DexSinnoh));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV3FRLG:
+				Add("关都", NationalDexEntries(sav, 151));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV3RS or SAV3E:
+				Add("丰缘", DexEntriesFromTable(DexHoenn));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV2:
+				Add("城都", DexEntriesFromTable(DexJohto));
+				AddOther();
+				Add("全国", NationalDexEntries(sav));
+				break;
+			case SAV1:
+				Add("关都", NationalDexEntries(sav, 151));
+				break;
+			default:
+				Add("全国", DexSpecies(sav).Select(sp => new DexEntry(sp, sp)).ToList());
+				break;
+		}
+		if (sections.Count == 0)
+			Add("全国", DexSpecies(sav).Select(sp => new DexEntry(sp, sp)).ToList());
+		return sections;
+	}
+
+	/// <summary>Per-section completion counts (seen/caught/shiny/total).</summary>
+	public static (int Seen, int Caught, int Shiny, int Total) DexSectionCompletion(
+		SaveFile sav, DexSection section)
+	{
+		int seen = 0, caught = 0, shiny = 0;
+		foreach (var entry in section.Entries)
+		{
+			var st = GetDexState(sav, entry.Species);
+			if (st.Seen) seen++;
+			if (st.Caught) caught++;
+			if (st.ShinySeen) shiny++;
+		}
+		return (seen, caught, shiny, section.Entries.Count);
+	}
+
+	/// <summary>
+	/// 一键完成本图鉴： write seen+caught (+gender/form/language, and
+	/// shiny-seen when requested) for every species in this section
+	/// only. Species shared with other sections count there too (the
+	/// save stores one flag set per species). Returns a read-back
+	/// summary for the section.
+	/// </summary>
+	public static string CompleteDexSection(SaveFile sav, DexSection section, bool shinyToo)
+	{
+		if (!sav.HasPokeDex)
+			return "此版本没有图鉴数据。";
+		try
+		{
+			foreach (var entry in section.Entries)
+			{
+				ushort sp = entry.Species;
+				if (sav is SAV8LA la)
+					SetDexFlagsLA(la, sp, true, true, shinyToo);
+				else if (sav.Generation <= 3)
+				{
+					sav.SetSeen(sp, true);
+					sav.SetCaught(sp, true);
+				}
+				else
+					DexApply(sav, ops => ops.EntryAll(sp, shinyToo));
+			}
+		}
+		catch (Exception ex)
+		{
+			return $"完成{section.Name}图鉴失败：{ex.Message}";
+		}
+		var (seen, caught, shiny, total) = DexSectionCompletion(sav, section);
+		return $"{section.Name}图鉴完成：见过 {seen}/{total} · 捕获 {caught}/{total}"
+			+ (shinyToo ? $" · 闪光见过 {shiny}/{total}" : "")
+			+ "（已写入存档，导出 SAV 生效）";
+	}
+
 	/// <summary>
 	/// Set seen/caught/shiny-seen for one species. Caught implies seen;
 	/// un-seeing clears caught+shiny. Gender/form/language flags are set
