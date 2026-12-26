@@ -59,6 +59,30 @@ public static class Ui
 		return view;
 	}
 
+	/// <summary>Color a themed pair resolves to right now.</summary>
+	public static Color ThemedColor((Color Light, Color Dark) colors)
+		=> Application.Current?.RequestedTheme == AppTheme.Dark ? colors.Dark : colors.Light;
+
+	/// <summary>
+	/// Scroll a ScrollView to the top synchronously. The async
+	/// ScrollToAsync lands a frame (or 30 ms) after the content was
+	/// swapped, so a category switch first painted at the old offset
+	/// with the new shorter list, then jumped to the top — the bag
+	/// switch flicker. Setting the native offset in the same pass,
+	/// before rows update, paints exactly once at the top.
+	/// </summary>
+	public static void ScrollToTopInstant(ScrollView scroll)
+	{
+#if IOS
+		if (scroll.Handler?.PlatformView is UIKit.UIScrollView native)
+		{
+			native.SetContentOffset(CoreGraphics.CGPoint.Empty, false);
+			return;
+		}
+#endif
+		_ = scroll.ScrollToAsync(0, 0, false);
+	}
+
 	public static Label Label(string text, double size = 16, bool bold = false, (Color, Color)? color = null)
 	{
 		var label = new Label
@@ -168,15 +192,22 @@ public static class Ui
 	{
 		// No bold toggle: changing font weight changes chip width
 		// and shifts the whole row on every switch (flicker).
+		// Guarded: re-applying the same colors (SetAppThemeColor on
+		// every chip per pocket switch) redraws the whole chip row.
 		if (selected)
 		{
-			chip.BackgroundColor = activeColor ?? Accent;
-			chip.TextColor = Colors.White;
+			var bg = activeColor ?? Accent;
+			if (chip.BackgroundColor != bg)
+				chip.BackgroundColor = bg;
+			if (chip.TextColor != Colors.White)
+				chip.TextColor = Colors.White;
 		}
 		else
 		{
-			chip.Themed(VisualElement.BackgroundColorProperty, Card);
-			chip.Themed(Microsoft.Maui.Controls.Button.TextColorProperty, Text);
+			if (chip.BackgroundColor != ThemedColor(Card))
+				chip.Themed(VisualElement.BackgroundColorProperty, Card);
+			if (chip.TextColor != ThemedColor(Text))
+				chip.Themed(Microsoft.Maui.Controls.Button.TextColorProperty, Text);
 		}
 	}
 
@@ -220,6 +251,14 @@ public static class Ui
 	// ---- Sprites (downloaded at CI time into Resources/Raw, see workflow) ----
 
 	private static readonly Dictionary<string, ImageSource?> SpriteCache = new();
+	// Trimmed PNG bytes per package path, kept beside the
+	// StreamImageSource so iOS can assign a decoded UIImage
+	// synchronously (see TrySetNativeSprite).
+	private static readonly Dictionary<string, byte[]> SpriteBytesCache = new();
+#if IOS
+	private static readonly Dictionary<string, UIKit.UIImage> NativeSpriteCache = new();
+#endif
+	private static readonly ConditionalWeakTable<Image, StrongBox<string>> SpriteKeys = new();
 	private static readonly Dictionary<string, Task<ImageSource?>> SpriteInFlight = new();
 	// Trimmed/upscaled embedded form-sprite PNG bytes, by form key
 	// ("{species}-{form}[s]"); decoded+trimmed once, then reused by
@@ -278,7 +317,10 @@ public static class Ui
 			if (delayMs > 0)
 				await Task.Delay(delayMs);
 			foreach (var path in paths)
+			{
 				await GetSpriteSourceAsync(path);
+				WarmNativeSprite(path);
+			}
 		});
 	}
 
@@ -299,7 +341,10 @@ public static class Ui
 		{
 			await Task.Delay(250);
 			foreach (var path in paths)
+			{
 				await GetSpriteSourceAsync(path);
+				WarmNativeSprite(path);
+			}
 		});
 	}
 
@@ -322,6 +367,105 @@ public static class Ui
 			FormSpriteCache[formKey] = bytes;
 			return bytes;
 		}
+	}
+
+	/// <summary>
+	/// Assign an already-decoded sprite to the native image view
+	/// synchronously, bypassing MAUI's asynchronous StreamImageSource
+	/// load. That async load is the remaining box/bag switch flicker:
+	/// cells and rows were already reused and the bytes already
+	/// cached, but every Source change still blanked the Image for a
+	/// frame while iOS re-decoded the stream. A cached UIImage set
+	/// directly on the UIImageView paints in the same frame as the
+	/// label/text updates around it — switch is one atomic paint.
+	/// Returns false when there is no native view yet (control not
+	/// in the tree), so callers fall back to Source assignment.
+	/// </summary>
+	private static bool TrySetNativeSprite(Image image, string key, byte[] bytes)
+	{
+#if IOS
+		if (image.Handler?.PlatformView is not UIKit.UIImageView view)
+			return false;
+		UIKit.UIImage? native;
+		lock (NativeSpriteCache)
+		{
+			if (!NativeSpriteCache.TryGetValue(key, out native))
+			{
+				native = UIKit.UIImage.FromData(Foundation.NSData.FromArray(bytes));
+				if (native is null)
+					return false;
+				// Bound the decoded-image cache; box+bag working set
+				// is a few hundred small sprites.
+				if (NativeSpriteCache.Count > 1200)
+					NativeSpriteCache.Clear();
+				NativeSpriteCache[key] = native;
+			}
+		}
+		var current = SpriteKeys.GetOrCreateValue(image);
+		if (current.Value == key && ReferenceEquals(view.Image, native))
+			return true;
+		// Clearing Source cancels any pending async stream load that
+		// could otherwise land later and overwrite this sprite.
+		if (image.Source is not null)
+			image.Source = null;
+		view.Image = native;
+		current.Value = key;
+		return true;
+#else
+		return false;
+#endif
+	}
+
+	/// <summary>Decode a cached sprite into the native cache ahead of
+	/// the switch that will show it (adjacent boxes / bag pouches).</summary>
+	private static void WarmNativeSprite(string path)
+	{
+#if IOS
+		byte[]? bytes;
+		lock (SpriteCache)
+			SpriteBytesCache.TryGetValue(path, out bytes);
+		if (bytes is null)
+			return;
+		lock (NativeSpriteCache)
+		{
+			if (NativeSpriteCache.ContainsKey(path))
+				return;
+			var native = UIKit.UIImage.FromData(Foundation.NSData.FromArray(bytes));
+			if (native is not null)
+			{
+				if (NativeSpriteCache.Count > 1200)
+					NativeSpriteCache.Clear();
+				NativeSpriteCache[path] = native;
+			}
+		}
+#endif
+	}
+
+	/// <summary>Clear an Image completely (native + MAUI source).</summary>
+	private static void ClearSprite(Image image)
+	{
+		SpriteKeys.GetOrCreateValue(image).Value = "";
+#if IOS
+		if (image.Handler?.PlatformView is UIKit.UIImageView view)
+			view.Image = null;
+#endif
+		if (image.Source is not null)
+			image.Source = null;
+	}
+
+	/// <summary>Cache-hit sprite assignment: native synchronous when
+	/// possible, otherwise the cached ImageSource.</summary>
+	private static bool TrySetCachedSprite(Image image, string path, ImageSource cached)
+	{
+		byte[]? bytes;
+		lock (SpriteCache)
+			SpriteBytesCache.TryGetValue(path, out bytes);
+		if (bytes is not null && TrySetNativeSprite(image, path, bytes))
+			return true;
+		if (!ReferenceEquals(image.Source, cached))
+			image.Source = cached;
+		SpriteKeys.GetOrCreateValue(image).Value = path;
+		return true;
 	}
 
 	public static Image SpriteImage(string? packagePath, double size, string? fallbackPath = null, double artworkScale = 1)
@@ -397,7 +541,7 @@ public static class Ui
 		int generation = NextSpriteGeneration(image);
 		if (species == 0)
 		{
-			image.Source = null;
+			ClearSprite(image);
 			return;
 		}
 		var steps = SpriteSteps(species, shiny, form);
@@ -413,8 +557,7 @@ public static class Ui
 					break; // unknown yet: async chain decides in order
 				if (cached is not null)
 				{
-					if (!ReferenceEquals(image.Source, cached))
-						image.Source = cached;
+					TrySetCachedSprite(image, path, cached);
 					return;
 				}
 			}
@@ -424,8 +567,15 @@ public static class Ui
 				{
 					if (FormSourceCache.TryGetValue(stepFormKey, out var formSource))
 					{
-						if (!ReferenceEquals(image.Source, formSource))
-							image.Source = formSource;
+						byte[]? formBytes;
+						lock (FormSpriteCache)
+							FormSpriteCache.TryGetValue(stepFormKey, out formBytes);
+						if (formBytes is null || !TrySetNativeSprite(image, "form:" + stepFormKey, formBytes))
+						{
+							if (!ReferenceEquals(image.Source, formSource))
+								image.Source = formSource;
+							SpriteKeys.GetOrCreateValue(image).Value = "form:" + stepFormKey;
+						}
 						return;
 					}
 				}
@@ -476,9 +626,14 @@ public static class Ui
 			foreach (var (path, formKey, b64) in steps)
 			{
 				ImageSource? source = null;
+				byte[]? nativeBytes = null;
+				string nativeKey = "";
 				if (path is not null)
 				{
 					source = await GetSpriteSourceAsync(path);
+					lock (SpriteCache)
+						SpriteBytesCache.TryGetValue(path, out nativeBytes);
+					nativeKey = path;
 				}
 				else if (formKey is not null && b64 is not null)
 				{
@@ -490,6 +645,8 @@ public static class Ui
 						var bytes = await Task.Run(() => GetFormSpriteBytes(formKey, b64));
 						if (bytes.Length > 0)
 						{
+							nativeBytes = bytes;
+							nativeKey = "form:" + formKey;
 							source = ImageSource.FromStream(() => new MemoryStream(bytes));
 							lock (FormSourceCache)
 								FormSourceCache[formKey] = source;
@@ -500,11 +657,19 @@ public static class Ui
 				{
 					// Only the latest request for this Image may set
 					// its source; the old sprite stayed up meanwhile.
+					var readySource = source;
+					var readyBytes = nativeBytes;
+					var readyKey = nativeKey;
 					MainThread.BeginInvokeOnMainThread(() =>
 					{
-						if (IsCurrentSpriteGeneration(image, generation)
-							&& !ReferenceEquals(image.Source, source))
-							image.Source = source;
+						if (!IsCurrentSpriteGeneration(image, generation))
+							return;
+						if (readyBytes is null || !TrySetNativeSprite(image, readyKey, readyBytes))
+						{
+							if (!ReferenceEquals(image.Source, readySource))
+								image.Source = readySource;
+							SpriteKeys.GetOrCreateValue(image).Value = readyKey;
+						}
 					});
 					return;
 				}
@@ -548,14 +713,12 @@ public static class Ui
 		int generation = NextSpriteGeneration(image);
 		if (TryGetCachedSource(path, out var cached) && cached is not null)
 		{
-			if (!ReferenceEquals(image.Source, cached))
-				image.Source = cached;
+			TrySetCachedSprite(image, path, cached);
 			return;
 		}
 		if (TryGetCachedSource(path, out _) && TryGetCachedSource(fallback, out var fb) && fb is not null)
 		{
-			if (!ReferenceEquals(image.Source, fb))
-				image.Source = fb;
+			TrySetCachedSprite(image, fallback, fb);
 			return;
 		}
 		_ = LoadSpriteAsync(image, path, fallback, generation);
@@ -566,10 +729,10 @@ public static class Ui
 	public static void SetSpritePath(Image image, string? path)
 	{
 		int generation = NextSpriteGeneration(image);
-		if (path is null) { image.Source = null; return; }
+		if (path is null) { ClearSprite(image); return; }
 		if (TryGetCachedSource(path, out var cached) && cached is not null)
 		{
-			if (!ReferenceEquals(image.Source, cached)) image.Source = cached;
+			TrySetCachedSprite(image, path, cached);
 			return;
 		}
 		_ = LoadSpriteAsync(image, path, null, generation);
@@ -581,15 +744,30 @@ public static class Ui
 		try
 		{
 			var source = await GetSpriteSourceAsync(path);
+			string readyKey = path;
 			if (source is null && fallbackPath is not null)
+			{
 				source = await GetSpriteSourceAsync(fallbackPath);
+				readyKey = fallbackPath;
+			}
 			if (source is not null)
+			{
+				byte[]? readyBytes;
+				lock (SpriteCache)
+					SpriteBytesCache.TryGetValue(readyKey, out readyBytes);
+				var readySource = source;
 				MainThread.BeginInvokeOnMainThread(() =>
 				{
-					if ((generation == 0 || IsCurrentSpriteGeneration(image, generation))
-						&& !ReferenceEquals(image.Source, source))
-						image.Source = source;
+					if (generation != 0 && !IsCurrentSpriteGeneration(image, generation))
+						return;
+					if (readyBytes is null || !TrySetNativeSprite(image, readyKey, readyBytes))
+					{
+						if (!ReferenceEquals(image.Source, readySource))
+							image.Source = readySource;
+						SpriteKeys.GetOrCreateValue(image).Value = readyKey;
+					}
 				});
+			}
 		}
 		catch
 		{
@@ -672,6 +850,8 @@ public static class Ui
 				// not look pixelated at badge or bag size (v0.3.17).
 				bytes = await Task.Run(() => PokemonPngTrim.TrimAndUpscale(bytes, smooth: true)) ?? bytes;
 			source = ImageSource.FromStream(() => new MemoryStream(bytes));
+			lock (SpriteCache)
+				SpriteBytesCache[path] = bytes;
 		}
 		catch
 		{

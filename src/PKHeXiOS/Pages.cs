@@ -1060,7 +1060,18 @@ public sealed class BagView : ContentView
 				DebouncedSearch();
 		};
 
-		var layout = Ui.PageLayout();
+		// Header pinned ABOVE the scroll area (own grid row): title,
+		// 一键添加/删除 2x2, category chips and search never move on
+		// a category switch. They used to live inside the ScrollView,
+		// so switching category collapsed the list height, clamped
+		// the scroll offset and jumped the buttons in/out of view —
+		// the reported 一键添加「道具」/「树果」 flicker. Only the
+		// item list below scrolls now.
+		var layout = new VerticalStackLayout
+		{
+			Padding = new Thickness(16, 16, 16, 8),
+			Spacing = 10,
+		};
 		var header = new Grid
 		{
 			ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
@@ -1103,16 +1114,43 @@ public sealed class BagView : ContentView
 		}
 		layout.Add(bulkButtons);
 
-		layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _pouchChips });
-		layout.Add(_search);
+		layout.Add(new ScrollView
+		{
+			Orientation = ScrollOrientation.Horizontal,
+			HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
+			Content = _pouchChips,
+			HeightRequest = 40,
+		});
+		// Fixed-height host: hiding search on the donut pocket must
+		// not change the pinned header height and shift the list.
+		_search.HeightRequest = 44;
+		var searchHost = new Grid { HeightRequest = 44 };
+		searchHost.Add(_search);
+		layout.Add(searchHost);
+
+		var listLayout = new VerticalStackLayout
+		{
+			Padding = new Thickness(16, 8, 16, 16),
+			Spacing = 10,
+		};
 		_list.Add(Ui.Label("加载中…", 14, color: Ui.Sub));
-		layout.Add(_list);
-		layout.Add(Ui.Label("点数量可直接输入（超上限自动钳制）· 双击删除单个道具", 13, color: Ui.Sub));
-		_scroll = new ScrollView { Content = layout };
+		listLayout.Add(_list);
+		listLayout.Add(Ui.Label("点数量可直接输入（超上限自动钳制）· 双击删除单个道具", 13, color: Ui.Sub));
+		_scroll = new ScrollView { Content = listLayout };
+		var root = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition(GridLength.Auto),
+				new RowDefinition(GridLength.Star),
+			},
+		};
+		root.Add(layout, 0, 0);
+		root.Add(_scroll, 0, 1);
 		// Auto-load: append the next batch as the user approaches the
 		// bottom — all items reachable by scrolling, no 加载更多 tap.
 		_scroll.Scrolled += (_, _) => MaybeAppendMore();
-		Content = _scroll;
+		Content = root;
 
 		// Defer pouch parsing + row building until the tab is on screen,
 		// so switching to 背包 paints the header immediately. Loaded
@@ -1304,7 +1342,16 @@ public sealed class BagView : ContentView
 
 	private void RefreshList()
 	{
-		_search.IsVisible = !_showDonuts;
+		if (_search.IsVisible == _showDonuts)
+			_search.IsVisible = !_showDonuts;
+		// Back to the top in the same pass, before any row changes:
+		// painting the new category at the old offset and scrolling
+		// up 30 ms later was a visible jump-flash on every switch.
+		if (_pendingScrollTop && _scroll is not null)
+		{
+			_pendingScrollTop = false;
+			Ui.ScrollToTopInstant(_scroll);
+		}
 		_suppressEntryCommit = true;
 		_pendingFlush = null;
 		try
@@ -1365,22 +1412,9 @@ public sealed class BagView : ContentView
 			: $"本口袋共 {_filteredSlots.Count} 种道具");
 		_shownCount = 0;
 		AppendRows(pouch);
-		if (_pendingScrollTop)
-		{
-			_pendingScrollTop = false;
-			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), async () =>
-			{
-				try { if (_scroll is not null) await _scroll.ScrollToAsync(0, 0, false); }
-				catch { }
-				MaybeAppendMore();
-			});
-		}
-		else
-		{
-			// Tall screen / short first batch: keep filling until the
-			// content is scrollable or every item is shown.
-			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(50), MaybeAppendMore);
-		}
+		// Tall screen / short first batch: keep filling until the
+		// content is scrollable or every item is shown.
+		Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(50), MaybeAppendMore);
 	}
 
 	/// <summary>
@@ -1407,9 +1441,15 @@ public sealed class BagView : ContentView
 
 	private void ShowHeader(string text)
 	{
-		_listHeader ??= Ui.Label("", 13, color: Ui.Sub);
-		_listHeader.Text = text;
-		_listHeader.IsVisible = true;
+		if (_listHeader is null)
+		{
+			_listHeader = Ui.Label("", 13, color: Ui.Sub);
+			_listHeader.HeightRequest = 20;
+		}
+		if (_listHeader.Text != text)
+			_listHeader.Text = text;
+		if (!_listHeader.IsVisible)
+			_listHeader.IsVisible = true;
 		if (!_list.Children.Contains(_listHeader))
 			_list.Children.Insert(0, _listHeader);
 		else if (_list.Children.IndexOf(_listHeader) != 0)
@@ -1426,7 +1466,8 @@ public sealed class BagView : ContentView
 		{
 			for (int i = from; i < _rowPool.Count; i++)
 			{
-				_rowPool[i].Card.IsVisible = false;
+				if (_rowPool[i].Card.IsVisible)
+					_rowPool[i].Card.IsVisible = false;
 				_rowPool[i].Item = null;
 			}
 		}
@@ -1505,6 +1546,10 @@ public sealed class BagView : ContentView
 		layout.Add(countEntry, 3, 0);
 		layout.Add(plus, 4, 0);
 		var card = Ui.CardView(layout, 10);
+		// Fixed row height: a name wrapping to 2 lines in one
+		// category and 1 line in another changed every row height
+		// and re-laid-out the whole list on switch (jump-flash).
+		card.HeightRequest = 66;
 		var row = new BagRow { Card = card, Layout = layout, Sprite = sprite, Name = name, CountEntry = countEntry };
 		row.Commit = () =>
 		{
@@ -1555,7 +1600,8 @@ public sealed class BagView : ContentView
 		row.Pouch = pouch;
 		row.Item = item;
 		row.BagRef = _bag;
-		row.Card.IsVisible = true;
+		if (!row.Card.IsVisible)
+			row.Card.IsVisible = true;
 		string name = Names.ItemDisplayName(_bagSave, item.Index);
 		if (row.Name.Text != name)
 			row.Name.Text = name;

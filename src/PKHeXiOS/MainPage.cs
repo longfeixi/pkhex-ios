@@ -319,9 +319,12 @@ public sealed class BoxesView : ContentView
 		if (_trainerLabel is null)
 			return;
 		var templateNote = SaveSession.IsTemplate ? "（空白模板）" : "";
-		_trainerLabel.Text =
+		string text =
 			$"{Names.VersionName(sav.Version)}{templateNote} · 训练家 {sav.OT} · TID {sav.DisplayTID}" +
 			(SaveSession.Edited ? " · 有未导出修改" : "");
+		// Guarded: box switch must not redraw unchanged text.
+		if (_trainerLabel.Text != text)
+			_trainerLabel.Text = text;
 	}
 
 	private void UpdateMoveHint()
@@ -433,15 +436,25 @@ public sealed class BoxesView : ContentView
 			_selected = null;
 			Refresh();
 		};
-		var selectorButtons = new HorizontalStackLayout
+		// Fixed columns, not a centered stack: the label width
+		// changes with the box number/name, and a centered stack
+		// shifted both chevrons sideways on every switch.
+		var selectorButtons = new Grid
 		{
-			Spacing = 6,
-			HorizontalOptions = LayoutOptions.Center,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition(new GridLength(52)),
+				new ColumnDefinition(GridLength.Star),
+				new ColumnDefinition(new GridLength(52)),
+			},
+			ColumnSpacing = 6,
+			HorizontalOptions = LayoutOptions.Fill,
 			VerticalOptions = LayoutOptions.Center,
 		};
-		selectorButtons.Add(prev);
-		selectorButtons.Add(_boxLabelButton);
-		selectorButtons.Add(next);
+		_boxLabelButton.HorizontalOptions = LayoutOptions.Fill;
+		selectorButtons.Add(prev, 0, 0);
+		selectorButtons.Add(_boxLabelButton, 1, 0);
+		selectorButtons.Add(next, 2, 0);
 		_selectorHost.Content = selectorButtons;
 
 		// 6-column sprite grid. No floating sprite / overlay:
@@ -567,8 +580,14 @@ public sealed class BoxesView : ContentView
 	private void ApplyCellStroke(Border cell, SlotRef slot)
 	{
 		// Constant thickness, color only: thickness changes relayout
-		// the grid (flicker while selecting / dragging).
-		cell.StrokeThickness = 2;
+		// the grid (flicker while selecting / dragging). Guarded:
+		// re-applying the same stroke to all 30 cells on every box
+		// switch (SetAppThemeColor included) redraws the whole grid.
+		if (cell.StrokeThickness != 2)
+			cell.StrokeThickness = 2;
+		var desired = _selected == slot ? Ui.Blue : Ui.ThemedColor(Ui.Line);
+		if (cell.Stroke is SolidColorBrush brush && brush.Color == desired)
+			return;
 		if (_selected == slot)
 			cell.Stroke = Ui.Blue;
 		else
@@ -1402,8 +1421,10 @@ public sealed class PartyView : ContentView
 		var pk = index < Math.Clamp(sav.PartyCount, 0, 6) ? SaveSession.SafeGetSlot(slot) : null;
 		var card = _rowList[index].Cell;
 		card.Content = PartyRowContent(slot, pk);
-		card.StrokeThickness = 2;
-		card.Themed(Border.StrokeProperty, Ui.Line);
+		if (card.StrokeThickness != 2)
+			card.StrokeThickness = 2;
+		if (card.Stroke is not SolidColorBrush brush || brush.Color != Ui.ThemedColor(Ui.Line))
+			card.Themed(Border.StrokeProperty, Ui.Line);
 	}
 
 	/// <summary>Guard against double-tap pushing the same page twice.</summary>
