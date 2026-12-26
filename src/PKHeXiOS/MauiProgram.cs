@@ -39,6 +39,30 @@ public static class MauiProgram
 			UIKit.UIView.PerformWithoutAnimation(() => action(handler, view));
 			if (handler.PlatformView is UIKit.UIButton native)
 			{
+				// Same title for every control state: a stale
+				// highlighted/selected title is what ghosted over
+				// the new text during the cross-dissolve.
+				UIKit.UIView.PerformWithoutAnimation(() =>
+				{
+					foreach (var state in new[]
+					{
+						UIKit.UIControlState.Normal,
+						UIKit.UIControlState.Highlighted,
+						UIKit.UIControlState.Selected,
+						UIKit.UIControlState.Disabled,
+					})
+					{
+						native.SetTitle(view.Text, state);
+						native.SetAttributedTitle(null, state);
+					}
+					if (native.Configuration is { } config)
+					{
+						var copy = (UIKit.UIButtonConfiguration)config.Copy();
+						copy.Title = view.Text;
+						copy.AttributedTitle = null;
+						native.Configuration = copy;
+					}
+				});
 				native.Layer.RemoveAllAnimations();
 				native.TitleLabel?.Layer.RemoveAllAnimations();
 				native.ImageView?.Layer.RemoveAllAnimations();
