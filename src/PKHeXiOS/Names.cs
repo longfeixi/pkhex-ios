@@ -1919,52 +1919,87 @@ public static class Names
 		}
 	}
 
-	/// <summary>False when this save's dex has no storage entry for
-	/// the species at all (SwSh / SV 其他/HOME species: the dex only
-	/// holds the regional blocks — 伽勒尔/铠之孤岛/王冠雪原 or
-	/// 帕底亚/北上乡/蓝莓学园 — obtaining them registers nothing,
-	/// and every write is a silent no-op or lands in a block the
-	/// game never displays). UI must say 本作图鉴不收录 and keep
-	/// the row read-only instead of pretending a write happened.</summary>
+	/// <summary>False for 其他 species in every generation: in the
+	/// game (HOME / previous-generation transfers) but in no base or
+	/// DLC regional dex section, so this game's dex does not record
+	/// them and they are read-only — never written, whatever the
+	/// underlying national-dex bytes would allow. Their display
+	/// state is derived from owned Pokémon instead (see
+	/// GetDexState). UI must say 本作图鉴不收录 and keep the row
+	/// read-only instead of pretending a write happened.</summary>
 	public static bool DexHasStorage(SaveFile sav, ushort species)
+		=> RegionalDexSpecies(sav).Contains(species);
+
+	private static readonly Dictionary<GameVersion, HashSet<ushort>> RegionalDexCache = new();
+
+	/// <summary>Species in a base/DLC regional dex section (every
+	/// section except 其他/全国; 全国 only when the game has no
+	/// regional section at all). Cached per game version.</summary>
+	private static HashSet<ushort> RegionalDexSpecies(SaveFile sav)
 	{
-		if (sav is SAV8SWSH sw)
-			return sw.Zukan.GetEntry(species, out _);
-		if (sav is SAV9SV sv)
-			return SvDexSpecies(sv).Contains(species);
-		return true;
+		lock (RegionalDexCache)
+		{
+			if (RegionalDexCache.TryGetValue(sav.Version, out var cached))
+				return cached;
+		}
+		var sections = DexSections(sav);
+		var regional = sections.Where(sec => sec.Name is not ("其他" or "全国")).ToList();
+		var source = regional.Count > 0 ? regional : sections;
+		var set = new HashSet<ushort>(
+			source.SelectMany(sec => sec.Entries).Select(e => e.Species));
+		lock (RegionalDexCache)
+			RegionalDexCache[sav.Version] = set;
+		return set;
 	}
 
-	private static HashSet<ushort>? _svDexSpecies;
+	// ---- 其他 derived display (owned scan, never written) ----
+	// 其他 rows show seen+caught when the species is owned (party or
+	// boxes), plus shiny/alpha when an owned one is shiny/alpha.
+	// Nothing is written to the save's dex. The display can be
+	// cleared (clear section / clear all / clear selected); the
+	// next import (a new save instance) rescans owned Pokémon and
+	// derives it again.
+	private static SaveFile? _derivedSav;
+	private static Dictionary<ushort, (bool Shiny, bool Alpha)> _derivedOwned = new();
+	private static readonly HashSet<ushort> _derivedCleared = new();
 
-	/// <summary>Species in any SV regional dex (帕底亚/北上乡/蓝莓),
-	/// mirroring DexSections: any present form with a dex index.
-	/// Everything else in the game is 其他 — read-only, like SwSh.</summary>
-	private static HashSet<ushort> SvDexSpecies(SAV9SV sav)
+	private static void EnsureDerivedDexDisplay(SaveFile sav)
 	{
-		if (_svDexSpecies is not null)
-			return _svDexSpecies;
-		var set = new HashSet<ushort>();
-		for (ushort sp = 1; sp <= sav.MaxSpeciesID; sp++)
+		if (ReferenceEquals(_derivedSav, sav))
+			return;
+		_derivedSav = sav;
+		_derivedCleared.Clear();
+		_derivedOwned = new Dictionary<ushort, (bool, bool)>();
+		void Scan(PKM? pk)
 		{
-			int forms;
-			try { forms = Math.Max(1, (int)sav.Personal[sp].FormCount); }
-			catch { forms = 1; }
-			for (byte form = 0; form < forms; form++)
-			{
-				PersonalInfo9SV info;
-				try { info = (PersonalInfo9SV)sav.Personal.GetFormEntry(sp, form); }
-				catch { continue; }
-				if (info.IsPresentInGame
-					&& (info.DexPaldea > 0 || info.DexKitakami > 0 || info.DexBlueberry > 0))
-				{
-					set.Add(sp);
-					break;
-				}
-			}
+			if (pk is null || pk.Species == 0 || pk.IsEgg)
+				return;
+			bool shiny = pk.IsShiny;
+			bool alpha = pk is IAlphaReadOnly { IsAlpha: true }
+				|| pk is IRibbonSetMark9 { RibbonMarkAlpha: true };
+			if (_derivedOwned.TryGetValue(pk.Species, out var cur))
+				_derivedOwned[pk.Species] = (cur.Shiny || shiny, cur.Alpha || alpha);
+			else
+				_derivedOwned[pk.Species] = (shiny, alpha);
 		}
-		_svDexSpecies = set;
-		return set;
+		try
+		{
+			for (int i = 0; i < Math.Clamp(sav.PartyCount, 0, 6); i++)
+				try { Scan(sav.GetPartySlotAtIndex(i)); } catch { }
+			for (int box = 0; box < sav.BoxCount; box++)
+				for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+					try { Scan(sav.GetBoxSlotAtIndex(box, slot)); } catch { }
+		}
+		catch { /* derived display only; empty map = nothing owned */ }
+	}
+
+	/// <summary>Clear the derived 其他 display for these species
+	/// (in-memory only; next import rescans owned and re-derives).</summary>
+	private static void ClearDerivedDexDisplay(SaveFile sav, IEnumerable<ushort> species)
+	{
+		EnsureDerivedDexDisplay(sav);
+		foreach (var sp in species)
+			_derivedCleared.Add(sp);
 	}
 
 	// Regional-form (species, form) pairs that get their own dex row,
@@ -2154,9 +2189,25 @@ public static class Names
 			_ when sav.Generation == 4 => "第4世代支持性别/形态/语言（部分种类），无闪光见过标记。",
 			_ => "支持见过/捕获/闪光见过，以及性别/形态/语言标记。",
 		};
+		bool hasStorage = DexHasStorage(sav, species);
+		if (!hasStorage)
+		{
+			// 其他 read-only: display derived from owned Pokémon
+			// (seen+caught, shiny/alpha if an owned one is), unless
+			// the display was cleared; never written to the save.
+			EnsureDerivedDexDisplay(sav);
+			bool owned = !_derivedCleared.Contains(species)
+				&& _derivedOwned.TryGetValue(species, out var derived);
+			seen = caught = owned;
+			shiny = owned && _derivedOwned[species].Shiny;
+			alpha = owned && _derivedOwned[species].Alpha;
+			note = "本作图鉴不收录（只读）：按已拥有的宝可梦显示见过/捕获"
+				+ "（拥有闪光/头目时显示闪光/头目），不写入存档；"
+				+ "清空显示后，下次导入存档会重新扫描拥有的宝可梦。";
+		}
 		return new DexState(seen, caught, shinySupport && shiny,
 			shinySupport, detailSupport, note,
-			alpha, supportsAlpha, DexHasStorage(sav, species));
+			alpha, supportsAlpha, hasStorage);
 	}
 
 	private static int DexFormCount7(SAV7 sav, ushort species)
@@ -2690,7 +2741,9 @@ public static class Names
 			? section.Entries.Count(e => DexHasStorage(sav, e.Species)
 				&& !DexShinyAvailable(sav, e.Species)) : 0;
 		if (noStorage == total)
-			return $"{section.Name}图鉴不收录这 {total} 种（本作图鉴没有它们的条目，获得也不会登记），无法写入。";
+			return $"{section.Name}图鉴不收录这 {total} 种（只读，不写入）；"
+				+ $"已拥有的按显示计：见 {seen}/{total} · 捕 {caught}/{total}"
+				+ (shinyToo ? $" · 闪 {shiny}/{total}" : "") + "。";
 		int alphaDone = section.Entries.Count(e =>
 			GetDexState(sav, e.Species, e.Form).AlphaSeen);
 		return $"{section.Name}完成：见 {seen}/{total} · 捕 {caught}/{total}"
@@ -2715,7 +2768,16 @@ public static class Names
 		if (!sav.HasPokeDex)
 			return "此版本没有图鉴数据。";
 		if (!DexHasStorage(sav, species))
-			return $"{Species(species)}：本作图鉴不收录（没有图鉴条目，获得也不会登记），无法写入。";
+		{
+			// Read-only 其他: setting is refused, but clearing
+			// clears the derived display (re-derived on next import).
+			if (seen == false)
+			{
+				ClearDerivedDexDisplay(sav, [species]);
+				return $"{Species(species)}：已清空显示（本作图鉴不收录，只读；下次导入存档重新扫描拥有的宝可梦）。";
+			}
+			return $"{Species(species)}：本作图鉴不收录（只读，按已拥有的宝可梦显示），无法写入。";
+		}
 		var current = GetDexState(sav, species, form);
 		bool wantSeen = seen ?? current.Seen;
 		bool wantCaught = caught ?? current.Caught;
@@ -3223,7 +3285,8 @@ public static class Names
 		{
 			var msg = SetDexFlags(sav, entry.Species, seen, caught, shinySeen,
 				entry.Form, alpha);
-			if (msg.Contains("失败") || msg.Contains("没有图鉴"))
+			if (msg.Contains("失败") || msg.Contains("没有图鉴")
+				|| (msg.Contains("不收录") && !msg.Contains("已清空显示")))
 				fail++;
 			else
 				ok++;
@@ -3335,7 +3398,11 @@ public static class Names
 		foreach (var entry in entries.GroupBy(e => e.Species).Select(g => g.First()))
 		{
 			if (!DexHasStorage(sav, entry.Species))
+			{
+				// 其他 read-only: clear the derived display only.
+				ClearDerivedDexDisplay(sav, [entry.Species]);
 				continue;
+			}
 			ClearDexSpecies(sav, [entry.Species]);
 		}
 	}
@@ -3353,7 +3420,8 @@ public static class Names
 		catch (Exception ex) { return $"清空{section.Name}图鉴失败：{ex.Message}"; }
 		var (seen, caught, shiny, total) = DexSectionCompletion(sav, section);
 		if (section.Entries.All(e => !DexHasStorage(sav, e.Species)))
-			return $"{section.Name}图鉴不收录这 {total} 种（本作图鉴没有它们的条目），无需清空。";
+			return $"{section.Name}显示已清空：见过 {seen}/{total} · 捕获 {caught}/{total}"
+				+ "（本作图鉴不收录，只读，未写入存档；下次导入存档重新扫描拥有的宝可梦）。";
 		return $"{section.Name}图鉴已清空：见过 {seen}/{total} · 捕获 {caught}/{total}"
 			+ (sav.Generation >= 5 ? $" · 闪光见过 {shiny}/{total}" : "")
 			+ "（已写入存档，导出 SAV 生效）";

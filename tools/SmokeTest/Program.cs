@@ -1404,9 +1404,9 @@ Console.WriteLine("  v0.3.19 TM checks done");
     }
 
     // One-click complete 其他 only: regional sections stay untouched
-    // (其他 is disjoint from them). SV 其他 is read-only like SwSh
-    // (no dex entry in-game); BDSP 其他 species are in the national
-    // dex, so they complete normally.
+    // (其他 is disjoint from them). 其他 is read-only in every
+    // generation (not in base/DLC dex): complete writes nothing,
+    // display derives from owned Pokémon only.
     var svOther = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
     var svOtherSections = Names.DexSections(svOther);
     Console.WriteLine($"  CompleteDexSection SV 其他: {Names.CompleteDexSection(svOther, svOtherSections[3], false)}");
@@ -1418,11 +1418,11 @@ Console.WriteLine("  v0.3.19 TM checks done");
     var bdSections = Names.DexSections(bdOther);
     Console.WriteLine($"  CompleteDexSection BD 其他: {Names.CompleteDexSection(bdOther, bdSections[1], false)}");
     var bdOtherAfter = Names.DexSectionCompletion(bdOther, bdSections[1]);
-    Check(bdOtherAfter.Seen == 342 && bdOtherAfter.Caught == 342, "BDSP 其他 complete 342/342");
+    Check(bdOtherAfter.Seen == 0 && bdOtherAfter.Caught == 0, "BDSP 其他 read-only, complete writes nothing");
     Check(Names.DexSectionCompletion(bdOther, bdSections[0]).Caught == 0,
         "BDSP 神奥 untouched by 其他 complete");
-    Check(Names.DexSectionCompletion(bdOther, bdSections[2]).Caught == 342,
-        "BDSP 全国 counts 其他 species (342/493)");
+    Check(Names.DexSectionCompletion(bdOther, bdSections[2]).Caught == 0,
+        "BDSP 全国 no fake 其他 writes");
     // v0.3.23: form rows independent, PLA locals, alpha, SwSh 其他 no storage, clear section
     {
         // Regional form independent: USUM normal vs Alolan Sandshrew
@@ -1480,6 +1480,43 @@ Console.WriteLine("  v0.3.19 TM checks done");
             "SV manual toggle honest no-storage");
         Check(Names.ClearDexSection(svOtherRo, svRoSections[3]).Contains("不收录"),
             "SV 其他 clear honest no-storage");
+        // 其他 read-only in all generations (not in base/DLC dex)
+        Check(!Names.DexHasStorage(BlankSaveFile.Get(GameVersion.BD, "XKL", LanguageID.ChineseS), 150),
+            "BDSP Mewtwo other read-only");
+        Check(!Names.DexHasStorage(BlankSaveFile.Get(GameVersion.OR, "XKL", LanguageID.ChineseS), 150),
+            "ORAS Mewtwo other read-only");
+        Check(!Names.DexHasStorage(BlankSaveFile.Get(GameVersion.Pt, "XKL", LanguageID.ChineseS), 150),
+            "Pt Mewtwo other read-only");
+        Check(Names.DexHasStorage(BlankSaveFile.Get(GameVersion.X, "XKL", LanguageID.ChineseS), 150),
+            "XY Mewtwo in Kalos dex, writable");
+        // Derived display: owned shiny Mewtwo in SV 其他 shows
+        // seen+caught+shiny, no dex write; clear display, then a
+        // fresh import (new save instance) re-derives from owned.
+        var svOwned = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+        var mewtwo = svOwned.BlankPKM;
+        mewtwo.Species = 150; mewtwo.CurrentLevel = 70;
+        mewtwo.SetShiny();
+        svOwned.SetBoxSlotAtIndex(mewtwo, 0, 0, EntityImportSettings.SlotTransition);
+        var derived = Names.GetDexState(svOwned, 150);
+        Check(derived.Seen && derived.Caught && derived.ShinySeen && !derived.HasStorage,
+            "SV 其他 owned shiny Mewtwo derived seen/caught/shiny");
+        Check(!svOwned.GetSeen(150) && !svOwned.GetCaught(150),
+            "SV 其他 derived display writes nothing to dex");
+        var svOwnedSections = Names.DexSections(svOwned);
+        var clearDisplayMsg = Names.ClearDexSection(svOwned, svOwnedSections[3]);
+        Console.WriteLine($"  ClearDexSection SV 其他 display: {clearDisplayMsg}");
+        Check(clearDisplayMsg.Contains("显示已清空"), "SV 其他 clear display message");
+        var afterClear = Names.GetDexState(svOwned, 150);
+        Check(!afterClear.Seen && !afterClear.Caught && !afterClear.ShinySeen,
+            "SV 其他 display cleared");
+        var svReimport = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+        var mewtwo2 = svReimport.BlankPKM;
+        mewtwo2.Species = 150; mewtwo2.CurrentLevel = 70;
+        mewtwo2.SetShiny();
+        svReimport.SetBoxSlotAtIndex(mewtwo2, 0, 0, EntityImportSettings.SlotTransition);
+        var rederived = Names.GetDexState(svReimport, 150);
+        Check(rederived.Seen && rederived.Caught && rederived.ShinySeen,
+            "SV 其他 re-derived on next import scan");
         // Clear this dex only (SV Kitakami), Paldea overlap syncs
         var svClear = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
         var svClearSections = Names.DexSections(svClear);
