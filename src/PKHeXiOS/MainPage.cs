@@ -1899,8 +1899,8 @@ public sealed class SettingsView : ContentView
 				var (seen, caught, total) = Names.DexCompletion(sav);
 				if (total > 0 && perSection.Count > 0)
 				{
-					string summary = string.Join(" · ",
-						perSection.Select(x => $"{x.Name} {x.Item2.Caught}/{x.Item2.Total}"));
+					// Short label on the row; per-section detail on tap.
+					string summary = $"捕获 {caught}/{total}";
 					string detail = string.Join("\n", perSection.Select(x =>
 						$"{x.Name}：见过 {x.Item2.Seen}/{x.Item2.Total} · 捕获 {x.Item2.Caught}/{x.Item2.Total} · 闪光 {x.Item2.Shiny}/{x.Item2.Total}"))
 						+ $"\n全部：见过 {seen}/{total}（{seen * 100.0 / total:F1}%）· 捕获 {caught}/{total}（{caught * 100.0 / total:F1}%）";

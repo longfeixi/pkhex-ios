@@ -1404,13 +1404,14 @@ Console.WriteLine("  v0.3.19 TM checks done");
     }
 
     // One-click complete 其他 only: regional sections stay untouched
-    // (其他 is disjoint from them). SV = HOME legendaries, BDSP =
-    // previous-gen species outside the Sinnoh dex.
+    // (其他 is disjoint from them). SV 其他 is read-only like SwSh
+    // (no dex entry in-game); BDSP 其他 species are in the national
+    // dex, so they complete normally.
     var svOther = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
     var svOtherSections = Names.DexSections(svOther);
     Console.WriteLine($"  CompleteDexSection SV 其他: {Names.CompleteDexSection(svOther, svOtherSections[3], false)}");
     var svOtherAfter = Names.DexSectionCompletion(svOther, svOtherSections[3]);
-    Check(svOtherAfter.Seen == 69 && svOtherAfter.Caught == 69, "SV 其他 complete 69/69");
+    Check(svOtherAfter.Seen == 0 && svOtherAfter.Caught == 0, "SV 其他 read-only, complete writes nothing");
     Check(Names.DexSectionCompletion(svOther, svOtherSections[0]).Caught == 0,
         "SV Paldea untouched by 其他 complete");
     var bdOther = BlankSaveFile.Get(GameVersion.BD, "XKL", LanguageID.ChineseS);
@@ -1463,6 +1464,22 @@ Console.WriteLine("  v0.3.19 TM checks done");
             "SwSh 其他 counts stay 0 (no fake write)");
         Check(Names.SetDexFlags(sw, 150, true, true, true).Contains("不收录"),
             "SwSh manual toggle honest no-storage");
+        // SV 其他: read-only like SwSh (Mewtwo in no SV regional dex)
+        var svOtherRo = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
+        var svRoSections = Names.DexSections(svOtherRo);
+        Check(svRoSections.Count == 4 && svRoSections[3].Name == "其他",
+            "SV dex sections Paldea/Kitakami/Blueberry/Other");
+        Check(!Names.DexHasStorage(svOtherRo, 150), "SV Mewtwo no dex storage");
+        Check(Names.DexHasStorage(svOtherRo, 906), "SV Sprigatito has dex storage");
+        var svRoMsg = Names.CompleteDexSection(svOtherRo, svRoSections[3], true);
+        Console.WriteLine($"  CompleteDexSection SV 其他: {svRoMsg}");
+        Check(svRoMsg.Contains("不收录"), "SV 其他 complete honest no-storage");
+        Check(Names.DexSectionCompletion(svOtherRo, svRoSections[3]).Caught == 0,
+            "SV 其他 counts stay 0 (no fake write)");
+        Check(Names.SetDexFlags(svOtherRo, 150, true, true, true).Contains("不收录"),
+            "SV manual toggle honest no-storage");
+        Check(Names.ClearDexSection(svOtherRo, svRoSections[3]).Contains("不收录"),
+            "SV 其他 clear honest no-storage");
         // Clear this dex only (SV Kitakami), Paldea overlap syncs
         var svClear = BlankSaveFile.Get(GameVersion.SL, "XKL", LanguageID.ChineseS);
         var svClearSections = Names.DexSections(svClear);
@@ -1501,8 +1518,10 @@ Console.WriteLine("  v0.3.19 TM checks done");
     int svShiny = Names.DexSpecies(svLock).Count(sp => Names.GetDexState(svLock, sp).ShinySeen);
     int svLocked = Names.DexSpecies(svLock).Count(sp => !Names.DexShinyAvailable(svLock, sp));
     Console.WriteLine($"  SV shiny={svShiny} locked={svLocked} total={Names.DexSpecies(svLock).Count}");
-    Check(svShiny == Names.DexSpecies(svLock).Count - svLocked,
-        "SV complete+shiny count == total - locked");
+    // 其他 (no dex storage) never gains shiny either.
+    Check(svShiny == Names.DexSpecies(svLock).Count(sp =>
+            Names.DexHasStorage(svLock, sp) && Names.DexShinyAvailable(svLock, sp)),
+        "SV complete+shiny count == stored - locked");
     // Clear-all removes seen+caught+shiny (incl. both SV dex blocks).
     Console.WriteLine($"  ClearDex SV: {Names.ClearDex(svLock)}");
     Check(Names.DexSpecies(svLock).All(sp =>

@@ -1920,12 +1920,52 @@ public static class Names
 	}
 
 	/// <summary>False when this save's dex has no storage entry for
-	/// the species at all (SwSh 其他/HOME species: the dex only holds
-	/// the three regional blocks, obtaining them registers nothing,
-	/// and every write is a silent no-op in PKHeX.Core). UI must say
-	/// 本作图鉴不收录 instead of pretending a write happened.</summary>
+	/// the species at all (SwSh / SV 其他/HOME species: the dex only
+	/// holds the regional blocks — 伽勒尔/铠之孤岛/王冠雪原 or
+	/// 帕底亚/北上乡/蓝莓学园 — obtaining them registers nothing,
+	/// and every write is a silent no-op or lands in a block the
+	/// game never displays). UI must say 本作图鉴不收录 and keep
+	/// the row read-only instead of pretending a write happened.</summary>
 	public static bool DexHasStorage(SaveFile sav, ushort species)
-		=> sav is not SAV8SWSH sw || sw.Zukan.GetEntry(species, out _);
+	{
+		if (sav is SAV8SWSH sw)
+			return sw.Zukan.GetEntry(species, out _);
+		if (sav is SAV9SV sv)
+			return SvDexSpecies(sv).Contains(species);
+		return true;
+	}
+
+	private static HashSet<ushort>? _svDexSpecies;
+
+	/// <summary>Species in any SV regional dex (帕底亚/北上乡/蓝莓),
+	/// mirroring DexSections: any present form with a dex index.
+	/// Everything else in the game is 其他 — read-only, like SwSh.</summary>
+	private static HashSet<ushort> SvDexSpecies(SAV9SV sav)
+	{
+		if (_svDexSpecies is not null)
+			return _svDexSpecies;
+		var set = new HashSet<ushort>();
+		for (ushort sp = 1; sp <= sav.MaxSpeciesID; sp++)
+		{
+			int forms;
+			try { forms = Math.Max(1, (int)sav.Personal[sp].FormCount); }
+			catch { forms = 1; }
+			for (byte form = 0; form < forms; form++)
+			{
+				PersonalInfo9SV info;
+				try { info = (PersonalInfo9SV)sav.Personal.GetFormEntry(sp, form); }
+				catch { continue; }
+				if (info.IsPresentInGame
+					&& (info.DexPaldea > 0 || info.DexKitakami > 0 || info.DexBlueberry > 0))
+				{
+					set.Add(sp);
+					break;
+				}
+			}
+		}
+		_svDexSpecies = set;
+		return set;
+	}
 
 	// Regional-form (species, form) pairs that get their own dex row,
 	// independent from the normal form (普通穿山鼠 vs 阿罗拉穿山鼠).
@@ -3258,6 +3298,10 @@ public static class Names
 	{
 		foreach (var sp in species.Distinct())
 		{
+			// Read-only 其他 species (SwSh/SV): never write at all,
+			// not even to clear.
+			if (!DexHasStorage(sav, sp))
+				continue;
 			if (sav is SAV8LA la)
 				SetDexFlagsLA(la, sp, false, false, false);
 			else if (sav.Generation <= 3)
