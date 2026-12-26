@@ -27,7 +27,7 @@ public sealed class MainPage : ContentPage
 	private DatabaseView? _databaseView;
 	private BagView? _bagView;
 	private SettingsView? _settingsView;
-	private readonly List<Button> _navButtons = [];
+	private readonly List<TapButton> _navButtons = [];
 
 	private static readonly string[] TabNames = ["盒子", "队伍", "数据库", "背包", "设置"];
 
@@ -62,9 +62,8 @@ public sealed class MainPage : ContentPage
 		{
 			int index = i;
 			_navBar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-			var button = new Button
+			var button = new TapButton(TabNames[i], small: true)
 			{
-				Text = TabNames[i],
 				FontSize = 15,
 				BackgroundColor = Colors.Transparent,
 				HorizontalOptions = LayoutOptions.Fill,
@@ -128,12 +127,7 @@ public sealed class MainPage : ContentPage
 		_tab = tab;
 		for (int i = 0; i < _navButtons.Count; i++)
 		{
-			var button = _navButtons[i];
-			button.FontAttributes = i == tab ? FontAttributes.Bold : FontAttributes.None;
-			if (i == tab)
-				button.TextColor = Ui.Accent;
-			else
-				button.Themed(Button.TextColorProperty, Ui.Sub);
+			_navButtons[i].SetNavSelected(i == tab);
 		}
 		if (sameTab)
 			return; // already showing it: no rebuild, no flicker
@@ -199,7 +193,7 @@ public sealed class BoxesView : ContentView
 	private Grid? _grid;
 	private readonly List<(BadgeIcons.BadgedSpriteView Sprite, Label Level)> _cellViews = [];
 	private Label? _trainerLabel;
-	private Button? _boxLabelButton;
+	private TapButton? _boxLabelButton;
 	private Label? _emptyLabel;
 	private View? _detailHint;
 	private int _builtSlotCount = -1;
@@ -393,9 +387,9 @@ public sealed class BoxesView : ContentView
 		_moveHint.IsVisible = false;
 		_layout.Add(_moveHint);
 
-		Button Chevron(string glyph)
+		TapButton Chevron(string glyph)
 		{
-			var button = Ui.Button(glyph, small: true);
+			var button = Ui.TapButton(glyph, small: true);
 			button.WidthRequest = 52;
 			button.HeightRequest = 44;
 			button.FontSize = 36;
@@ -412,7 +406,7 @@ public sealed class BoxesView : ContentView
 			_selected = null;
 			Refresh();
 		};
-		_boxLabelButton = Ui.Button("", small: true);
+		_boxLabelButton = Ui.TapButton("", small: true);
 		_boxLabelButton.HeightRequest = 44;
 		_boxLabelButton.FontSize = 17;
 		_boxLabelButton.Padding = new Thickness(14, 0);

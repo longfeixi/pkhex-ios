@@ -234,7 +234,7 @@ public sealed class SpeciesPickerPage : ContentPage
 	private int _generation; // 0 = all
 	private CancellationTokenSource? _searchCts;
 	private bool _picking;
-	private readonly List<Button> _chipButtons = new();
+	private readonly List<TapButton> _chipButtons = new();
 	private readonly List<(Border Card, Image Sprite, Label Name, Label Sub, ushort Species)> _rows = new();
 	private readonly Label _footer = Ui.Label("", 13, color: Ui.Sub);
 
@@ -374,7 +374,7 @@ public sealed class DatabaseView : ContentView
 	private readonly VerticalStackLayout _suggestions = new() { Spacing = 6 };
 	private readonly HorizontalStackLayout _tabs = new() { Spacing = 8 };
 	private readonly Entry _search;
-	private readonly Button _filterButton;
+	private readonly TapButton _filterButton;
 	private int _tab; // 0 encounter, 1 gift
 	private Names.DbFilters _filters = new();
 	private CancellationTokenSource? _debounce;
@@ -437,7 +437,7 @@ public sealed class DatabaseView : ContentView
 		layout.Add(_tabs);
 		// 查询条件 prominent at the very top (above search + results):
 		// full-width primary button so it can't be missed.
-		_filterButton = Ui.Button("⚙ 查询条件：任意 ›", primary: true);
+		_filterButton = Ui.TapButton("⚙ 查询条件：任意 ›", primary: true);
 		_filterButton.HorizontalOptions = LayoutOptions.Fill;
 		_filterButton.HeightRequest = 52;
 		_filterButton.FontSize = 17;
@@ -493,7 +493,7 @@ public sealed class DatabaseView : ContentView
 	private void RefreshFilterButton()
 		=> _filterButton.Text = $"⚙ 查询条件：{_filters.Describe()} ›";
 
-	private readonly List<Button> _tabButtons = new();
+	private readonly List<TapButton> _tabButtons = new();
 	private void RefreshTabs()
 	{
 		if (_tabButtons.Count == 0)
@@ -746,7 +746,7 @@ public sealed class DbFilterPage : ContentPage
 	private Label? _speciesValue;
 	private readonly Label?[] _moveValues = new Label?[4];
 	private Label? _versionValue;
-	private readonly Dictionary<string, List<Button>> _triChips = new();
+	private readonly Dictionary<string, List<TapButton>> _triChips = new();
 	private Switch? _eggSwitch;
 	private Switch? _giftSwitch;
 
@@ -921,7 +921,7 @@ public sealed class DbFilterPage : ContentPage
 	private Border TriStateRow(string label, Func<bool?> get, Action<bool?> set)
 	{
 		var row = new HorizontalStackLayout { Spacing = 8 };
-		var chips = new List<Button>();
+		var chips = new List<TapButton>();
 		_triChips[label] = chips;
 		void AddChip(string text, bool? chipValue)
 		{
@@ -983,10 +983,10 @@ public sealed class BagView : ContentView
 	private readonly VerticalStackLayout _list = new() { Spacing = 8 };
 	private readonly HorizontalStackLayout _pouchChips = new() { Spacing = 8, Padding = new Thickness(0, 4) };
 	private readonly Entry _search;
-	private readonly Button _addAllButton;
-	private readonly Button _addCategoryButton;
-	private readonly Button _deleteAllButton;
-	private readonly Button _deleteCategoryButton;
+	private readonly TapButton _addAllButton;
+	private readonly TapButton _addCategoryButton;
+	private readonly TapButton _deleteAllButton;
+	private readonly TapButton _deleteCategoryButton;
 	private InventoryType _pouch = InventoryType.Items;
 	private bool _showDonuts;
 	private int _donutIndex;
@@ -1000,8 +1000,8 @@ public sealed class BagView : ContentView
 	private bool _appending;
 	private bool _pendingScrollTop;
 	private readonly List<BagRow> _rowPool = new();
-	private readonly Dictionary<InventoryType, Button> _chipPool = new();
-	private Button? _donutChip;
+	private readonly Dictionary<InventoryType, TapButton> _chipPool = new();
+	private TapButton? _donutChip;
 	private string _chipSignature = "";
 	private InventoryPouch? _footerPouch;
 
@@ -1091,17 +1091,17 @@ public sealed class BagView : ContentView
 			},
 			ColumnSpacing = 8,
 		};
-		_addCategoryButton = Ui.Button("一键添加本类", small: true);
+		_addCategoryButton = Ui.TapButton("一键添加本类", small: true);
 		_addCategoryButton.Clicked += async (_, _) => await AddCategoryItemsAsync();
 		bulkButtons.Add(_addCategoryButton, 0, 0);
-		_addAllButton = Ui.Button("一键添加所有道具", small: true);
+		_addAllButton = Ui.TapButton("一键添加所有道具", small: true);
 		_addAllButton.Clicked += async (_, _) => await AddAllItemsAsync();
 		bulkButtons.Add(_addAllButton, 1, 0);
 		// 2x2: left = this category add/delete, right = all add/delete.
-		_deleteCategoryButton = Ui.Button("一键删除本类", small: true);
+		_deleteCategoryButton = Ui.TapButton("一键删除本类", small: true);
 		_deleteCategoryButton.Clicked += async (_, _) => await DeleteCategoryItemsAsync();
 		bulkButtons.Add(_deleteCategoryButton, 0, 1);
-		_deleteAllButton = Ui.Button("一键删除道具", small: true);
+		_deleteAllButton = Ui.TapButton("一键删除道具", small: true);
 		_deleteAllButton.Clicked += async (_, _) => await DeleteAllItemsAsync();
 		bulkButtons.Add(_deleteAllButton, 1, 1);
 		bulkButtons.RowSpacing = 8;
@@ -2570,8 +2570,8 @@ public sealed class PokedexEditorPage : ContentPage
 	private Label? _countsLabel;
 	private Label? _sectionLabel;
 	private Label? _listLabel;
-	private readonly List<Button> _sectionChips = [];
-	private readonly List<Button> _filterChips = [];
+	private readonly List<TapButton> _sectionChips = [];
+	private readonly List<TapButton> _filterChips = [];
 	// Recycled cells created so far (~visible window), so bulk ops /
 	// select-all refresh only those rows in place.
 	private readonly List<DexCell> _cells = [];
@@ -2710,7 +2710,7 @@ public sealed class PokedexEditorPage : ContentPage
 		// 一键/批量 controls live in a collapsible panel so the
 		// fixed header stays compact and the list keeps most of
 		// the screen; expanding only pushes the list down.
-		var toolsToggle = Ui.Button(
+		var toolsToggle = Ui.TapButton(
 			_toolsExpanded ? "一键 / 批量 ▾" : "一键 / 批量 ▸", small: true);
 		toolsToggle.Clicked += (_, _) =>
 		{
@@ -2792,7 +2792,7 @@ public sealed class PokedexEditorPage : ContentPage
 			ColumnSpacing = 8,
 			RowSpacing = 8,
 		};
-		var completeSection = Ui.Button("完成本图鉴", primary: true, small: true);
+		var completeSection = Ui.TapButton("完成本图鉴", primary: true, small: true);
 		completeSection.Clicked += async (_, _) =>
 		{
 			var section = CurrentSection;
@@ -2812,7 +2812,7 @@ public sealed class PokedexEditorPage : ContentPage
 			await DisplayAlert($"完成{section.Name}图鉴", message, "好");
 		};
 		bulk.Add(completeSection, 0, 0);
-		var complete = Ui.Button("获得全部图鉴", small: true);
+		var complete = Ui.TapButton("获得全部图鉴", small: true);
 		complete.Clicked += async (_, _) =>
 		{
 			bool go = await DisplayAlert("获得全部图鉴",
@@ -2831,7 +2831,7 @@ public sealed class PokedexEditorPage : ContentPage
 			await DisplayAlert("获得全部图鉴", message, "好");
 		};
 		bulk.Add(complete, 1, 0);
-		var clear = Ui.Button("清空全部图鉴", small: true);
+		var clear = Ui.TapButton("清空全部图鉴", small: true);
 		clear.Clicked += async (_, _) =>
 		{
 			if (!await DisplayAlert("清空全部图鉴",
@@ -2854,7 +2854,7 @@ public sealed class PokedexEditorPage : ContentPage
 		// (single-dex games like LGPE don't need it).
 		if (Sections.Count > 1)
 		{
-			var clearSection = Ui.Button("清空本图鉴", small: true);
+			var clearSection = Ui.TapButton("清空本图鉴", small: true);
 			clearSection.Clicked += async (_, _) =>
 			{
 				var section = CurrentSection;
@@ -3277,10 +3277,10 @@ public sealed class PokedexEditorPage : ContentPage
 		private readonly Image _sprite;
 		private readonly Label _title;
 		private readonly HorizontalStackLayout _buttons;
-		private readonly Button _seenChip;
-		private readonly Button _caughtChip;
-		private readonly Button _shinyChip;
-		private readonly Button _alphaChip;
+		private readonly TapButton _seenChip;
+		private readonly TapButton _caughtChip;
+		private readonly TapButton _shinyChip;
+		private readonly TapButton _alphaChip;
 		private bool _lastSeen, _lastCaught, _lastShiny, _lastAlpha, _spriteShiny;
 		private bool? _lastSelected, _lastShinyVisible, _lastShinyEnabled,
 			_lastAlphaVisible, _lastStorage;

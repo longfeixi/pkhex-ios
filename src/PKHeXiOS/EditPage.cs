@@ -33,7 +33,7 @@ public sealed class EditPage : ContentPage
 	private readonly AbsoluteLayout _overlay;
 	private Action? _overlayOnClose;
 	private int _tab;
-	private readonly List<Button> _tabChips = [];
+	private readonly List<TapButton> _tabChips = [];
 	private int _legalityGeneration;
 	private int _memoryTab;
 	// 王冠训练 expanded state lives outside the rebuilt content: toggling
@@ -3163,7 +3163,7 @@ public sealed class EditPage : ContentPage
 			home.Tracker = tracker;
 			Rebuild();
 		};
-		var clear = Ui.Button("清除", small: true);
+		var clear = Ui.TapButton("清除", small: true);
 		clear.Clicked += (_, _) => { home.Tracker = 0; Rebuild(); };
 		right.Add(random);
 		right.Add(clear);

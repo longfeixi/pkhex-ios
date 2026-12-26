@@ -7,6 +7,134 @@ using PKHeX.Core;
 
 namespace PKHeXiOS;
 
+
+/// <summary>
+/// Button-shaped Border+Label with a tap gesture. Deliberately NOT
+/// a MAUI Button: on iOS that is a UIButton, whose title/color
+/// changes cross-dissolve (old and new text ghost over each other
+/// ~0.25 s) even inside PerformWithoutAnimation on this build.
+/// A UILabel paints the new text in one frame, so every control
+/// whose text or selected color changes on a switch (bag 一键
+/// 添加/删除「分类」, box label, chips, nav, dex toggles) uses
+/// this instead. Static-text buttons keep using Ui.Button.
+/// </summary>
+public sealed class TapButton : Border
+{
+	private readonly Label _label;
+	private bool _selected;
+	private Color? _activeColor;
+	private readonly (Color Light, Color Dark) _unselectedBg;
+	private readonly (Color Light, Color Dark) _unselectedText;
+
+	public event EventHandler? Clicked;
+
+	public TapButton(string text, bool primary = false, bool small = false, bool chip = false)
+	{
+		_unselectedBg = chip ? Ui.Card : Ui.Card2;
+		_unselectedText = Ui.Text;
+		StrokeThickness = 0;
+		StrokeShape = new RoundRectangle { CornerRadius = chip ? 10 : small ? 8 : 12 };
+		Padding = chip ? new Thickness(12, 7) : small ? new Thickness(10, 6) : new Thickness(14, 10);
+		_label = new Label
+		{
+			Text = text,
+			FontSize = small || chip ? 14 : 16,
+			FontAttributes = chip ? FontAttributes.None : FontAttributes.Bold,
+			HorizontalTextAlignment = TextAlignment.Center,
+			VerticalTextAlignment = TextAlignment.Center,
+			LineBreakMode = LineBreakMode.NoWrap,
+			InputTransparent = true,
+		};
+		Content = _label;
+		if (primary)
+		{
+			BackgroundColor = Ui.Accent;
+			_label.TextColor = Colors.White;
+		}
+		else
+		{
+			this.Themed(VisualElement.BackgroundColorProperty, _unselectedBg);
+			_label.Themed(Label.TextColorProperty, _unselectedText);
+		}
+		var tap = new TapGestureRecognizer();
+		tap.Tapped += (_, _) =>
+		{
+			if (IsEnabled)
+				Clicked?.Invoke(this, EventArgs.Empty);
+		};
+		GestureRecognizers.Add(tap);
+	}
+
+	public string Text
+	{
+		get => _label.Text;
+		set { if (_label.Text != value) _label.Text = value; }
+	}
+
+	public double FontSize
+	{
+		get => _label.FontSize;
+		set => _label.FontSize = value;
+	}
+
+	public FontAttributes FontAttributes
+	{
+		get => _label.FontAttributes;
+		set => _label.FontAttributes = value;
+	}
+
+	public Color TextColor
+	{
+		get => _label.TextColor;
+		set => _label.TextColor = value;
+	}
+
+	public LineBreakMode LineBreakMode
+	{
+		get => _label.LineBreakMode;
+		set => _label.LineBreakMode = value;
+	}
+
+	public new bool IsEnabled
+	{
+		get => base.IsEnabled;
+		set
+		{
+			base.IsEnabled = value;
+			Opacity = value ? 1 : 0.45;
+		}
+	}
+
+	public void SetSelected(bool selected, Color? activeColor = null)
+	{
+		if (_selected == selected && _activeColor == activeColor)
+			return;
+		_selected = selected;
+		_activeColor = activeColor;
+		if (selected)
+		{
+			BackgroundColor = activeColor ?? Ui.Accent;
+			_label.TextColor = Colors.White;
+		}
+		else
+		{
+			this.Themed(VisualElement.BackgroundColorProperty, _unselectedBg);
+			_label.Themed(Label.TextColorProperty, _unselectedText);
+		}
+	}
+
+	/// <summary>Bottom-nav style: transparent bg, accent/sub text.</summary>
+	public void SetNavSelected(bool selected)
+	{
+		BackgroundColor = Colors.Transparent;
+		FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
+		if (selected)
+			_label.TextColor = Ui.Accent;
+		else
+			_label.Themed(Label.TextColorProperty, Ui.Sub);
+	}
+}
+
 /// <summary>
 /// Code-only UI helpers. White/light theme following system dark mode
 /// (approved preview), red accent, cards. No XAML.
@@ -119,6 +247,9 @@ public static class Ui
 		return button;
 	}
 
+	public static TapButton TapButton(string text, bool primary = false, bool small = false)
+		=> new(text, primary, small);
+
 	public static Entry Entry(string text = "", string placeholder = "", Keyboard? keyboard = null)
 	{
 		var entry = new Entry
@@ -188,48 +319,14 @@ public static class Ui
 	/// <summary>Recolor an existing chip in place (no rebuild flicker).
 	/// Active color defaults to the red accent; pass Ui.Green for
 	/// state toggles that read as on/off (dex 见/捕/闪).</summary>
-	public static void SetChipSelected(Button chip, bool selected, Color? activeColor = null)
-	{
-		// No bold toggle: changing font weight changes chip width
-		// and shifts the whole row on every switch (flicker).
-		// Guarded: re-applying the same colors (SetAppThemeColor on
-		// every chip per pocket switch) redraws the whole chip row.
-		if (selected)
-		{
-			var bg = activeColor ?? Accent;
-			if (chip.BackgroundColor != bg)
-				chip.BackgroundColor = bg;
-			if (chip.TextColor != Colors.White)
-				chip.TextColor = Colors.White;
-		}
-		else
-		{
-			if (chip.BackgroundColor != ThemedColor(Card))
-				chip.Themed(VisualElement.BackgroundColorProperty, Card);
-			if (chip.TextColor != ThemedColor(Text))
-				chip.Themed(Microsoft.Maui.Controls.Button.TextColorProperty, Text);
-		}
-	}
+	public static void SetChipSelected(TapButton chip, bool selected, Color? activeColor = null)
+		=> chip.SetSelected(selected, activeColor);
 
-	public static Button Chip(string text, bool selected)
+	public static TapButton Chip(string text, bool selected)
 	{
-		var chip = new Button
-		{
-			Text = text,
-			CornerRadius = 10,
-			Padding = new Thickness(12, 7),
-			FontSize = 14,
-		};
+		var chip = new TapButton(text, chip: true);
 		if (selected)
-		{
-			chip.BackgroundColor = Accent;
-			chip.TextColor = Colors.White;
-		}
-		else
-		{
-			chip.Themed(VisualElement.BackgroundColorProperty, Card);
-			chip.Themed(Microsoft.Maui.Controls.Button.TextColorProperty, Text);
-		}
+			chip.SetSelected(true);
 		return chip;
 	}
 
@@ -1516,7 +1613,7 @@ public sealed class PickerPage : ContentPage
 			// Index 0 is 全部; item Category values match chip indexes.
 			// Id 0 （无） stays visible in every category (see Refresh).
 			var chips = new HorizontalStackLayout { Spacing = 8, Padding = new Thickness(0, 4) };
-			var buttons = new List<Button>();
+			var buttons = new List<TapButton>();
 			for (int i = 0; i < categories.Count; i++)
 			{
 				int index = i;
@@ -1548,8 +1645,8 @@ public sealed class PickerPage : ContentPage
 			void SetFilter(bool onlyHighlight)
 			{
 				_onlyHighlight = onlyHighlight;
-				all.BackgroundColor = onlyHighlight ? Colors.Transparent : Ui.Accent;
-				only.BackgroundColor = onlyHighlight ? Ui.Green : Colors.Transparent;
+				all.SetSelected(!onlyHighlight);
+				only.SetSelected(onlyHighlight, Ui.Green);
 				Refresh();
 			}
 			all.Clicked += (_, _) => SetFilter(false);
@@ -1795,9 +1892,9 @@ public sealed class SlotPickerPage : ContentPage
 		_layout.Add(hint);
 
 		// Same selector as the home box page: 52x44 chevrons, label same height.
-		Button Chevron(string glyph)
+		TapButton Chevron(string glyph)
 		{
-			var button = Ui.Button(glyph, small: true);
+			var button = Ui.TapButton(glyph, small: true);
 			button.WidthRequest = 52;
 			button.HeightRequest = 44;
 			button.FontSize = 36;
@@ -1821,7 +1918,7 @@ public sealed class SlotPickerPage : ContentPage
 				boxName = named.GetBoxName(_box);
 		}
 		catch { /* default name only */ }
-		var label = Ui.Button(
+		var label = Ui.TapButton(
 			(string.IsNullOrWhiteSpace(boxName) ? $"盒子 {_box + 1} / {sav.BoxCount}" : $"盒子 {_box + 1} / {sav.BoxCount} · {boxName}") + " ▾",
 			small: true);
 		label.HeightRequest = 44;
