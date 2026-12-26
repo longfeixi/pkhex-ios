@@ -2220,12 +2220,15 @@ internal static class BadgeIcons
 		=> Math.Clamp(spriteSize * 0.25, 12, 18);
 
 	private static ImageSource? _alpha;
+	private static ImageSource? _egg;
 	private static ImageSource? _dyna;
 	private static ImageSource? _shinyStar;
 	private static ImageSource? _shinySquare;
 	private static readonly ImageSource?[] _gems = new ImageSource?[19];
 
 	public static ImageSource Alpha => _alpha ??= Decode(AlphaBase64);
+	/// <summary>Original PKHeX egg sprite a_egg.png (trimmed), for egg encounters in the database.</summary>
+	public static ImageSource Egg => _egg ??= Decode("iVBORw0KGgoAAAANSUhEUgAAABoAAAAcCAYAAAB/E6/TAAAFBUlEQVR42p1Wa2xTZRh+vnN6Oaf3y9qVzo7BWEcWuXXdkjHuoAyNJigGMVGJI/rDP4SIQRITEyMx8QciiVHibyEkhqgbaCYEx4agXKbbRBA613W0rFvXbu3p9ZzPH6yl7Va68SZvzsn3vXmf73m/9/IRlBBKae6fEAKe52UAXABWAlCwLDvA8/zvwWAwkW9PCJnTnwylhbjdbqpQKKDT6V53udZ8vGfPq9WNjS6wrAwDAwM4der0WG9v72eJROIYISSTf7h5CaUUlFLwPG9uanJ/f+bMd2I6k6CSlCzSFL1woUvavHnrJZ7XOIojUQ6EAADHccbGRteg1zskSlJqDpBHOjExJm3YsMWnUumq832UZQOAbWlp6Rge9pQFyWooNC61tbXdAKAsyyprYDQa3+jq+lmaL0hW+/v7JIvFcnheIeQ4Ttfe3u5dCEC+Hv7g0BTHcYvLsrFarcfv3LklPSnQ+HhAqnc6zxWzYrILhBCwLGvdteult5ctqy1zmaW3TSYj2bv3ze0ajWYNISQHxuQbGUyml90vViv+DFxESkzOCTAR9+Nu6CbCiWBJsH3tb8FkNO5ubW0lBYyy1VzXUP2Co86CB9Eh9PnPzzp5PBPFH75z8IT6cGXkB6Sl5EMbQiBSCSkxBYCB2WImmzZtfJ7n+ZzvXGdQcgq5c6VjrShKAIDJeADhxBgMnCUvziwUjBIpKQkDZwXLKBAUvPCE+hFJPAAFBceqUWtywdXoajh96PAiSul9AEQ2U1xUqVSsrnHadY/6G4PpZKgASCnjsHHJbsQzUWgURgQFL66PdoEhDAACAoKkGMfg2CXYayoYtUq90eFwnBwZGXkUOk6tXW21mwpiZVLZZ8WfZWTQKAwAgMD00AxI0U0SBhobA0nMrPL5fABAZYSQh2khZlY5a5dDz2vAyTR4SueEWq59bO4xhC25lxQjUGu1tZORCAghBd1b37R4O/R63bybr4GzYXTq3zn3YuEYVLxaW5B186mPOUocNm0NeLlm1k46kUY8nAZQVLAAIIqiIAjCgsYJS2RotLdBxsgL1v2eMciJCoIQyzlksi2dZdkbXq93oZMLKrkG7qodUMv1AICQfxLxiTRUGSOEWOxuPiMKAFNTUz0D/QN4EtEpzWhdvBPL+CbwQRtWWtbjvi+AdCbTm51PTN6MH+zpuexZ2D3N8JIoAr4AHvwdglFZCbAEf92+FRHi8V+yJrL8ptp59uw3P/acPGJfaiYahQFVurpczZSS6FQUnn/uIhwM5daEaAzd3d3fiqIYy9Zp8fH167Y0eT78ep+JUoBSCfUVzagxrsjdSfYTm47Ce28Y4/6xwnHAMPjixFep890Xl09OTg7NyucsK5PZ8uxzr7R0PLOzWa5UKcDIGdRXNMOuqUMqnkBsOorwRAhCTMjP3pz8erkXR788/k44EjlRsnCyYBUWy/6dr206uvxpByRKQakEV+VWyFj5Y8N4+949fPTpJ8f8Af/+x04wSinJtqRFVfb3mtc2HFm3ebW8Ul8Fh7a+5OMwk8mgs+sn6Uxnx+f/DQ+/TykVix+TpNSTixBCtVptva3SdnT7tm071q9rpfaKSgJp5kXKMghGQvTKb1fJ950dN4Z9I+8uXbLk6uDgIM0/cDkgAEBDQwMsFgu5fu3aCpVKtcVqtbrNBqMThJDpaNQzen/0piAIXYustr5oQpAOHjxIDxw4MCfr/wFLjwnOuxewsQAAAABJRU5ErkJggg==");
 	public static ImageSource Dyna => _dyna ??= Decode(DynaBase64);
 	/// <summary>星闪 rare_icon.png.</summary>
 	public static ImageSource ShinyStar => _shinyStar ??= Decode(ShinyStarBase64);

@@ -1506,6 +1506,8 @@ public static class Names
 			if (enc.IsEgg)
 				lines.Add("蛋");
 		}
+		if (enc.IsEgg && !lines.Any(l => l.Contains("蛋生")))
+			lines.Insert(0, "蛋生");
 		if (IsAlphaEncounter(enc)
 			&& !lines.Any(l => l.Contains("头目") || l.Contains("Alpha")))
 			lines.Insert(0, "头目宝可梦");

@@ -654,7 +654,7 @@ public sealed class DatabaseView : ContentView
 				{
 					await _page.DisplayAlert("生成失败", ex.Message, "好");
 				}
-			}, alpha));
+			}, alpha, enc.IsEgg));
 		}
 	}
 
@@ -691,14 +691,24 @@ public sealed class DatabaseView : ContentView
 				{
 					await _page.DisplayAlert("生成失败", ex.Message, "好");
 				}
-			}, alpha));
+			}, alpha, gift.IsEgg));
 		}
 	}
 
-	private Border ResultCard(ushort species, bool shiny, string title, string subtitle, Func<Task> onGenerate, bool alpha = false)
+	private Border ResultCard(ushort species, bool shiny, string title, string subtitle, Func<Task> onGenerate, bool alpha = false, bool egg = false)
 	{
 		var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-		texts.Add(Ui.Label(title, 16, bold: true));
+		var titleRow = new HorizontalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
+		titleRow.Add(Ui.Label(title, 16, bold: true));
+		if (egg)
+		{
+			var eggIcon = BadgeIcons.BadgeImage(BadgeIcons.Egg, 18);
+			eggIcon.HorizontalOptions = LayoutOptions.Start;
+			eggIcon.VerticalOptions = LayoutOptions.Center;
+			titleRow.Add(eggIcon);
+			titleRow.Add(Ui.Label("蛋生", 13, bold: true));
+		}
+		texts.Add(titleRow);
 		var sub = Ui.Label(subtitle, 13, color: Ui.Sub);
 		sub.LineBreakMode = LineBreakMode.WordWrap;
 		texts.Add(sub);
