@@ -391,7 +391,7 @@ public static class Ui
 		{
 			if (!NativeSpriteCache.TryGetValue(key, out native))
 			{
-				native = UIKit.UIImage.FromData(Foundation.NSData.FromArray(bytes));
+				native = UIKit.UIImage.LoadFromData(Foundation.NSData.FromArray(bytes));
 				if (native is null)
 					return false;
 				// Bound the decoded-image cache; box+bag working set
@@ -430,7 +430,7 @@ public static class Ui
 		{
 			if (NativeSpriteCache.ContainsKey(path))
 				return;
-			var native = UIKit.UIImage.FromData(Foundation.NSData.FromArray(bytes));
+			var native = UIKit.UIImage.LoadFromData(Foundation.NSData.FromArray(bytes));
 			if (native is not null)
 			{
 				if (NativeSpriteCache.Count > 1200)
