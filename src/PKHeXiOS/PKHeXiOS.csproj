@@ -131,7 +131,7 @@
 				<TargetPath>sprites_hd/%(Filename)%(Extension)</TargetPath>
 			</BundleResource>
 			<AndroidAsset Include="@(_HdSprite)" Condition="'$(TargetFramework)' == 'net10.0-android'">
-				<Link>assets\sprites_hd\%(Filename)%(Extension)</Link>
+				<Link>sprites_hd\%(Filename)%(Extension)</Link>
 			</AndroidAsset>
 			<FileWrites Include="@(_HdSprite)" />
 		</ItemGroup>
@@ -165,7 +165,7 @@
 				<TargetPath>items_hd/%(Filename)%(Extension)</TargetPath>
 			</BundleResource>
 			<AndroidAsset Include="@(_HdItem)" Condition="'$(TargetFramework)' == 'net10.0-android'">
-				<Link>assets\items_hd\%(Filename)%(Extension)</Link>
+				<Link>items_hd\%(Filename)%(Extension)</Link>
 			</AndroidAsset>
 			<FileWrites Include="@(_HdItem)" />
 		</ItemGroup>
