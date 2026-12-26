@@ -27,6 +27,7 @@ public sealed class TapButton : Border
 	private readonly (Color Light, Color Dark) _unselectedText;
 
 	public event EventHandler? Clicked;
+	public event EventHandler? Pressed;
 
 	public TapButton(string text, bool primary = false, bool small = false, bool chip = false)
 	{
@@ -63,6 +64,13 @@ public sealed class TapButton : Border
 				Clicked?.Invoke(this, EventArgs.Empty);
 		};
 		GestureRecognizers.Add(tap);
+		var pointer = new PointerGestureRecognizer();
+		pointer.PointerPressed += (_, _) =>
+		{
+			if (IsEnabled)
+				Pressed?.Invoke(this, EventArgs.Empty);
+		};
+		GestureRecognizers.Add(pointer);
 	}
 
 	public string Text
