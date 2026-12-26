@@ -3459,8 +3459,6 @@ public sealed class PokedexEditorPage : ContentPage
 				_seenChip.IsEnabled = _caughtChip.IsEnabled = st.HasStorage;
 				_alphaChip.IsEnabled = st.HasStorage;
 				_title.Opacity = st.HasStorage ? 1 : 0.45;
-				if (!st.HasStorage && !_title.Text.Contains("不收录"))
-					_title.Text += "（不收录）";
 			}
 			if (st.ShinySeen != _spriteShiny)
 			{
