@@ -34,10 +34,10 @@ public static class MauiProgram
 	private static void DisableButtonChangeAnimations()
 	{
 #if IOS
-		static void NoAnimation(ButtonHandler handler, Microsoft.Maui.Controls.Button view, Action<ButtonHandler, Microsoft.Maui.Controls.Button> action)
+		static void NoAnimation(IButtonHandler handler, Microsoft.Maui.IButton view, Action<IButtonHandler, Microsoft.Maui.IButton> action)
 		{
 			UIKit.UIView.PerformWithoutAnimation(() => action(handler, view));
-			if (handler.PlatformView is UIKit.UIButton native)
+			if ((handler as ButtonHandler)?.PlatformView is UIKit.UIButton native)
 			{
 				// Same title for every control state: a stale
 				// highlighted/selected title is what ghosted over
@@ -52,13 +52,13 @@ public static class MauiProgram
 						UIKit.UIControlState.Disabled,
 					})
 					{
-						native.SetTitle(view.Text, state);
+						native.SetTitle((view as Microsoft.Maui.Controls.Button)?.Text, state);
 						native.SetAttributedTitle(null, state);
 					}
 					if (native.Configuration is { } config)
 					{
 						var copy = (UIKit.UIButtonConfiguration)config.Copy();
-						copy.Title = view.Text;
+						copy.Title = (view as Microsoft.Maui.Controls.Button)?.Text;
 						copy.AttributedTitle = null;
 						native.Configuration = copy;
 					}
@@ -70,14 +70,16 @@ public static class MauiProgram
 		}
 
 		ButtonHandler.Mapper.ModifyMapping(
-			nameof(Microsoft.Maui.IButton.Text),
-			(handler, view, action) => NoAnimation(handler, (Microsoft.Maui.Controls.Button)view, action));
-		ButtonHandler.Mapper.ModifyMapping(
+			Microsoft.Maui.Controls.Button.TextProperty.PropertyName,
+			(handler, view, action) => NoAnimation(handler, view, action));
+		// Colors live on the view mapper chain: append a strip
+		// pass after the normal mapping instead of replacing it.
+		ButtonHandler.Mapper.AppendToMapping(
 			Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty.PropertyName,
-			(handler, view, action) => NoAnimation(handler, (Microsoft.Maui.Controls.Button)view, action));
-		ButtonHandler.Mapper.ModifyMapping(
+			(handler, view) => NoAnimation(handler, view, static (_, _) => { }));
+		ButtonHandler.Mapper.AppendToMapping(
 			Microsoft.Maui.Controls.Button.TextColorProperty.PropertyName,
-			(handler, view, action) => NoAnimation(handler, (Microsoft.Maui.Controls.Button)view, action));
+			(handler, view) => NoAnimation(handler, view, static (_, _) => { }));
 #endif
 	}
 }
